@@ -94,7 +94,8 @@ xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
 ```
 
 The signed Mac build needs the team's Apple account in Xcode → Settings →
-Accounts. Without it, add `CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS=` in
+Accounts, and the Mac registered as a device on the team (ask the person
+before adding `-allowProvisioningDeviceRegistration`: it uses a device slot). Without it, add `CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS=` in
 place of `-allowProvisioningUpdates`: the app runs, with no iCloud, Keychain
 sharing or sandbox.
 
@@ -105,8 +106,10 @@ permission, so a debug build can save its own window:
 open -n --env POTLUCK_SNAPSHOT="$PWD/mac.png" '.build/xcode/Build/Products/Debug/Potluck Player.app'
 ```
 
-It writes the PNG about two seconds after launch and keeps running. A
-sandboxed (team-signed) build can only write inside its own container.
+It writes the PNG about two seconds after launch and keeps running. Use the
+ad-hoc build above for pictures: a team-signed build is sandboxed and can only
+write inside its own container (`~/Library/Containers/com.penard.potluckplayer`),
+which a terminal is usually not allowed to read.
 
 ## Dev servers
 

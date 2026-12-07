@@ -42,7 +42,8 @@ From the command line:
 xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
   -destination 'platform=iOS Simulator,name=iPad (A16)' build
 
-# Mac, signed by the project's team (needs that team's account in Xcode → Settings → Accounts)
+# Mac, signed by the project's team (needs that team's account in Xcode → Settings → Accounts,
+# and this Mac registered on the team; -allowProvisioningDeviceRegistration registers it)
 xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
   -destination 'platform=macOS' -allowProvisioningUpdates build
 
