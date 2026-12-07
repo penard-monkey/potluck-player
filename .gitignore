@@ -1,0 +1,16 @@
+.DS_Store
+
+# Swift packages and Xcode
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Generated from project.yml by xcodegen
+*.xcodeproj/
+
+# Dev servers: downloaded films and server state are never committed
+dev/media/
+dev/.data/
+__pycache__/
