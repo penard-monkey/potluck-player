@@ -1,0 +1,31 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Two stock Jellyfin servers for development. Run them through dev/servers,
+# which sets the variables below.
+
+name: potluck-dev
+
+services:
+  a:
+    image: jellyfin/jellyfin:${POTLUCK_DEV_JELLYFIN_TAG}
+    container_name: potluck-jellyfin-a
+    ports:
+      - "${POTLUCK_DEV_BIND}:${POTLUCK_DEV_PORT_A}:8096"
+    volumes:
+      - ${POTLUCK_DEV_HOME}/state/a/config:/config
+      - ${POTLUCK_DEV_HOME}/state/a/cache:/cache
+      - ${POTLUCK_DEV_HOME}/media/a:/media:ro
+
+  b:
+    image: jellyfin/jellyfin:${POTLUCK_DEV_JELLYFIN_TAG}
+    container_name: potluck-jellyfin-b
+    ports:
+      - "${POTLUCK_DEV_BIND}:${POTLUCK_DEV_PORT_B}:8096"
+    volumes:
+      - ${POTLUCK_DEV_HOME}/state/b/config:/config
+      - ${POTLUCK_DEV_HOME}/state/b/cache:/cache
+      - ${POTLUCK_DEV_HOME}/media/b:/media:ro
