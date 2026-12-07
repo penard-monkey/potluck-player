@@ -1,0 +1,19 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Lists tracked source files with no MPL-2.0 notice near the top. Files taken
+# from Swiftfin pass too: their original header names the same licence.
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+missing=0
+for file in $(git ls-files -- '*.swift' '*.sh' '*.py' '*.yml' '*.yaml' dev/servers 'scripts/*'); do
+    if ! head -n 12 "$file" | grep -q 'mozilla.org/MPL/2.0'; then
+        echo "no MPL-2.0 header: $file"
+        missing=1
+    fi
+done
+exit $missing
