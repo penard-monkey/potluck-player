@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+"""Two stock Jellyfin servers in Docker for development. See dev/README.md.
+
+Needs Docker, ffmpeg, curl and unzip. Python standard library only.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DEV_DIR = Path(__file__).resolve().parent
+
+# Films and server state live outside the repository by default, so every
+# checkout and worktree on a machine shares one download and one pair of
+# servers. Nothing here is ever committed.
+HOME = Path(os.environ.get("POTLUCK_DEV_HOME", Path.home() / ".local/share/potluck-player-dev"))
+BIND = os.environ.get("POTLUCK_DEV_BIND", "127.0.0.1")
+PORTS = {
+    "a": int(os.environ.get("POTLUCK_DEV_PORT_A", "8196")),
+    "b": int(os.environ.get("POTLUCK_DEV_PORT_B", "8296")),
+}
+JELLYFIN_TAG = os.environ.get("POTLUCK_DEV_JELLYFIN_TAG", "12.4")
+
+# Throwaway accounts on the local dev servers only. Never reuse these on a
+# real server, and never put a real server's login in this repository.
+ADMIN = os.environ.get("POTLUCK_DEV_ADMIN", "admin")
+VIEWER = os.environ.get("POTLUCK_DEV_VIEWER", "viewer")
+PASSWORD = os.environ.get("POTLUCK_DEV_PASSWORD", "potluck-dev")
+
+BLENDER = "https://download.blender.org"
+
+# Blender's open movies (CC BY). The folder names carry TMDB IDs, so each
+# server identifies its copy the same way and the app can match them.
+# source: (url, name of the file to keep, inside the archive when it is a zip)
+SOURCES = {
+    "bbb-180p": (f"{BLENDER}/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4.zip", "BigBuckBunny_320x180.mp4"),
+    "bbb-360p": (f"{BLENDER}/peach/bigbuckbunny_movies/BigBuckBunny_640x360.m4v.zip", "BigBuckBunny_640x360.m4v"),
+    "tos-720p": (f"{BLENDER}/demo/movies/ToS/tears_of_steel_720p.mov", "tears_of_steel_720p.mov"),
+    "ed-480p": (f"{BLENDER}/ED/elephantsdream-480-h264-st-aac.mov", "elephantsdream-480-h264-st-aac.mov"),
+}
+
+# server -> films. "make" says how the file in the library comes from a source:
+#   copy     the download as it is
+#   dts-mkv  remuxed to MKV with DTS audio, which Apple's player cannot play
+#   pattern  generated test pattern: a film with no TMDB/IMDb ID to match on
+LIBRARY = {
+    "a": [
+        {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 180p.mp4",
+         "make": "copy", "source": "bbb-180p"},
+        {"folder": "Tears of Steel (2012) [tmdbid-133701]", "file": "Tears of Steel (2012) - 720p DTS.mkv",
+         "make": "dts-mkv", "source": "tos-720p"},
+    ],
+    "b": [
+        {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 360p.m4v",
+         "make": "copy", "source": "bbb-360p"},
+        {"folder": "Elephants Dream (2006) [tmdbid-9761]", "file": "Elephants Dream (2006) - 480p.mov",
+         "make": "copy", "source": "ed-480p"},
+        {"folder": "Potluck Test Pattern", "file": "Potluck Test Pattern.mp4",
+         "make": "pattern"},
+    ],
+}
+
+
+def say(message):
+    print(message, flush=True)
+
+
+def fail(message):
+    sys.exit(f"dev/servers: {message}")
+
+
+def run(*command, quiet=False):
+    result = subprocess.run(command, capture_output=quiet, text=True)
+    if result.returncode != 0:
+        if quiet:
+            sys.stderr.write(result.stderr)
+        fail(f"command failed: {' '.join(map(str, command))}")
+    return result.stdout if quiet else None
+
+
+def need(*tools):
+    missing = [tool for tool in tools if shutil.which(tool) is None]
+    if missing:
+        fail(f"missing {', '.join(missing)}; install it and run again")
+
+
+def compose(*args, quiet=False):
+    env = {
+        "POTLUCK_DEV_HOME": str(HOME),
+        "POTLUCK_DEV_BIND": BIND,
+        "POTLUCK_DEV_PORT_A": str(PORTS["a"]),
+        "POTLUCK_DEV_PORT_B": str(PORTS["b"]),
+        "POTLUCK_DEV_JELLYFIN_TAG": JELLYFIN_TAG,
+    }
+    command = ["docker", "compose", "-f", str(DEV_DIR / "docker-compose.yml"), *args]
+    result = subprocess.run(command, env={**os.environ, **env}, capture_output=quiet, text=True)
+    if result.returncode != 0:
+        if quiet:
+            sys.stderr.write(result.stderr)
+        fail(f"docker compose {' '.join(args)} failed")
+    return result.stdout if quiet else None
+
+
+def base_url(server):
+    host = "127.0.0.1" if BIND == "0.0.0.0" else BIND
+    return f"http://{host}:{PORTS[server]}"
+
+
+# --- media -----------------------------------------------------------------
+
+
+def download(key):
+    url, name = SOURCES[key]
+    downloads = HOME / "downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    target = downloads / name
+    if target.exists():
+        return target
+    say(f"downloading {name}")
+    fetched = downloads / url.rsplit("/", 1)[1]
+    run("curl", "--fail", "--location", "--continue-at", "-", "--progress-bar", "--output", f"{fetched}.part", url)
+    Path(f"{fetched}.part").rename(fetched)
+    if fetched.suffix == ".zip":
+        # -j drops the archive's folders; only the film itself is taken out.
+        run("unzip", "-o", "-j", "-q", str(fetched), f"*{name}", "-d", str(downloads))
+        fetched.unlink()
+    if not target.exists():
+        fail(f"{name} was not found in the download from {url}")
+    return target
+
+
+def make_film(server, film):
+    folder = HOME / "media" / server / film["folder"]
+    target = folder / film["file"]
+    if target.exists():
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(f".partial-{target.name}")
+    ffmpeg = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    if film["make"] == "copy":
+        shutil.copyfile(download(film["source"]), partial)
+    elif film["make"] == "dts-mkv":
+        say(f"making {film['file']} (MKV with DTS audio)")
+        # ffmpeg's DTS encoder is marked experimental, hence -strict -2.
+        run(*ffmpeg, "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "copy", "-c:a", "dca", "-strict", "-2", "-ar", "48000", "-ac", "2", "-b:a", "768k",
+            "-f", "matroska", str(partial))
+    elif film["make"] == "pattern":
+        say(f"making {film['file']} (test pattern)")
+        run(*ffmpeg, "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=60",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=60",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mp4", str(partial))
+    partial.rename(target)
+
+
+def cmd_media(_args):
+    need("curl", "unzip", "ffmpeg")
+    for server, films in LIBRARY.items():
+        for film in films:
+            make_film(server, film)
+    say(f"films are ready in {HOME / 'media'}")
+
+
+# --- Jellyfin API ----------------------------------------------------------
+
+AUTH = 'MediaBrowser Client="potluck-dev", Device="dev-script", DeviceId="potluck-dev-script", Version="0"'
+
+
+def api(server, method, path, body=None, token=None, timeout=10):
+    headers = {"Authorization": AUTH + (f', Token="{token}"' if token else "")}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(base_url(server) + path, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        raw = response.read()
+    return json.loads(raw) if raw else None
+
+
+def public_info(server, timeout=3):
+    """The server's public info, or None when it does not answer."""
+    try:
+        return api(server, "GET", "/System/Info/Public", timeout=timeout)
+    except (OSError, ValueError):
+        return None
+
+
+def wait_until_answering(server):
+    for _ in range(120):
+        if public_info(server):
+            return
+        time.sleep(1)
+    fail(f"server {server} did not answer at {base_url(server)}; see `docker logs potluck-jellyfin-{server}`")
+
+
+def sign_in(server, name):
+    session = api(server, "POST", "/Users/AuthenticateByName", {"Username": name, "Pw": PASSWORD})
+    return session["AccessToken"]
+
+
+def movies(server, token):
+    query = urllib.parse.urlencode({"IncludeItemTypes": "Movie", "Recursive": "true", "Fields": "ProviderIds,Path"})
+    return api(server, "GET", f"/Items?{query}", token=token)["Items"]
+
+
+def set_up(server):
+    """First run: finish the setup wizard, add the library and the accounts."""
+    if not public_info(server).get("StartupWizardCompleted"):
+        say(f"server {server}: first-time setup")
+        for _ in range(60):  # the wizard's endpoints come up a little after the server does
+            try:
+                api(server, "POST", "/Startup/Configuration",
+                    {"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"})
+                break
+            except urllib.error.HTTPError:
+                time.sleep(1)
+        api(server, "GET", "/Startup/User")
+        api(server, "POST", "/Startup/User", {"Name": ADMIN, "Password": PASSWORD})
+        api(server, "POST", "/Startup/Complete")
+
+    token = sign_in(server, ADMIN)
+    if not api(server, "GET", "/Library/VirtualFolders", token=token):
+        query = urllib.parse.urlencode({"name": "Movies", "collectionType": "movies", "refreshLibrary": "true"})
+        api(server, "POST", f"/Library/VirtualFolders?{query}",
+            {"LibraryOptions": {"PathInfos": [{"Path": "/media"}]}}, token=token)
+    if VIEWER not in [user["Name"] for user in api(server, "GET", "/Users", token=token)]:
+        api(server, "POST", "/Users/New", {"Name": VIEWER, "Password": PASSWORD}, token=token)
+
+    expected = len(LIBRARY[server])
+    for second in range(180):
+        if len(movies(server, token)) >= expected:
+            return
+        if second % 20 == 10:
+            # The scan asked for above is sometimes dropped on a brand-new
+            # server (it finishes at once with nothing found). Ask again.
+            api(server, "POST", "/Library/Refresh", token=token)
+        time.sleep(1)
+    fail(f"server {server} has not listed its {expected} films yet; check the library scan in its dashboard")
+
+
+# --- commands --------------------------------------------------------------
+
+
+def cmd_up(args):
+    need("docker")
+    cmd_media(args)
+    for server in PORTS:
+        for part in ("config", "cache"):
+            (HOME / "state" / server / part).mkdir(parents=True, exist_ok=True)
+    compose("up", "--detach")
+    for server in PORTS:
+        # A server left paused by `offline --hang` comes back with the rest.
+        subprocess.run(["docker", "unpause", container(server)], capture_output=True)
+        wait_until_answering(server)
+        set_up(server)
+    cmd_status(args)
+
+
+def container(server):
+    return f"potluck-jellyfin-{server}"
+
+
+def container_state(server):
+    result = subprocess.run(["docker", "inspect", "--format", "{{.State.Status}}", container(server)],
+                            capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else "not created"
+
+
+def cmd_offline(args):
+    need("docker")
+    state = container_state(args.server)
+    if state == "not created":
+        fail("the servers are not set up; run `dev/servers up` first")
+    if args.hang:
+        # Paused: connections open and then get no answer, like a MacBook
+        # that went to sleep.
+        if state == "exited":
+            fail(f"server {args.server} is stopped; run `dev/servers online {args.server}` first")
+        if state != "paused":
+            run("docker", "pause", container(args.server), quiet=True)
+        say(f"server {args.server} is offline: {base_url(args.server)} accepts connections and never answers")
+    else:
+        # Stopped: connections are refused straight away.
+        if state == "paused":
+            run("docker", "unpause", container(args.server), quiet=True)
+        run("docker", "stop", container(args.server), quiet=True)
+        say(f"server {args.server} is offline: {base_url(args.server)} refuses connections")
+
+
+def cmd_online(args):
+    need("docker")
+    state = container_state(args.server)
+    if state == "not created":
+        fail("the servers are not set up; run `dev/servers up` first")
+    if state == "paused":
+        run("docker", "unpause", container(args.server), quiet=True)
+    elif state != "running":
+        run("docker", "start", container(args.server), quiet=True)
+    wait_until_answering(args.server)
+    say(f"server {args.server} is online at {base_url(args.server)}")
+
+
+def cmd_status(_args):
+    for server in PORTS:
+        state = container_state(server)
+        info = public_info(server, timeout=2) if state in ("running", "paused") else None
+        if not info:
+            say(f"{server}  {base_url(server)}  OFFLINE (container {state})")
+            continue
+        say(f"{server}  {base_url(server)}  online  Jellyfin {info.get('Version')}")
+        try:
+            for movie in sorted(movies(server, sign_in(server, VIEWER)), key=lambda item: item["Name"]):
+                ids = movie.get("ProviderIds") or {}
+                tags = ", ".join(f"{key.lower()} {value}" for key, value in sorted(ids.items())) or "no IDs"
+                say(f"     {movie['Name']}  [{Path(movie.get('Path', '')).suffix.lstrip('.')}; {tags}]")
+        except (OSError, KeyError, ValueError):
+            say("     not set up yet; run `dev/servers up`")
+
+
+def cmd_down(_args):
+    need("docker")
+    compose("down")
+
+
+def cmd_reset(args):
+    """Removes the servers and their state. Downloaded films are kept."""
+    cmd_down(args)
+    shutil.rmtree(HOME / "state", ignore_errors=True)
+    say(f"server state removed; films kept in {HOME / 'media'}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="dev/servers", description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("up", help="download films if needed, start both servers and set them up").set_defaults(run=cmd_up)
+    commands.add_parser("status", help="show each server, whether it answers, and its films").set_defaults(run=cmd_status)
+    offline = commands.add_parser("offline", help="take a server offline")
+    offline.add_argument("server", choices=sorted(PORTS))
+    offline.add_argument("--hang", action="store_true",
+                         help="leave connections hanging, like a sleeping MacBook, instead of refusing them")
+    offline.set_defaults(run=cmd_offline)
+    online = commands.add_parser("online", help="bring a server back")
+    online.add_argument("server", choices=sorted(PORTS))
+    online.set_defaults(run=cmd_online)
+    commands.add_parser("media", help="only download and prepare the films").set_defaults(run=cmd_media)
+    commands.add_parser("down", help="stop and remove both containers, keeping their state").set_defaults(run=cmd_down)
+    commands.add_parser("reset", help="remove the containers and their state, keeping the films").set_defaults(run=cmd_reset)
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()
