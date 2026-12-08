@@ -20,6 +20,7 @@ final class DebugState {
 /// Wraps the app's content in debug builds: adds the debug button and the
 /// screens it opens. Release builds never see any of this.
 struct DebugRoot<Content: View>: View {
+    @Environment(AppModel.self) private var app
     @Bindable private var state = DebugState.shared
     @ViewBuilder var content: Content
 
@@ -29,16 +30,21 @@ struct DebugRoot<Content: View>: View {
         } else {
             content
                 .overlay(alignment: .bottomTrailing) {
-                    Menu {
-                        DebugMenuItems()
-                    } label: {
-                        Label("Debug", systemImage: "ladybug")
-                            .labelStyle(.iconOnly)
-                            .padding(10)
+                    // Not over a playing film: the button would sit on the
+                    // end of the player's timeline. The menu bar still has
+                    // the Debug menu.
+                    if app.playback == nil {
+                        Menu {
+                            DebugMenuItems()
+                        } label: {
+                            Label("Debug", systemImage: "ladybug")
+                                .labelStyle(.iconOnly)
+                                .padding(10)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .padding(8)
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .padding(8)
                 }
             #if os(macOS)
                 .sheet(isPresented: $state.showsPlayerTest) { PlayerTestScreen() }
