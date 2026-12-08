@@ -14,6 +14,7 @@ import WatchHistory
 struct TitleDetailScreen: View {
     @Environment(AppModel.self) private var app
     let id: MovieID
+    @State private var width: CGFloat = 0
 
     /// Looked up each time, so the screen follows servers going and coming.
     private var entry: LibraryEntry? {
@@ -24,20 +25,26 @@ struct TitleDetailScreen: View {
         Group {
             if let entry {
                 ScrollView {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: 28) {
-                            poster(entry).frame(width: 240)
-                            details(entry).frame(minWidth: 340, maxWidth: 640, alignment: .leading)
-                            Spacer(minLength: 0)
-                        }
-                        VStack(alignment: .leading, spacing: 20) {
-                            poster(entry).frame(maxWidth: 200)
-                            details(entry)
+                    Group {
+                        // Side by side when there is room, stacked on a
+                        // narrow window or a phone.
+                        if width >= 640 {
+                            HStack(alignment: .top, spacing: 28) {
+                                poster(entry).frame(width: 240)
+                                details(entry).frame(maxWidth: 640, alignment: .leading)
+                                Spacer(minLength: 0)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 20) {
+                                poster(entry).frame(maxWidth: 200)
+                                details(entry)
+                            }
                         }
                     }
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .navigationTitle(entry.movie.title)
             } else {
                 ContentUnavailableView(

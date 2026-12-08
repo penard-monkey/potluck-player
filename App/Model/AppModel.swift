@@ -94,7 +94,10 @@ final class AppModel {
         guard tasks.isEmpty else { return }
         tasks = [
             Task { [self] in
-                for await remotes in await store.updates() { self.remotes = remotes }
+                for await remotes in await store.updates() {
+                    if remotes.count != self.remotes.count { Log.app("\(remotes.count) remotes in the profile") }
+                    self.remotes = remotes
+                }
             },
             Task { [self] in
                 for await entries in library.updates() {
@@ -217,10 +220,12 @@ final class AppModel {
             let status = try await CKContainer(identifier: CloudKitWatchHistorySync.appContainer).accountStatus()
             guard status == .available else {
                 syncState = .unavailable(Self.describe(status))
+                Log.sync("Not syncing: \(Self.describe(status))")
                 return
             }
             try await history.synchronize()
             syncState = .synced(Date())
+            Log.sync("Synced; \(await history.entries.count) entries here")
         } catch {
             Log.sync("Sync failed: \(error)")
             syncState = .failed(Self.describe(error))
