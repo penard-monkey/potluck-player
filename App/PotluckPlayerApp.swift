@@ -26,6 +26,14 @@ struct PotluckPlayerApp: App {
         #if os(macOS)
         .defaultSize(width: 1100, height: 760)
         #endif
+        #if os(macOS)
+        .commands {
+            // The Mac's own About window has no room for the licences.
+            CommandGroup(replacing: .appInfo) {
+                Button("About Potluck Player") { app.showAbout() }
+            }
+        }
+        #endif
         #if DEBUG
         .commands { DebugCommands() }
         #endif

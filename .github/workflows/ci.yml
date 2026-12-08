@@ -4,8 +4,8 @@
 #
 # Copyright (c) 2026 Potluck Player contributors
 
-# Checks every pull request to main and every push to main: licence headers,
-# the package tests, and an unsigned build of the app for the Mac and for an
+# Checks every pull request to main and every push to main: licence headers
+# and the list of licences the app shows, the package tests, and an unsigned build of the app for the Mac and for an
 # iPad simulator.
 #
 # The repository is public, so nothing here uses secrets, signs anything or
@@ -45,6 +45,11 @@ jobs:
           persist-credentials: false
       - name: Check licence headers
         run: scripts/check-license-headers
+      # The licences the app shows were written from the packages' pins.
+      # This fails when a pin has changed since, until the list is written
+      # again with scripts/update-licences. It needs no network.
+      - name: Check the list of licences
+        run: scripts/update-licences --check
 
   packages:
     name: Tests (${{ matrix.package }})
