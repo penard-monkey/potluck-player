@@ -57,12 +57,32 @@ SOURCES = {
 #   copy     the download as it is
 #   dts-mkv  remuxed to MKV with DTS audio, which Apple's player cannot play
 #   pattern  generated test pattern: a film with no TMDB/IMDb ID to match on
+# The "Potluck Awkward" films are the files a playback engine finds hard, made
+# from Tears of Steel. They carry no IDs, so they never merge with a real film.
+#   hevc-hdr10  2160p 10-bit HEVC in HDR10, two and a half minutes
+#   image-subs  the whole film with PGS and VobSub (image) subtitles
+#   truehd      Dolby TrueHD audio, three minutes
+#   xvid-avi    MPEG-4 ASP (Xvid) and MP3 in AVI, three minutes
+#   vp9-webm    VP9 and Opus in WebM, three minutes
+#   large       the film ten times over with DTS audio: two hours, about 4 GB
 LIBRARY = {
     "a": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 180p.mp4",
          "make": "copy", "source": "bbb-180p"},
         {"folder": "Tears of Steel (2012) [tmdbid-133701]", "file": "Tears of Steel (2012) - 720p DTS.mkv",
          "make": "dts-mkv", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - HEVC HDR10 4K", "file": "Potluck Awkward - HEVC HDR10 4K.mkv",
+         "make": "hevc-hdr10", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - Image Subtitles", "file": "Potluck Awkward - Image Subtitles.mkv",
+         "make": "image-subs", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - TrueHD Audio", "file": "Potluck Awkward - TrueHD Audio.mkv",
+         "make": "truehd", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - Xvid AVI", "file": "Potluck Awkward - Xvid AVI.avi",
+         "make": "xvid-avi", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - VP9 WebM", "file": "Potluck Awkward - VP9 WebM.webm",
+         "make": "vp9-webm", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - Large File", "file": "Potluck Awkward - Large File.mkv",
+         "make": "large", "source": "tos-720p"},
     ],
     "b": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 360p.m4v",
@@ -143,6 +163,127 @@ def download(key):
     return target
 
 
+# --- image subtitles -------------------------------------------------------
+
+# ffmpeg cannot turn text into image subtitles, so the PGS track is written
+# here: one caption every six seconds, drawn with this 5x7 font. Each caption
+# shows its own time, which also shows whether subtitles keep up after a seek.
+FONT = {
+    " ": ["     "] * 7,
+    ":": ["     ", "  #  ", "  #  ", "     ", "  #  ", "  #  ", "     "],
+    "0": [" ### ", "#   #", "#  ##", "# # #", "##  #", "#   #", " ### "],
+    "1": ["  #  ", " ##  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "],
+    "2": [" ### ", "#   #", "    #", "   # ", "  #  ", " #   ", "#####"],
+    "3": [" ### ", "#   #", "    #", "  ## ", "    #", "#   #", " ### "],
+    "4": ["   # ", "  ## ", " # # ", "#  # ", "#####", "   # ", "   # "],
+    "5": ["#####", "#    ", "#### ", "    #", "    #", "#   #", " ### "],
+    "6": [" ### ", "#    ", "#    ", "#### ", "#   #", "#   #", " ### "],
+    "7": ["#####", "    #", "   # ", "  #  ", "  #  ", "  #  ", "  #  "],
+    "8": [" ### ", "#   #", "#   #", " ### ", "#   #", "#   #", " ### "],
+    "9": [" ### ", "#   #", "#   #", " ####", "    #", "    #", " ### "],
+    "A": [" ### ", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"],
+    "B": ["#### ", "#   #", "#   #", "#### ", "#   #", "#   #", "#### "],
+    "E": ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"],
+    "G": [" ### ", "#   #", "#    ", "# ###", "#   #", "#   #", " ### "],
+    "I": [" ### ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "],
+    "L": ["#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"],
+    "P": ["#### ", "#   #", "#   #", "#### ", "#    ", "#    ", "#    "],
+    "S": [" ####", "#    ", "#    ", " ### ", "    #", "    #", "#### "],
+    "T": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  "],
+    "U": ["#   #", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "],
+}
+
+
+def caption_bitmap(text, scale=5, padding=10):
+    """Rows of palette indexes: 1 is the text, 2 the box behind it."""
+    rows = []
+    for line in range(7):
+        row = []
+        for char in text:
+            row += [1 if dot == "#" else 2 for dot in FONT[char][line]] + [2]
+        rows.append(row)
+    width = len(rows[0]) * scale + 2 * padding
+    blank = [2] * width
+    out = [blank] * padding
+    for row in rows:
+        wide = [2] * padding + [index for index in row for _ in range(scale)] + [2] * padding
+        out += [wide] * scale
+    return out + [blank] * padding
+
+
+def pgs_run_lengths(rows):
+    data = bytearray()
+    for row in rows:
+        start = 0
+        while start < len(row):
+            color, end = row[start], start
+            while end < len(row) and row[end] == color and end - start < 16383:
+                end += 1
+            length = end - start
+            if color != 0 and length < 3:
+                data += bytes([color]) * length
+            elif length < 64:
+                data += bytes([0, length] if color == 0 else [0, 0x80 | length, color])
+            else:
+                head = [0, (0x40 if color == 0 else 0xC0) | (length >> 8), length & 0xFF]
+                data += bytes(head if color == 0 else head + [color])
+            start = end
+        data += b"\x00\x00"
+    return bytes(data)
+
+
+def write_pgs(path, video_width, video_height, duration, every=6, shown=4):
+    """Writes a .sup file of PGS (Blu-ray image) subtitles."""
+    def segment(kind, seconds, payload):
+        return b"PG" + int(seconds * 90000).to_bytes(4, "big") + bytes(4) + bytes([kind]) \
+            + len(payload).to_bytes(2, "big") + payload
+
+    def composition(number, objects):
+        head = video_width.to_bytes(2, "big") + video_height.to_bytes(2, "big") + b"\x10" \
+            + number.to_bytes(2, "big") + (b"\x80" if objects else b"\x00") + b"\x00\x00"
+        return head + bytes([len(objects)]) + b"".join(objects)
+
+    out = bytearray()
+    number = 0
+    for index, start in enumerate(range(2, int(duration) - shown, every)):
+        text = f"PGS SUBTITLE {index:03d} AT {start // 60:02d}:{start % 60:02d}"
+        rows = caption_bitmap(text)
+        width, height = len(rows[0]), len(rows)
+        x, y = (video_width - width) // 2, video_height - height - 40
+        window = b"\x01\x00" + b"".join(n.to_bytes(2, "big") for n in (x, y, width, height))
+        rle = pgs_run_lengths(rows)
+        out += segment(0x16, start, composition(number, [b"\x00\x00\x00\x00" + x.to_bytes(2, "big") + y.to_bytes(2, "big")]))
+        out += segment(0x17, start, window)
+        # palette entries: index, Y, Cr, Cb, alpha
+        out += segment(0x14, start, b"\x00\x00" + bytes([0, 16, 128, 128, 0, 1, 235, 128, 128, 255, 2, 16, 128, 128, 190]))
+        out += segment(0x15, start, b"\x00\x00\x00\xc0" + (len(rle) + 4).to_bytes(3, "big")
+                       + width.to_bytes(2, "big") + height.to_bytes(2, "big") + rle)
+        out += segment(0x80, start, b"")
+        number += 1
+        out += segment(0x16, start + shown, composition(number, []))
+        out += segment(0x17, start + shown, window)
+        out += segment(0x80, start + shown, b"")
+        number += 1
+    Path(path).write_bytes(out)
+
+
+# SDR picture to HDR10: to linear light, BT.709 to BT.2020 primaries, then
+# the PQ curve with white at 203 nits. Homebrew's ffmpeg has no zscale filter.
+PQ = "pow((0.8359375+18.8515625*pow(val/maxval*0.0203\\,0.1593))/(1+18.6875*pow(val/maxval*0.0203\\,0.1593))\\,78.84375)*maxval"
+LINEAR = "pow(val/maxval\\,2.4)*maxval"
+HDR10_FILTER = ",".join([
+    "scale=in_color_matrix=bt709",
+    "format=gbrp16le",
+    f"lutrgb=r={LINEAR}:g={LINEAR}:b={LINEAR}",
+    "colorchannelmixer=rr=0.6274:rg=0.3293:rb=0.0433:gr=0.0691:gg=0.9195:gb=0.0114:br=0.0164:bg=0.0880:bb=0.8956",
+    f"lutrgb=r={PQ}:g={PQ}:b={PQ}",
+    "scale=3840:-2:flags=bicubic:out_color_matrix=bt2020:out_range=tv",
+    "format=yuv420p10le",
+])
+HDR10_X265 = ("log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:"
+              "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=203,100")
+
+
 def make_film(server, film):
     folder = HOME / "media" / server / film["folder"]
     target = folder / film["file"]
@@ -164,6 +305,53 @@ def make_film(server, film):
         run(*ffmpeg, "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=60",
             "-f", "lavfi", "-i", "sine=frequency=440:duration=60",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mp4", str(partial))
+    elif film["make"] == "hevc-hdr10":
+        say(f"making {film['file']} (2160p HEVC in HDR10; this one takes a few minutes)")
+        encoded = folder / ".partial-encoded.mkv"
+        run(*ffmpeg, "-ss", "60", "-t", "150", "-i", str(download(film["source"])),
+            "-map", "0:v:0", "-map", "0:a:0", "-vf", HDR10_FILTER,
+            "-c:v", "libx265", "-preset", "fast", "-crf", "20", "-x265-params", HDR10_X265,
+            "-c:a", "eac3", "-b:a", "256k", "-f", "matroska", str(encoded))
+        # The filters leave the picture's colours unlabelled in the file
+        # itself, where servers look, so they are written in a second pass.
+        run(*ffmpeg, "-i", str(encoded), "-map", "0", "-c", "copy",
+            "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
+            "-f", "matroska", str(partial))
+        encoded.unlink()
+    elif film["make"] == "image-subs":
+        say(f"making {film['file']} (PGS and VobSub subtitles)")
+        captions = folder / ".partial-captions.sup"
+        vobsub = folder / ".partial-vobsub.mkv"
+        write_pgs(captions, 1280, 534, 734)
+        # -fix_sub_duration ends each caption where the next begins; without
+        # it the last VobSub caption, and so the film, would last for weeks.
+        run(*ffmpeg, "-fix_sub_duration", "-i", str(captions), "-c:s", "dvdsub", "-f", "matroska", str(vobsub))
+        run(*ffmpeg, "-i", str(download(film["source"])), "-i", str(captions), "-i", str(vobsub),
+            "-map", "0:v:0", "-map", "0:a:0", "-map", "1:s:0", "-map", "2:s:0",
+            "-c:v", "copy", "-c:a", "aac", "-c:s", "copy",
+            "-metadata:s:s:0", "language=eng", "-metadata:s:s:0", "title=PGS", "-disposition:s:0", "default",
+            "-metadata:s:s:1", "language=eng", "-metadata:s:s:1", "title=VobSub", "-disposition:s:1", "0",
+            "-f", "matroska", str(partial))
+        captions.unlink()
+        vobsub.unlink()
+    elif film["make"] == "truehd":
+        say(f"making {film['file']} (TrueHD audio)")
+        run(*ffmpeg, "-ss", "60", "-t", "180", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "copy", "-c:a", "truehd", "-strict", "-2", "-ar", "48000", "-ac", "2", "-f", "matroska", str(partial))
+    elif film["make"] == "xvid-avi":
+        say(f"making {film['file']} (Xvid and MP3 in AVI)")
+        run(*ffmpeg, "-ss", "60", "-t", "180", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "mpeg4", "-vtag", "XVID", "-q:v", "4", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "avi", str(partial))
+    elif film["make"] == "vp9-webm":
+        say(f"making {film['file']} (VP9 and Opus in WebM)")
+        run(*ffmpeg, "-ss", "60", "-t", "180", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1", "-b:v", "2500k",
+            "-c:a", "libopus", "-b:a", "128k", "-f", "webm", str(partial))
+    elif film["make"] == "large":
+        say(f"making {film['file']} (two hours, about 4 GB)")
+        run(*ffmpeg, "-stream_loop", "9", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "copy", "-c:a", "dca", "-strict", "-2", "-ar", "48000", "-ac", "2", "-b:a", "1509k",
+            "-f", "matroska", str(partial))
     partial.rename(target)
 
 

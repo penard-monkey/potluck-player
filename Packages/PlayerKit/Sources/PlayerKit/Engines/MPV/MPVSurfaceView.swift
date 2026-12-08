@@ -1,0 +1,116 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+#if POTLUCK_MPV
+import QuartzCore
+
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// The Metal layer mpv draws into, with two guards mpv needs on Apple
+/// platforms (see https://github.com/mpv-player/mpv/pull/13651).
+final class MPVMetalLayer: CAMetalLayer {
+    // MoltenVK briefly sets a 1x1 size to flush a frame. Letting that through
+    // makes the picture flicker and can leave it stuck at one pixel.
+    override var drawableSize: CGSize {
+        get { super.drawableSize }
+        set {
+            if newValue.width > 1, newValue.height > 1 {
+                super.drawableSize = newValue
+            }
+        }
+    }
+
+    // mpv turns HDR output on from its own thread, and the screen only
+    // switches when this is set on the main thread.
+    override var wantsExtendedDynamicRangeContent: Bool {
+        get { super.wantsExtendedDynamicRangeContent }
+        set {
+            if Thread.isMainThread {
+                setExtendedRange(newValue)
+            } else {
+                nonisolated(unsafe) let layer = self
+                DispatchQueue.main.sync { layer.setExtendedRange(newValue) }
+            }
+        }
+    }
+
+    private func setExtendedRange(_ wanted: Bool) {
+        super.wantsExtendedDynamicRangeContent = wanted
+    }
+}
+
+#if os(macOS)
+/// The view mpv's picture appears in.
+final class MPVSurfaceView: NSView {
+    let metalLayer = MPVMetalLayer()
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
+        metalLayer.backgroundColor = NSColor.black.cgColor
+        metalLayer.framebufferOnly = true
+        layer = metalLayer
+        wantsLayer = true
+        fitDrawable()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("not used") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        fitDrawable()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        fitDrawable()
+    }
+
+    private func fitDrawable() {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        metalLayer.contentsScale = scale
+        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+    }
+}
+#else
+/// The view mpv's picture appears in.
+final class MPVSurfaceView: UIView {
+    override class var layerClass: AnyClass { MPVMetalLayer.self }
+
+    var metalLayer: MPVMetalLayer { layer as! MPVMetalLayer }
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
+        backgroundColor = .black
+        metalLayer.framebufferOnly = true
+        fitDrawable()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        fitDrawable()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        fitDrawable()
+    }
+
+    private func fitDrawable() {
+        let scale = window?.screen.nativeScale ?? traitCollection.displayScale
+        contentScaleFactor = scale
+        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+    }
+}
+#endif
+#endif

@@ -10,10 +10,17 @@ import SwiftUI
 struct PotluckPlayerApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
-            #if DEBUG && os(macOS)
+            #if DEBUG
+            DebugRoot { ContentView() }
+                #if os(macOS)
                 .task { DebugSnapshot.saveIfRequested() }
+                #endif
+            #else
+            ContentView()
             #endif
         }
+        #if DEBUG
+        .commands { DebugCommands() }
+        #endif
     }
 }
