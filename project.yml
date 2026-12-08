@@ -36,6 +36,25 @@ targets:
     supportedDestinations: [iOS, macOS]
     sources:
       - path: App
+    # Written to App/Info.plist by `xcodegen generate` (not committed) and
+    # merged with the INFOPLIST_KEY_ settings below.
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Remotes are raw IP addresses reached over plain http, which App
+        # Transport Security blocks unless it is told otherwise. Only two
+        # kinds of address are let through, and everything else still needs
+        # https. See "Plain http" in AGENTS.md before widening this.
+        NSAppTransportSecurity:
+          # Servers on the same machine or the local network.
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            # Tailscale addresses (100.64.0.0 to 100.127.255.255), which the
+            # setting above does not cover.
+            100.64.0.0/10:
+              NSExceptionAllowsInsecureHTTPLoads: true
     dependencies:
       - package: PotluckCore
       - package: PlayerKit

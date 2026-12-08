@@ -1,0 +1,416 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import CatalogCache
+import Foundation
+import HealthChecks
+import JellyfinAPI
+import Merging
+import Remotes
+import Testing
+import WatchHistory
+
+/// The dev servers of dev/README.md, for the tests below.
+///
+/// These tests only run when asked for, with `POTLUCK_DEV_SERVERS=1`, because
+/// they need Docker and take server a offline for a while, which every
+/// worktree on the machine notices.
+enum DevServers {
+    static let environment = ProcessInfo.processInfo.environment
+    static let isRequested = environment["POTLUCK_DEV_SERVERS"] == "1"
+
+    static let host = "127.0.0.1"
+    static let portA = Int(environment["POTLUCK_DEV_PORT_A"] ?? "") ?? 8196
+    static let portB = Int(environment["POTLUCK_DEV_PORT_B"] ?? "") ?? 8296
+    // Throwaway accounts that exist only on the local dev servers.
+    static let admin = environment["POTLUCK_DEV_ADMIN"] ?? "admin"
+    static let viewer = environment["POTLUCK_DEV_VIEWER"] ?? "viewer"
+    static let password = environment["POTLUCK_DEV_PASSWORD"] ?? "potluck-dev"
+
+    /// Runs `dev/servers` with the given arguments and waits for it.
+    static func run(_ arguments: String...) throws {
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "dev/servers")
+        let process = Process()
+        process.executableURL = script
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        if process.terminationStatus != 0 {
+            throw Failure(message: "dev/servers \(arguments.joined(separator: " ")) failed")
+        }
+    }
+
+    struct Failure: Error {
+        let message: String
+    }
+}
+
+/// The core wired together as the app wires it, signed in to both servers.
+private struct Core {
+    let store = RemoteStore(
+        credentials: InMemoryCredentialStore(),
+        identity: ClientIdentity(name: "Potluck Player Tests", deviceName: "tests")
+    )
+    let directory = Fixtures.temporaryDirectory()
+    let health: HealthMonitor
+    let cache: CatalogCache
+    let refresher: CatalogRefresher
+    let library: MergedLibrary
+    let a: Remote
+    let b: Remote
+
+    init() async throws {
+        health = HealthMonitor(store: store, settings: .init(interval: .seconds(1), timeout: .seconds(2)))
+        cache = CatalogCache(directory: directory)
+        refresher = CatalogRefresher(store: store, health: health, cache: cache)
+        library = MergedLibrary(store: store, health: health, cache: cache)
+        a = try await store.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        b = try await store.signIn(
+            host: DevServers.host, port: DevServers.portB, username: DevServers.viewer, password: DevServers.password
+        )
+    }
+
+    /// Checks health and fetches both catalogs once.
+    func load() async {
+        await health.checkAll()
+        await refresher.refreshAll()
+    }
+
+    func cleanUp() async {
+        await health.stop()
+        await refresher.stop()
+        for remote in await store.remotes { try? await store.signOut(remote.id) }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// The films dev/README.md lists. Other lanes add films of their own to
+    /// the shared servers, so tests look for these and ignore the rest.
+    static let films: Set = ["Big Buck Bunny", "Elephants Dream", "Potluck Test Pattern", "Tears of Steel"]
+
+    func titles(of remote: Remote) async -> Set<String> {
+        Set(await cache.catalog(for: remote.id)?.movies.map(\.title) ?? [])
+    }
+
+    func entry(_ title: String) async throws -> LibraryEntry {
+        try #require(await library.entries().first { $0.movie.title == title })
+    }
+
+    /// Checks again each second until `remote` is in the wanted state.
+    func waitUntil(_ remote: Remote, within seconds: Int = 90, is wanted: (RemoteHealth) -> Bool) async -> RemoteHealth {
+        for _ in 0 ..< seconds {
+            let state = await health.checkAll()[remote.id] ?? .unknown
+            if wanted(state) { return state }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return await health.health(of: remote.id)
+    }
+}
+
+@Suite(.serialized, .enabled(if: DevServers.isRequested))
+struct DevServerTests {
+    // MARK: Signing in
+
+    @Test func signingInSavesALoginAndSigningOutRevokesIt() async throws {
+        let credentials = InMemoryCredentialStore()
+        let store = RemoteStore(credentials: credentials, identity: ClientIdentity(name: "Potluck Player Tests", deviceName: "tests"))
+
+        let remote = try await store.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        #expect(remote.username == DevServers.viewer)
+        #expect(remote.id == RemoteID(serverID: remote.serverID, userID: remote.userID))
+        #expect(await store.remotes == [remote])
+        let saved = try #require(credentials.all().first)
+        #expect(saved.remote == remote)
+        #expect(!saved.token.isEmpty)
+
+        // The saved token is accepted.
+        let connection = try await store.connection(for: remote.id)
+        try await connection.checkToken(timeout: .seconds(5))
+
+        // Signing in again is the same remote, not a second one.
+        try await store.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        #expect(await store.remotes.count == 1)
+
+        try await store.signOut(remote.id)
+        #expect(await store.remotes.isEmpty)
+        #expect(credentials.all().isEmpty)
+        // The server no longer accepts the token.
+        await #expect(throws: RemoteError.unauthorized) { try await connection.checkToken(timeout: .seconds(5)) }
+    }
+
+    @Test func aWrongPasswordOrADeadAddressIsReported() async throws {
+        let store = RemoteStore(credentials: InMemoryCredentialStore(), identity: ClientIdentity(deviceName: "tests"))
+        await #expect(throws: RemoteError.unauthorized) {
+            try await store.signIn(host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: "wrong")
+        }
+        do {
+            // Nothing listens on port 9: the connection is refused.
+            try await store.signIn(host: DevServers.host, port: 9, username: DevServers.viewer, password: DevServers.password, timeout: .seconds(3))
+            Issue.record("signing in to a dead address should fail")
+        } catch let error as RemoteError {
+            guard case .unreachable = error else {
+                Issue.record("expected unreachable, got \(error)")
+                return
+            }
+        }
+        #expect(await store.remotes.isEmpty)
+    }
+
+    @Test func aProfileCanHoldSeveralAccountsAndServers() async throws {
+        let store = RemoteStore(credentials: InMemoryCredentialStore(), identity: ClientIdentity(deviceName: "tests"))
+        for (port, name) in [(DevServers.portA, DevServers.viewer), (DevServers.portA, DevServers.admin), (DevServers.portB, DevServers.viewer)] {
+            try await store.signIn(host: DevServers.host, port: port, username: name, password: DevServers.password)
+        }
+        let remotes = await store.remotes
+        #expect(remotes.count == 3)
+        #expect(Set(remotes.map(\.serverID)).count == 2)
+        for remote in remotes { try await store.signOut(remote.id) }
+    }
+
+    // MARK: Catalog and merge
+
+    @Test func bothServersMergeIntoOneCatalog() async throws {
+        let core = try await Core()
+        await core.load()
+
+        #expect(await core.titles(of: core.a).isSuperset(of: ["Big Buck Bunny", "Tears of Steel"]))
+        #expect(await core.titles(of: core.b).isSuperset(of: ["Big Buck Bunny", "Elephants Dream", "Potluck Test Pattern"]))
+
+        let entries = await core.library.entries()
+        #expect(Set(entries.map(\.movie.title)).isSuperset(of: Core.films))
+        #expect(entries.map(\.movie.sortTitle) == entries.map(\.movie.sortTitle).sorted())
+        #expect(entries.allSatisfy { $0.isPlayable })
+        // Every copy on either server is in exactly one entry.
+        let copies = await core.cache.catalogs.flatMap(\.movies)
+        #expect(entries.flatMap(\.movie.copies).count == copies.count)
+        #expect(entries.count < copies.count)
+
+        // Big Buck Bunny is on both servers and is one entry with two copies.
+        let bunny = try await core.entry("Big Buck Bunny")
+        #expect(bunny.movie.id == .tmdb("10378"))
+        #expect(bunny.movie.remoteIDs == [core.a.id, core.b.id])
+        #expect(bunny.copies.allSatisfy { $0.health.isOnline })
+        // The nearest copy is the one on the faster remote.
+        let fastest = try #require(await core.health.snapshot.min { ($0.value.responseTime ?? .zero) < ($1.value.responseTime ?? .zero) })
+        #expect(bunny.nearestCopy?.remoteID == fastest.key)
+
+        // The test pattern has no IDs: an entry of its own, keyed by its copy.
+        let pattern = try await core.entry("Potluck Test Pattern")
+        #expect(!pattern.movie.id.isShared)
+        #expect(pattern.movie.copies.map(\.remoteID) == [core.b.id])
+
+        await core.cleanUp()
+    }
+
+    @Test func theBackgroundLoopsFillTheCatalogOnTheirOwn() async throws {
+        let core = try await Core()
+        await core.health.start()
+        await core.refresher.start()
+
+        let filled = Task {
+            for await entries in core.library.updates()
+                where Set(entries.map(\.movie.title)).isSuperset(of: Core.films) && entries.allSatisfy({ $0.isPlayable })
+            {
+                return true
+            }
+            return false
+        }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(30))
+            filled.cancel()
+        }
+        #expect(await filled.value)
+        timeout.cancel()
+        await core.cleanUp()
+    }
+
+    // MARK: Offline and back
+
+    @Test func aServerThatRefusesConnectionsIsOfflineUntilItComesBack() async throws {
+        try await offlineAndBack(hang: false)
+    }
+
+    @Test func aServerThatHangsIsOfflineUntilItComesBack() async throws {
+        try await offlineAndBack(hang: true)
+    }
+
+    private func offlineAndBack(hang: Bool) async throws {
+        let core = try await Core()
+        await core.load()
+        let bunnyOnA = try #require(try await core.entry("Big Buck Bunny").movie.copies.first { $0.remoteID == core.a.id })
+        let before = Date()
+        let listed = await core.library.entries().map(\.id)
+        let savedFromA = try #require(await core.cache.catalog(for: core.a.id))
+
+        if hang { try DevServers.run("offline", "a", "--hang") } else { try DevServers.run("offline", "a") }
+        do {
+            // One round of checks notices, and a hanging server does not
+            // hold it up for longer than the timeout.
+            let clock = ContinuousClock()
+            let started = clock.now
+            let snapshot = await core.health.checkAll()
+            #expect(clock.now - started < .seconds(4))
+
+            guard case let .offline(lastSeen) = snapshot[core.a.id] else {
+                throw DevServers.Failure(message: "server a should be offline, is \(String(describing: snapshot[core.a.id]))")
+            }
+            #expect(try #require(lastSeen) <= Date())
+            #expect(try #require(lastSeen) >= before.addingTimeInterval(-60))
+            #expect(snapshot[core.b.id]?.isOnline == true)
+
+            // The saved catalog is still served: every film is still listed.
+            #expect(await core.library.entries().map(\.id) == listed)
+            // Only on a: listed, not playable, with a last-seen time.
+            let steel = try await core.entry("Tears of Steel")
+            #expect(!steel.isPlayable)
+            #expect(steel.lastSeen == lastSeen)
+            // On both: still playable, from b.
+            let bunny = try await core.entry("Big Buck Bunny")
+            #expect(bunny.isPlayable)
+            #expect(bunny.nearestCopy?.remoteID == core.b.id)
+            // A refresh that fails leaves the saved catalog alone.
+            await core.refresher.refreshAll()
+            await #expect(throws: RemoteError.self) {
+                try await core.cache.refresh(from: core.store.connection(for: core.a.id))
+            }
+            #expect(await core.cache.catalog(for: core.a.id) == savedFromA)
+
+            // Playback that was on a's copy carries on with b's.
+            let next = await core.library.nextCopy(for: bunny.movie.id, afterFailureOf: [bunnyOnA.id])
+            #expect(next?.remoteID == core.b.id)
+            // Tears of Steel has no other copy.
+            #expect(await core.library.nextCopy(for: steel.movie.id, afterFailureOf: [steel.movie.copies[0].id]) == nil)
+        } catch {
+            try DevServers.run("online", "a")
+            await core.cleanUp()
+            throw error
+        }
+        try DevServers.run("online", "a")
+
+        let after = await core.waitUntil(core.a) { $0.isOnline }
+        #expect(after.isOnline)
+        #expect(try await core.entry("Tears of Steel").isPlayable)
+        #expect(await core.library.entries().allSatisfy { $0.isPlayable })
+        await core.cleanUp()
+    }
+
+    // MARK: Needs sign-in
+
+    @Test func aRevokedTokenNeedsSignInAndSigningInAgainRepairsIt() async throws {
+        let core = try await Core()
+        await core.load()
+
+        // Revoke the token behind the store's back, as an administrator
+        // ending the session would.
+        try await core.store.connection(for: core.a.id).signOut()
+
+        let listed = await core.library.entries().map(\.id)
+        let snapshot = await core.health.checkAll()
+        #expect(snapshot[core.a.id] == .needsSignIn)
+        #expect(snapshot[core.b.id]?.isOnline == true)
+        // Its films stay listed and cannot be played from it.
+        #expect(await core.library.entries().map(\.id) == listed)
+        #expect(try await !core.entry("Tears of Steel").isPlayable)
+        #expect(try await core.entry("Big Buck Bunny").nearestCopy?.remoteID == core.b.id)
+
+        // Signing in again is the same remote with a new token.
+        let again = try await core.store.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        #expect(again.id == core.a.id)
+        #expect(await core.health.checkAll()[core.a.id]?.isOnline == true)
+        #expect(try await core.entry("Tears of Steel").isPlayable)
+        await core.cleanUp()
+    }
+
+    @Test func aRemovedAccountNeedsSignIn() async throws {
+        struct User: Decodable {
+            let Id: String
+        }
+
+        let identity = ClientIdentity(name: "Potluck Player Tests", deviceName: "tests")
+        let admins = RemoteStore(credentials: InMemoryCredentialStore(), identity: identity)
+        let admin = try await admins.signIn(
+            host: DevServers.host, port: DevServers.portB, username: DevServers.admin, password: DevServers.password
+        )
+        let adminConnection = try await admins.connection(for: admin.id)
+
+        // A short-lived account on dev server b, removed again below.
+        let name = "potluck-test-\(UUID().uuidString.prefix(8).lowercased())"
+        let user: User = try await adminConnection.decoded(
+            for: Paths.createUserByName(.init(name: name, password: DevServers.password))
+        )
+
+        let store = RemoteStore(credentials: InMemoryCredentialStore(), identity: identity)
+        let health = HealthMonitor(store: store, settings: .init(timeout: .seconds(2)))
+        do {
+            let remote = try await store.signIn(
+                host: DevServers.host, port: DevServers.portB, username: name, password: DevServers.password
+            )
+            #expect(await health.checkAll()[remote.id]?.isOnline == true)
+
+            try await adminConnection.send(Paths.deleteUser(userID: user.Id))
+            #expect(await health.checkAll()[remote.id] == .needsSignIn)
+        } catch {
+            try? await adminConnection.send(Paths.deleteUser(userID: user.Id))
+            try? await admins.signOut(admin.id)
+            throw error
+        }
+        try await admins.signOut(admin.id)
+    }
+
+    // MARK: Playback
+
+    @Test func playbackIsReportedToTheServerAndRememberedByTheApp() async throws {
+        let core = try await Core()
+        await core.load()
+        let history = WatchHistoryStore(file: nil)
+        let bunny = try await core.entry("Big Buck Bunny")
+        let copy = try #require(bunny.nearestCopy)
+        let connection = try await core.store.connection(for: copy.remoteID)
+
+        // The file itself can be fetched, as a player engine would.
+        let url = try #require(connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.sources.first?.id))
+        var request = URLRequest(url: url)
+        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        #expect((response as? HTTPURLResponse)?.statusCode == 206)
+        #expect(data.count == 1024)
+
+        let session = PlaybackSession(movie: bunny.movie, copy: copy, connection: connection, history: history, reportInterval: .zero)
+        #expect(await session.started(at: .zero))
+        #expect(await session.progressed(to: .seconds(20)))
+        #expect(await session.progressed(to: .seconds(25), isPaused: true))
+        #expect(await session.stopped(at: .seconds(30)))
+
+        // History is the app's, under the film's TMDB ID.
+        let entry = try #require(await history.entry(for: bunny.movie))
+        #expect(entry.id == .tmdb("10378"))
+        #expect(entry.position == 30)
+        #expect(!entry.isPlayed)
+
+        // Carrying on from the other copy starts from the same position.
+        let other = try #require(await core.library.nextCopy(for: bunny.movie.id, afterFailureOf: [copy.id]))
+        #expect(other.remoteID != copy.remoteID)
+        let resumed = PlaybackSession(
+            movie: bunny.movie, copy: other, connection: try await core.store.connection(for: other.remoteID),
+            history: history, reportInterval: .zero
+        )
+        #expect(await resumed.started(at: .seconds(entry.position)))
+        #expect(await resumed.stopped(at: .seconds(45)))
+        #expect(await history.entry(for: bunny.movie)?.position == 45)
+        await core.cleanUp()
+    }
+}
