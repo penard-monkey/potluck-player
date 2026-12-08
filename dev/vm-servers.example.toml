@@ -1,0 +1,51 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Settings for dev/vm-servers. Copy this file to dev/vm-servers.local.toml,
+# which git ignores, and fill it in. Your own host names, addresses, folders
+# and titles belong only in that copy, never in this repository.
+#
+# This example shares out the Blender films that `dev/servers media`
+# downloads, seen from a Parallels machine that shares the Mac's home folder.
+
+# The machine as ssh knows it: a Host from ~/.ssh/config, or user@address.
+# The login needs sudo without a password the first time, to install Docker.
+ssh = "my-vm"
+
+# The machine's name in Parallels, for sleep-vm and wake-vm.
+vm = "My Debian VM"
+
+# The machine's address as the Mac reaches it. Leave it out to have it asked
+# from the machine over ssh each time.
+# address = "192.0.2.10"
+
+# Where the library is, as paths on the machine. It is mounted read only and
+# never copied.
+[media]
+films = "/media/psf/Home/.local/share/potluck-player-dev/media"
+shows = "/media/psf/Home/Shows"
+
+# Each film folder, relative to media.films, and the servers that get it.
+# Here Big Buck Bunny ends up on all three servers (as two different files),
+# two films on two servers, and one on a single server.
+[films]
+"a/Big Buck Bunny (2008) [tmdbid-10378]" = ["c", "e"]
+"b/Big Buck Bunny (2008) [tmdbid-10378]" = ["d"]
+"a/Tears of Steel (2012) [tmdbid-133701]" = ["c", "d"]
+"b/Elephants Dream (2006) [tmdbid-9761]" = ["d", "e"]
+"b/Potluck Test Pattern" = ["e"]
+
+# Shows are shared out by season: [shows."<show folder>"."<season folder>"],
+# then for each server "all" for the whole season, or the episodes it gets.
+# Episodes are told apart by the S01E02 in their file names.
+#
+# [shows."Some Show"."Season 1"]
+# c = "all"
+# d = "1-4"
+#
+# [shows."Some Show"."Season 2"]
+# d = "1-6"
+# e = "5-10, 12"

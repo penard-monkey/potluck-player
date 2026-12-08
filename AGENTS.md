@@ -68,7 +68,8 @@ The project is MPL-2.0, which applies file by file.
   lists the merged catalog.
 - `Packages/PlayerKit/`: the `Player` protocol, `PlayerEvent` and
   `PlayerFailure`.
-- `dev/`: `dev/servers` and its Docker Compose file. See dev/README.md.
+- `dev/`: `dev/servers` and its Docker Compose file, and `dev/vm-servers`
+  with its example config. See dev/README.md.
 
 ## Build, test and run
 
@@ -219,3 +220,37 @@ is never to be used for testing. The dev servers and their films are shared by
 every worktree on the machine, so taking one offline affects other sessions
 using them; bring it back when you finish. Accounts and films are listed in
 dev/README.md.
+
+## Servers on a virtual machine
+
+`dev/vm-servers` runs three more servers, c, d and e, on a Linux virtual
+machine, with a real library shared out between them: films on one, two or
+all three servers, and shows split by season or episode. It works over ssh
+from the Mac and is set up per machine in `dev/vm-servers.local.toml`; if
+that file is missing, this machine has no such servers. dev/README.md has the
+details.
+
+```sh
+dev/vm-servers status
+dev/vm-servers offline c [--hang]
+dev/vm-servers online c
+dev/vm-servers sleep-vm        # the whole machine goes to sleep; all three go away
+dev/vm-servers wake-vm
+POTLUCK_PASSWORD=potluck-dev swift run --package-path Packages/PotluckCore \
+  potluck-catalog $(dev/vm-servers remotes --all)
+```
+
+- **`dev/vm-servers.local.toml` is never committed**, and nothing from it
+  goes anywhere in the repository: no ssh host, address, folder path, or film
+  or show title. The same goes for output of `status` and `potluck-catalog`
+  against these servers: keep it out of commits, tests and docs. Tests that
+  need known titles use the Blender films on servers a and b.
+- **The library belongs to the person and is only ever read.** It is mounted
+  read only; never copy, move, rename or write to it.
+- Like servers a and b, these are shared by every worktree: bring a server
+  back, and wake the machine, when you finish.
+- A program that gets "No route to host" from these servers while `curl`
+  works is being refused by macOS's Local Network permission. Agents'
+  terminals usually are: run `dev/vm-servers tunnel` and pass
+  `$(dev/vm-servers remotes --all --tunnel)` instead, and close it with
+  `tunnel --stop` when you finish. See dev/README.md.
