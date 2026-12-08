@@ -63,7 +63,9 @@ The project is MPL-2.0, which applies file by file.
   `com.penard.potluckplayer`; iCloud (CloudKit) and Keychain sharing are on in
   `App/PotluckPlayer.entitlements`.
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
-  `Merging`, `WatchHistory`; one test target, `PotluckCoreTests`.
+  `Merging`, `WatchHistory`, each building on the ones before it; one test
+  target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
+  lists the merged catalog.
 - `Packages/PlayerKit/`: the `Player` protocol, `PlayerEvent` and
   `PlayerFailure`.
 - `dev/`: `dev/servers` and its Docker Compose file. See dev/README.md.
@@ -79,6 +81,13 @@ xcodegen generate
 # Tests, no simulator
 swift test --package-path Packages/PotluckCore
 swift test --package-path Packages/PlayerKit
+
+# The same, plus the tests against the dev servers (they must be up)
+POTLUCK_DEV_SERVERS=1 swift test --package-path Packages/PotluckCore
+
+# The merged catalog from both dev servers; --watch keeps printing as servers
+# go offline and come back
+swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 # App on an iPad simulator
 xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
@@ -99,6 +108,17 @@ before adding `-allowProvisioningDeviceRegistration`: it uses a device slot). Wi
 place of `-allowProvisioningUpdates`: the app runs, with no iCloud, Keychain
 sharing or sandbox.
 
+**Tests against the dev servers** are skipped unless `POTLUCK_DEV_SERVERS=1`
+is set. They take server a offline twice, for under a minute in all, and
+bring it back; other sessions using the servers will notice. They look for
+the films in dev/README.md by title and ignore any others, so adding films to
+a dev server does not break them.
+
+**What `swift test` cannot reach.** The Keychain store
+(`KeychainCredentialStore`) and iCloud sync (`CloudKitWatchHistorySync`) need
+the app's entitlements, so they only work in a team-signed app. Tests use
+`InMemoryCredentialStore` and a stand-in for iCloud instead.
+
 **A picture of the Mac app.** A terminal usually has no screen-recording
 permission, so a debug build can save its own window:
 
@@ -110,6 +130,23 @@ It writes the PNG about two seconds after launch and keeps running. Use the
 ad-hoc build above for pictures: a team-signed build is sandboxed and can only
 write inside its own container (`~/Library/Containers/com.penard.potluckplayer`),
 which a terminal is usually not allowed to read.
+
+## Plain http
+
+Remotes are raw IP addresses over plain `http`: the dev servers on localhost,
+a server on the local network, and Tailscale's `100.x` addresses. App
+Transport Security blocks plain http by default, so `project.yml` sets
+`NSAppTransportSecurity` to let through exactly two kinds of address:
+
+- `NSAllowsLocalNetworking`: this machine and the local network.
+- An exception for `100.64.0.0/10`, the range Tailscale gives its machines.
+  The local-networking setting does not cover it (tried on macOS 27: requests
+  to a `100.x` address fail with error -1022 without this entry).
+
+Everything else still needs `https`. Do not replace this with
+`NSAllowsArbitraryLoads`. If remotes ever get host names or addresses outside
+these ranges, add the narrowest entry that covers them. A player engine that
+opens its own connections (VLCKit, MPVKit) is not subject to any of this.
 
 ## Dev servers
 
