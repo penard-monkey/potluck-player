@@ -169,6 +169,11 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   system log: `/usr/bin/log show --last 5m --info --predicate 'subsystem ==
   "com.penard.potluckplayer"'` (in zsh, plain `log` is a shell command). It
   never holds a token or a stream address; keep it that way.
+- **No window after `open`?** macOS may be restoring a saved state with no
+  windows. Add `--args -ApplePersistenceIgnoreState YES` at the end.
+- **Showing failover with mpv** takes a seek: it buffers minutes ahead, so
+  after stopping a server use `POTLUCK_SEEK=<seconds after launch>:<position>`
+  to jump past what it already holds.
 - **Logins in an ad-hoc build** go to a file in the data folder
   (`debug-logins.json`), since the Keychain needs the team's entitlements. A
   release build without entitlements keeps them in memory only.

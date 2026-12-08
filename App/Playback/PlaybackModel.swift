@@ -257,7 +257,7 @@ final class PlaybackModel: Identifiable {
         } else if dropped.isEmpty {
             phase = .failed("This file could not be played.")
         } else {
-            phase = .waiting("\(from) stopped responding and no other server has this. Your place is saved.")
+            phase = .waiting("\(from) stopped responding and no other server holding this is answering. Your place is saved.")
             Log.playback("No other copy online; waiting")
             tasks.append(Task { [weak self] in await self?.waitForACopy() })
         }
