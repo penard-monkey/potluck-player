@@ -40,7 +40,9 @@ enum DebugSnapshot {
     }
 
     private static func save(to url: URL) {
-        guard let window = NSApp.windows.first(where: \.isVisible),
+        // A sheet is a window of its own, attached to the one it covers.
+        guard let main = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }),
+              let window = Optional(main.attachedSheet ?? main),
               let view = window.contentView?.superview ?? window.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else {
