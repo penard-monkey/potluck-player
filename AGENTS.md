@@ -152,6 +152,8 @@ which a terminal is usually not allowed to read.
   film's name>"` in the environment opens the test screen playing that film,
   and `-playerEngine vlc` or `mpv` as a launch argument picks the engine: use
   both with `xcrun simctl launch` to take pictures of playback.
+  `POTLUCK_PLAY_VERSION=converted` plays the server's converted version, and
+  `=broken` gives a bad address first, to show the fallback.
 - `scripts/compare-engines mac|ipad [folder]` plays every dev-server film on
   each engine and prints start time, seek times, processor use, energy and
   memory. It needs the dev servers up and a debug build. Nothing else heavy

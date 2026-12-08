@@ -57,6 +57,11 @@ final class MPVCore: @unchecked Sendable {
             // Stay alive between streams, and end a stream when it ends.
             "idle": "yes",
             "keep-open": "no",
+            // How much of the film mpv keeps in memory ahead of and behind
+            // the position. Its own limits (150 and 50 MiB) are a lot for an
+            // iPad; these still hold minutes of an ordinary film.
+            "demuxer-max-bytes": "64MiB",
+            "demuxer-max-back-bytes": "16MiB",
         ]
         // Sound through AVFoundation, never mpv's CoreAudio output: with that
         // one, this build of mpv crashes the app when the Mac's audio devices

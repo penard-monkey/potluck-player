@@ -172,17 +172,25 @@ final class PlayerTestModel {
     }
 
     /// `POTLUCK_PLAY=<part of a film's name>` plays that film at launch, for
-    /// taking pictures of the app from a script.
+    /// taking pictures of the app from a script. `POTLUCK_PLAY_VERSION` is
+    /// `converted` to start with the server's converted version, or `broken`
+    /// to give an address that is not a film as the file, which shows the
+    /// engine failing and the converted version taking over.
     func playRequestedAtLaunch(on engine: PlayerEngine) {
-        guard player == nil, let wanted = ProcessInfo.processInfo.environment["POTLUCK_PLAY"],
+        let environment = ProcessInfo.processInfo.environment
+        guard player == nil, let wanted = environment["POTLUCK_PLAY"],
               let film = films.first(where: { $0.name.localizedCaseInsensitiveContains(wanted) })
         else { return }
-        play(film, on: engine)
-        if let start = ProcessInfo.processInfo.environment["POTLUCK_PLAY_FROM"].flatMap(Double.init) {
-            Task {
-                try? await Task.sleep(for: .seconds(4))
-                seek(to: .seconds(start))
-            }
+        switch environment["POTLUCK_PLAY_VERSION"] {
+        case "converted":
+            forcesConverted = true
+            play(film, on: engine)
+        case "broken":
+            let notAFilm = film.direct.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "System/Info/Public")
+            play([notAFilm, film.converted], title: film.name, id: film.id, length: film.length, on: engine)
+        default:
+            play(film, on: engine)
         }
     }
 

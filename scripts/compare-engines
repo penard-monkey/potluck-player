@@ -31,6 +31,12 @@ ENGINES = ["vlc", "mpv"]
 AWAKE = ["caffeinate", "-dims"]
 
 
+def screen_is_locked():
+    """The Mac app opens no window behind a locked screen, so nothing would run."""
+    listing = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, text=True).stdout
+    return "<key>CGSSessionScreenIsLocked</key>\n\t\t\t<true/>" in listing.replace("\r", "")
+
+
 def run_mac(engine, folder):
     app = ROOT / ".build/xcode/Build/Products/Debug/Potluck Player.app"
     if not app.exists():
@@ -98,6 +104,8 @@ def main():
     if len(sys.argv) < 2 or sys.argv[1] not in ("mac", "ipad"):
         sys.exit(__doc__)
     where = sys.argv[1]
+    if where == "mac" and screen_is_locked():
+        sys.exit("The Mac's screen is locked: the app opens no window, so nothing can be played. Unlock it and run again.")
     folder = Path(sys.argv[2] if len(sys.argv) > 2 else ROOT / ".build/engine-comparison").resolve()
     folder.mkdir(parents=True, exist_ok=True)
     results = {}

@@ -23,6 +23,10 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     private nonisolated(unsafe) let player = VLCMediaPlayer()
     private let relay = VLCRelay()
     private var isLoaded = false
+    // Whether VLC has started on the stream given to `play`, and whether it
+    // has shown any of it.
+    private var hasOpened = false
+    private var hasPlayed = false
     /// Set by a load or a seek; the next time report goes out at once.
     private var isWaitingForFrame = false
     /// VLC answers a seek at once with a time report that just repeats the
@@ -55,6 +59,8 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         self.position = position
         isLoaded = true
         isWaitingForFrame = true
+        hasOpened = false
+        hasPlayed = false
         seekEcho = nil
         decoder = nil
         recentErrors = []
@@ -152,6 +158,7 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         if time == seekEcho { return }
         seekEcho = nil
         position = .milliseconds(Int(time))
+        hasPlayed = true
         if isWaitingForFrame || ContinuousClock.now - lastReport >= .seconds(1) {
             isWaitingForFrame = false
             lastReport = .now
@@ -159,11 +166,22 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         }
     }
 
-    fileprivate func stateChanged() {
+    fileprivate func stateChanged(to state: VLCMediaPlayerState) {
         guard isLoaded else { return }
-        switch player.state {
-        case .ended:
+        switch state {
+        case .opening, .buffering, .playing:
+            hasOpened = true
+        case .ended, .stopped:
+            // A "stopped" before VLC opened this stream belongs to the one
+            // that was playing before it.
+            guard hasOpened else { return }
             isLoaded = false
+            // Given something that is not a film, VLC reports no error: it
+            // just finishes without ever having shown a frame.
+            if !hasPlayed {
+                continuation.yield(.failed(.unsupportedMedia, position: .zero))
+                return
+            }
             // A stream that stops well short of its length was cut off.
             let length = Int(player.media?.length.intValue ?? 0)
             if length > 0, position < .milliseconds(length - 10000) {
@@ -216,8 +234,12 @@ private final class VLCRelay: NSObject, VLCMediaPlayerDelegate, VLCLogging, @unc
         forward { $0.timeChanged() }
     }
 
-    func mediaPlayerStateChanged(_: Notification) {
-        forward { $0.stateChanged() }
+    func mediaPlayerStateChanged(_ notification: Notification) {
+        // The state is read here, as it changes: by the time the main thread
+        // gets to it, VLC may have moved on (a stream that fails goes through
+        // "opening" and "ended" to "stopped" in a moment).
+        guard let state = (notification.object as? VLCMediaPlayer)?.state else { return }
+        forward { $0.stateChanged(to: state) }
     }
 
     func handleMessage(_ message: String, logLevel level: VLCLogLevel, context _: VLCLogContext?) {
