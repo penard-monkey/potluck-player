@@ -79,3 +79,103 @@ Settings, all optional environment variables:
 
 With `POTLUCK_DEV_BIND=0.0.0.0` anyone on the network can sign in with the
 password above, so set `POTLUCK_DEV_PASSWORD` too.
+
+# Servers on a virtual machine
+
+`dev/vm-servers` runs three more stock Jellyfin servers, `c`, `d` and `e`, in
+Docker on a Linux virtual machine, and shares one existing library out between
+them. It is closer to real use than the servers on localhost: a real network
+address, a library of real size, shows as well as films, and a whole machine
+that can go to sleep like a friend's MacBook. `dev/servers` is not affected
+and both can run at once.
+
+Everything is done from the Mac over ssh. It needs ssh, curl and Python 3.11
+or later on the Mac, and a Debian machine you can ssh into with sudo; the
+first `up` installs Docker there from Debian's packages. `sleep-vm` and
+`wake-vm` need the machine to be a Parallels one.
+
+```sh
+dev/vm-servers up                 # start c, d and e, set them up, wait for the library scan
+dev/vm-servers status             # which servers answer, and their films and episodes
+dev/vm-servers offline c          # stop server c: connections are refused
+dev/vm-servers offline c --hang   # freeze server c: connections hang
+dev/vm-servers online c           # bring it back, from either kind of offline
+dev/vm-servers sleep-vm           # suspend the whole machine: all three go away at once
+dev/vm-servers wake-vm            # resume it and wait for the servers
+dev/vm-servers down               # stop all three, keeping accounts and libraries
+dev/vm-servers reset              # remove accounts and libraries; the films are not touched
+```
+
+The servers listen on the machine's ports 8196, 8296 and 8396, with the same
+`admin` and `viewer` accounts as above. They are open to whatever network the
+machine is on, so keep it on a private one (Parallels' shared network is), or
+set `POTLUCK_DEV_PASSWORD`.
+
+## Your setup
+
+What is specific to one setup lives in `dev/vm-servers.local.toml`, which git
+ignores: the ssh host, the machine's name, where the library is, and which
+server gets what. **Never commit it, and never put its host names, addresses,
+folders or titles anywhere else in the repository.** Start from the example,
+which shares out the Blender films from `dev/servers`:
+
+```sh
+cp dev/vm-servers.example.toml dev/vm-servers.local.toml
+```
+
+- Films are shared out by folder, and shows by season; a season can also be
+  split by episode (`d = "1-4"`), for shows with a single season.
+- The library is mounted read only, folder by folder and file by file, and
+  never copied. Each server's own state is in a Docker volume on the machine.
+- Films and shows get their TMDB and IMDb IDs from Jellyfin's metadata
+  sources, so the machine needs internet. `up` waits for the scan and names
+  anything left with no ID.
+- After changing the split, run `up` again.
+
+Settings, all optional environment variables: `POTLUCK_VM_CONFIG` (another
+config file), `POTLUCK_VM_SSH`, `POTLUCK_VM_NAME` and `POTLUCK_VM_ADDRESS`
+(in place of `ssh`, `vm` and `address` in the file), `POTLUCK_VM_PORT_C`,
+`_D` and `_E`, `POTLUCK_VM_TUNNEL_OFFSET` (300), `POTLUCK_VM_SCAN_MINUTES` (how long `up` waits for a scan, 60
+by default), and the account and Jellyfin version variables of `dev/servers`.
+
+## The merged catalog
+
+`dev/vm-servers remotes` prints the servers as arguments for
+`potluck-catalog`, and `--all` adds servers a and b:
+
+```sh
+export POTLUCK_PASSWORD=potluck-dev
+swift run --package-path Packages/PotluckCore potluck-catalog $(dev/vm-servers remotes)
+swift run --package-path Packages/PotluckCore potluck-catalog --watch $(dev/vm-servers remotes --all)
+```
+
+## Three ways to be offline
+
+| Command | What a client sees |
+| --- | --- |
+| `offline c` | connection refused, at once |
+| `offline c --hang` | the connection opens and nothing answers |
+| `sleep-vm` | nothing at the address at all: connections time out, for all three servers |
+
+## Local network permission
+
+macOS decides app by app who may talk to other machines on the local network
+(System Settings → Privacy & Security → Local Network), and a virtual machine
+counts as one. A program that is refused gets "No route to host" while `curl`
+and `ssh` work ("The Internet connection appears to be offline" from
+`potluck-catalog`). The script itself makes its requests with the system's
+`curl`, which is never refused.
+
+When `potluck-catalog` or another program is refused, either allow the
+terminal it runs in there, or go round it with a tunnel, which gives each
+server a port on localhost over ssh:
+
+```sh
+dev/vm-servers tunnel             # c, d and e on 127.0.0.1:8496, :8596 and :8696
+swift run --package-path Packages/PotluckCore potluck-catalog $(dev/vm-servers remotes --all --tunnel)
+dev/vm-servers tunnel --stop
+```
+
+Through the tunnel every kind of offline looks alike (the connection opens,
+then closes or hangs), so test how offline looks against the machine's own
+address. The app asks for the permission itself the first time it connects.

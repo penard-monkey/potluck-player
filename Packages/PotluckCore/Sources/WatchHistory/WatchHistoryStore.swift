@@ -18,14 +18,20 @@ public protocol WatchHistorySync: Sendable {
 
 /// The app's watch history: saved on the device and synced through iCloud.
 ///
-/// The app owns it. Nothing here is read from or written to a server's own
-/// played state.
+/// The app owns it. Nothing is ever written to a server's own played state.
+/// A server's played state is read only by `WatchHistoryImporter`, whose
+/// entries fill gaps and never replace one the app recorded: see
+/// `WatchEntry.winner`.
 public actor WatchHistoryStore {
     private struct File: Codable {
         var version = 1
         var entries: [WatchEntry]
         /// Entries changed here that the cloud does not have yet.
         var pending: [MovieID]
+        /// The remotes whose history was imported, and when. Missing in
+        /// files saved before importing existed.
+        var imports: [String: Date]?
+        var pendingImports: [String]?
     }
 
     private let file: URL?
@@ -33,6 +39,8 @@ public actor WatchHistoryStore {
     private let now: @Sendable () -> Date
     private var saved: [MovieID: WatchEntry] = [:]
     private var pending: Set<MovieID> = []
+    private var imports: [RemoteID: Date] = [:]
+    private var pendingImports: Set<RemoteID> = []
     private let changes = Broadcast<[WatchEntry]>()
 
     /// `file` is where history is kept on the device; nil keeps it in memory
@@ -46,6 +54,8 @@ public actor WatchHistoryStore {
         {
             saved = Dictionary(decoded.entries.map { ($0.id, $0) }, uniquingKeysWith: WatchEntry.winner)
             pending = Set(decoded.pending)
+            for (id, date) in decoded.imports ?? [:] { imports[RemoteID(rawValue: id)] = date }
+            pendingImports = Set((decoded.pendingImports ?? []).map(RemoteID.init(rawValue:)))
         }
     }
 
@@ -57,7 +67,7 @@ public actor WatchHistoryStore {
     }
 
     /// The entry for a film, looked up under every ID the film is known by.
-    /// When more than one is found the most recent wins.
+    /// When more than one is found, `WatchEntry.winner` chooses.
     public func entry(for movie: MergedMovie) -> WatchEntry? {
         entry(for: movie.allIDs)
     }
@@ -115,14 +125,70 @@ public actor WatchHistoryStore {
         changes.send(entries)
     }
 
+    // MARK: Importing
+
+    /// Adds entries read from a server's own played state, where the app has
+    /// none of its own. Returns the entries that changed here.
+    ///
+    /// An entry is left out when the app recorded one for the film, under
+    /// the entry's ID or any of `otherIDs[id]`, the film's other IDs. Against
+    /// an entry imported earlier, the most recent activity wins.
+    @discardableResult
+    public func fillGaps(with imported: [WatchEntry], otherIDs: [MovieID: [MovieID]] = [:]) -> [WatchEntry] {
+        var changed: [WatchEntry] = []
+        for var entry in imported where entry.markedRemote == nil {
+            entry.origin = .imported
+            let ids = [entry.id] + (otherIDs[entry.id] ?? [])
+            if ids.contains(where: { saved[$0]?.origin == .app }) { continue }
+            if let mine = saved[entry.id], WatchEntry.winner(mine, entry) == mine { continue }
+            saved[entry.id] = entry
+            pending.insert(entry.id)
+            changed.append(entry)
+        }
+        if !changed.isEmpty {
+            save()
+            changes.send(entries)
+        }
+        return changed
+    }
+
+    /// The remotes whose history has been imported, on this device or on
+    /// another one that has synced since.
+    public var importedRemotes: Set<RemoteID> { Set(imports.keys) }
+
+    public func hasImported(from id: RemoteID) -> Bool {
+        imports[id] != nil
+    }
+
+    /// Remembers that a remote's history was imported, here and, after the
+    /// next sync, on the person's other devices. It stays remembered when
+    /// the remote is signed out and added again.
+    public func markImported(from id: RemoteID) {
+        guard imports[id] == nil else { return }
+        imports[id] = now()
+        pendingImports.insert(id)
+        save()
+    }
+
     // MARK: Syncing
 
-    /// Takes in entries from another device. For each film the most recent
-    /// update wins. Returns the entries that changed here.
+    /// Takes in entries from another device. For each film
+    /// `WatchEntry.winner` chooses: an entry the app recorded over an
+    /// imported one, else the most recent update. Returns the entries that
+    /// changed here.
     @discardableResult
     public func merge(_ incoming: [WatchEntry]) -> [WatchEntry] {
         var changed: [WatchEntry] = []
         for entry in incoming {
+            if let remote = entry.markedRemote {
+                // Another device imported this remote's history. The earlier
+                // date is kept so every device ends up with the same one.
+                if imports[remote].map({ entry.updatedAt <= $0 }) ?? true {
+                    imports[remote] = entry.updatedAt
+                    pendingImports.remove(remote)
+                }
+                continue
+            }
             guard let mine = saved[entry.id] else {
                 saved[entry.id] = entry
                 changed.append(entry)
@@ -147,25 +213,34 @@ public actor WatchHistoryStore {
     /// changed here. Does nothing when the store has no sync.
     ///
     /// A film changed on two devices between two syncs is settled when each
-    /// takes in the other's version: the most recent update wins on both.
+    /// takes in the other's version: the same entry wins on both.
     public func synchronize() async throws {
         guard let sync else { return }
         merge(try await sync.fetchChanges())
 
         let outgoing = pending.compactMap { saved[$0] }
-        guard !outgoing.isEmpty else { return }
-        try await sync.upload(outgoing)
+        let markers = pendingImports.compactMap { id in imports[id].map { WatchEntry.importMarker(for: id, at: $0) } }
+        guard !outgoing.isEmpty || !markers.isEmpty else { return }
+        try await sync.upload(outgoing + markers)
         // Only what was sent is settled; an entry changed during the upload
         // stays pending for the next sync.
         for entry in outgoing where saved[entry.id] == entry {
             pending.remove(entry.id)
+        }
+        for marker in markers {
+            if let id = marker.markedRemote { pendingImports.remove(id) }
         }
         save()
     }
 
     private func save() {
         guard let file else { return }
-        let contents = File(entries: saved.values.sorted { $0.id < $1.id }, pending: pending.sorted())
+        let contents = File(
+            entries: saved.values.sorted { $0.id < $1.id },
+            pending: pending.sorted(),
+            imports: Dictionary(uniqueKeysWithValues: imports.map { ($0.key.rawValue, $0.value) }),
+            pendingImports: pendingImports.map(\.rawValue).sorted()
+        )
         guard let data = try? JSONEncoder().encode(contents) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)

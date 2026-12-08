@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+"""Three stock Jellyfin servers on a virtual machine, sharing out one library. See dev/README.md.
+
+Runs on the Mac and does everything on the machine over ssh. What is specific
+to one setup (the ssh host, the media folders, which server gets what) is read
+from dev/vm-servers.local.toml, which is never committed. Needs ssh, curl and
+Python 3.11 or later; standard library only.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.parse
+from pathlib import Path, PurePosixPath
+
+DEV_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = Path(os.environ.get("POTLUCK_VM_CONFIG", DEV_DIR / "vm-servers.local.toml"))
+
+# The same ports on the machine as dev/servers uses on localhost, plus one.
+PORTS = {
+    "c": int(os.environ.get("POTLUCK_VM_PORT_C", "8196")),
+    "d": int(os.environ.get("POTLUCK_VM_PORT_D", "8296")),
+    "e": int(os.environ.get("POTLUCK_VM_PORT_E", "8396")),
+}
+JELLYFIN_TAG = os.environ.get("POTLUCK_DEV_JELLYFIN_TAG", "12.4")
+
+# The same throwaway accounts as dev/servers. Never reuse these on a real
+# server, and never put a real server's login in this repository.
+ADMIN = os.environ.get("POTLUCK_DEV_ADMIN", "admin")
+VIEWER = os.environ.get("POTLUCK_DEV_VIEWER", "viewer")
+PASSWORD = os.environ.get("POTLUCK_DEV_PASSWORD", "potluck-dev")
+
+# On the machine: the generated Compose file. Server state is in Docker
+# volumes there, never on a folder shared with the Mac.
+REMOTE_DIR = "potluck-vm-servers"
+PROJECT = "potluck-vm"
+# `tunnel` makes each server answer on localhost too, on its port plus this.
+TUNNEL_OFFSET = int(os.environ.get("POTLUCK_VM_TUNNEL_OFFSET", "300"))
+TUNNEL_SOCKET = Path(os.environ.get("POTLUCK_DEV_HOME", Path.home() / ".local/share/potluck-player-dev")) / "vm-tunnel"
+VIDEO = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".ts", ".webm", ".wmv", ".mpg"}
+SCAN_MINUTES = int(os.environ.get("POTLUCK_VM_SCAN_MINUTES", "60"))
+
+
+def say(message):
+    print(message, flush=True)
+
+
+def fail(message):
+    sys.exit(f"dev/vm-servers: {message}")
+
+
+# --- settings --------------------------------------------------------------
+
+_config = None
+
+
+def config():
+    global _config
+    if _config is None:
+        if not CONFIG_PATH.exists():
+            fail(f"{CONFIG_PATH} is missing; copy dev/vm-servers.example.toml to it and fill it in")
+        with open(CONFIG_PATH, "rb") as file:
+            _config = tomllib.load(file)
+    return _config
+
+
+def ssh_host():
+    host = os.environ.get("POTLUCK_VM_SSH") or config().get("ssh")
+    if not host:
+        fail("no ssh host; set `ssh` in the config file or POTLUCK_VM_SSH")
+    return host
+
+
+def vm_name():
+    name = os.environ.get("POTLUCK_VM_NAME") or config().get("vm")
+    if not name:
+        fail("no machine name; set `vm` in the config file or POTLUCK_VM_NAME")
+    return name
+
+
+# --- the machine -----------------------------------------------------------
+
+
+def ssh(command, stdin=None, check=True, timeout=None):
+    """Runs a shell command on the machine and returns what it printed."""
+    try:
+        result = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ssh_host(), command],
+            input=stdin, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if check:
+            fail(f"the machine did not answer in time: {command}")
+        return None
+    if result.returncode != 0:
+        if check:
+            sys.stderr.write(result.stderr)
+            fail(f"on the machine, this failed: {command}")
+        return None
+    return result.stdout
+
+
+def docker(*args, check=True):
+    return ssh("docker " + " ".join(shlex.quote(arg) for arg in args), check=check)
+
+
+def compose(*args):
+    return ssh(f"cd {REMOTE_DIR} && docker compose -p {PROJECT} " + " ".join(shlex.quote(arg) for arg in args))
+
+
+def vm_state():
+    """running, suspended, stopped…, or None when it cannot be told."""
+    name = os.environ.get("POTLUCK_VM_NAME") or config().get("vm")
+    if not name or shutil.which("prlctl") is None:
+        return None
+    result = subprocess.run(["prlctl", "status", name], capture_output=True, text=True)
+    return result.stdout.split()[-1] if result.returncode == 0 and result.stdout.split() else None
+
+
+def need_vm_running():
+    state = vm_state()
+    if state not in (None, "running"):
+        fail(f"the machine is {state}; run `dev/vm-servers wake-vm` first")
+
+
+_address = None
+
+
+def address(check=True):
+    """The machine's address as the Mac reaches it."""
+    global _address
+    if _address is None:
+        _address = os.environ.get("POTLUCK_VM_ADDRESS") or config().get("address")
+    if _address is None:
+        # The address ssh itself reached, as the machine sees it.
+        out = ssh("set -- $SSH_CONNECTION; echo $3", check=check, timeout=10)
+        _address = (out or "").strip() or None
+    return _address
+
+
+def base_url(server):
+    host = address()
+    return f"http://[{host}]:{PORTS[server]}" if ":" in host else f"http://{host}:{PORTS[server]}"
+
+
+def container(server):
+    return f"potluck-jellyfin-{server}"
+
+
+def container_states():
+    out = docker("ps", "--all", "--filter", "name=potluck-jellyfin-", "--format", "{{.Names}} {{.State}}", check=False)
+    states = dict(line.split() for line in (out or "").splitlines() if line.strip())
+    return {server: states.get(container(server), "not created") for server in PORTS}
+
+
+def cmd_setup_vm(_args):
+    """Installs Docker from Debian's own packages. Safe to run again."""
+    need_vm_running()
+    if ssh("command -v docker && docker compose version", check=False) is None:
+        say("installing Docker on the machine (Debian's docker.io and docker-compose)")
+        ssh("sudo -n apt-get update -q && "
+            "sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io docker-compose")
+    ssh('sudo -n usermod -aG docker "$USER" && sudo -n systemctl enable --now docker')
+    if docker("version", "--format", "{{.Server.Version}}", check=False) is None:
+        fail("Docker is installed but this user cannot reach it yet; "
+             "close any shared ssh connection to the machine (ssh -O exit) and run again")
+    say("Docker is ready on the machine")
+
+
+# --- the split -------------------------------------------------------------
+
+
+def episode_numbers(spec):
+    """'all' -> None; '1-4,7' -> {1, 2, 3, 4, 7}."""
+    if spec == "all":
+        return None
+    numbers = set()
+    for part in str(spec).split(","):
+        first, _, last = part.strip().partition("-")
+        try:
+            numbers.update(range(int(first), int(last or first) + 1))
+        except ValueError:
+            fail(f"episodes are 'all' or numbers like '1-4,7', not {spec!r}")
+    return numbers
+
+
+def episode_of(name):
+    match = re.search(r"[Ss]\d+[Ee](\d+)", name)
+    return int(match.group(1)) if match else None
+
+
+LISTING = """
+import json, os, sys
+print(json.dumps({path: sorted(os.listdir(path)) if os.path.isdir(path) else None for path in json.load(sys.stdin)}))
+"""
+
+
+def plan():
+    """What each server mounts, from the config file and the folders as they are on the machine.
+
+    Returns server -> {"mounts": [(source, target)], "films": n, "episodes": n}.
+    """
+    for key in list(config().get("films", {}).values()) + [
+            server for seasons in config().get("shows", {}).values() for split in seasons.values() for server in split]:
+        for server in ([key] if isinstance(key, str) else key):
+            if server not in PORTS:
+                fail(f"the config file names server {server!r}; the servers are {', '.join(PORTS)}")
+
+    media = config().get("media", {})
+    films_root = PurePosixPath(media.get("films", "/"))
+    shows_root = PurePosixPath(media.get("shows", "/"))
+    film_folders = {name: films_root / name for name in config().get("films", {})}
+    season_folders = {(show, season): shows_root / show / season
+                      for show, seasons in config().get("shows", {}).items() for season in seasons}
+    folders = [str(path) for path in [*film_folders.values(), *season_folders.values()]]
+    listing = json.loads(ssh("python3 -c " + shlex.quote(LISTING), stdin=json.dumps(folders)))
+    missing = [path for path in folders if listing[path] is None]
+    if missing:
+        fail("not found on the machine:\n  " + "\n  ".join(missing))
+
+    servers = {server: {"mounts": [], "films": 0, "episodes": 0} for server in PORTS}
+    for name, holders in config().get("films", {}).items():
+        for server in holders:
+            target = f"/media/films/{PurePosixPath(name).name}"
+            if any(target == existing for _, existing in servers[server]["mounts"]):
+                fail(f"server {server} is given two films in a folder called {PurePosixPath(name).name}")
+            servers[server]["mounts"].append((str(film_folders[name]), target))
+            servers[server]["films"] += 1
+    for (show, season), folder in season_folders.items():
+        files = listing[str(folder)]
+        for server, spec in config()["shows"][show][season].items():
+            wanted = episode_numbers(spec)
+            target = f"/media/shows/{show}/{season}"
+            if wanted is None:
+                servers[server]["mounts"].append((str(folder), target))
+                chosen = files
+            else:
+                chosen = [name for name in files if episode_of(name) in wanted]
+                absent = wanted - {episode_of(name) for name in chosen}
+                if absent:
+                    fail(f"{show}, {season}: no file for episode {', '.join(map(str, sorted(absent)))}")
+                servers[server]["mounts"] += [(str(folder / name), f"{target}/{name}") for name in chosen]
+            servers[server]["episodes"] += sum(1 for name in chosen if PurePosixPath(name).suffix.lower() in VIDEO)
+    return servers
+
+
+def compose_file(servers):
+    """The Compose file, as JSON (which is YAML too): no quoting trouble with odd file names."""
+    services, volumes = {}, {}
+    for server, port in PORTS.items():
+        volumes[f"config-{server}"] = {}
+        volumes[f"cache-{server}"] = {}
+        services[server] = {
+            "image": f"jellyfin/jellyfin:{JELLYFIN_TAG}",
+            "container_name": container(server),
+            "hostname": f"potluck-{server}",
+            "restart": "unless-stopped",
+            "ports": [f"{port}:8096"],
+            "volumes": [
+                {"type": "volume", "source": f"config-{server}", "target": "/config"},
+                {"type": "volume", "source": f"cache-{server}", "target": "/cache"},
+                # The library is only ever read: every mount is read only.
+                *({"type": "bind", "source": source.replace("$", "$$"), "target": target.replace("$", "$$"),
+                   "read_only": True} for source, target in servers[server]["mounts"]),
+            ],
+        }
+    return json.dumps({"name": PROJECT, "services": services, "volumes": volumes}, indent=2)
+
+
+# --- Jellyfin API ----------------------------------------------------------
+
+AUTH = 'MediaBrowser Client="potluck-dev", Device="dev-script", DeviceId="potluck-vm-script", Version="0"'
+
+
+class HTTPError(OSError):
+    """The server answered with an error status."""
+
+
+def api(server, method, path, body=None, token=None, timeout=15):
+    # Through the system's curl rather than Python's own networking: macOS
+    # (Privacy & Security, Local Network) can refuse a Python build any
+    # connection to a machine on the local network, and never refuses curl.
+    command = ["/usr/bin/curl", "--silent", "--show-error", "--max-time", str(timeout), "--request", method,
+               "--header", "Authorization: " + AUTH + (f', Token="{token}"' if token else ""),
+               "--write-out", "\n%{http_code}"]
+    if body is not None:
+        command += ["--header", "Content-Type: application/json", "--data-binary", "@-"]
+    result = subprocess.run([*command, base_url(server) + path], capture_output=True, text=True,
+                            input=json.dumps(body) if body is not None else None)
+    if result.returncode != 0:
+        raise OSError(result.stderr.strip())
+    raw, _, status = result.stdout.rpartition("\n")
+    if int(status) >= 400:
+        raise HTTPError(f"{method} {path}: HTTP {status}")
+    return json.loads(raw) if raw else None
+
+
+def public_info(server, timeout=3):
+    """The server's public info, or None when it does not answer."""
+    try:
+        return api(server, "GET", "/System/Info/Public", timeout=timeout)
+    except (OSError, ValueError):
+        return None
+
+
+def wait_until_answering(server):
+    for _ in range(180):
+        if public_info(server):
+            return
+        time.sleep(1)
+    fail(f"server {server} did not answer at {base_url(server)}; "
+         f"see `docker logs {container(server)}` on the machine")
+
+
+def sign_in(server, name):
+    return api(server, "POST", "/Users/AuthenticateByName", {"Username": name, "Pw": PASSWORD})["AccessToken"]
+
+
+def items(server, token, kind):
+    query = urllib.parse.urlencode({"IncludeItemTypes": kind, "Recursive": "true",
+                                    "Fields": "ProviderIds,Path", "EnableImages": "false"})
+    return api(server, "GET", f"/Items?{query}", token=token, timeout=60)["Items"]
+
+
+def has_id(item):
+    ids = {key.lower() for key, value in (item.get("ProviderIds") or {}).items() if value}
+    return bool(ids & {"tmdb", "imdb", "tvdb"})
+
+
+def set_up(server, wanted):
+    """Finishes the setup wizard, adds the libraries and the accounts. Returns an admin token."""
+    if not public_info(server).get("StartupWizardCompleted"):
+        say(f"server {server}: first-time setup")
+        for _ in range(60):  # the wizard's endpoints come up a little after the server does
+            try:
+                api(server, "POST", "/Startup/Configuration",
+                    {"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"})
+                break
+            except HTTPError:
+                time.sleep(1)
+        api(server, "GET", "/Startup/User")
+        api(server, "POST", "/Startup/User", {"Name": ADMIN, "Password": PASSWORD})
+        api(server, "POST", "/Startup/Complete")
+
+    token = sign_in(server, ADMIN)
+    existing = [folder["Name"] for folder in api(server, "GET", "/Library/VirtualFolders", token=token)]
+    libraries = [("Movies", "movies", "/media/films", wanted["films"]),
+                 ("Shows", "tvshows", "/media/shows", wanted["episodes"])]
+    for name, kind, path, count in libraries:
+        if count and name not in existing:
+            query = urllib.parse.urlencode({"name": name, "collectionType": kind, "refreshLibrary": "true"})
+            api(server, "POST", f"/Library/VirtualFolders?{query}",
+                {"LibraryOptions": {"PathInfos": [{"Path": path}]}}, token=token)
+    if VIEWER not in [user["Name"] for user in api(server, "GET", "/Users", token=token)]:
+        api(server, "POST", "/Users/New", {"Name": VIEWER, "Password": PASSWORD}, token=token)
+    # Picks up a split that changed since the last run; does little otherwise.
+    api(server, "POST", "/Library/Refresh", token=token)
+    return token
+
+
+def scanning(server, token):
+    tasks = api(server, "GET", "/ScheduledTasks", token=token)
+    return any(task.get("Key") == "RefreshLibrary" and task.get("State") != "Idle" for task in tasks)
+
+
+def wait_for_library(server, token, wanted):
+    """Waits until the scan has found everything and given it TMDB/IMDb IDs."""
+    deadline = time.monotonic() + SCAN_MINUTES * 60
+    last, waited = None, 0
+    while True:
+        films = items(server, token, "Movie")
+        shows = items(server, token, "Series")
+        episodes = items(server, token, "Episode")
+        unmatched = [item["Name"] for item in films + shows if not has_id(item)]
+        found = len(films) == wanted["films"] and len(episodes) == wanted["episodes"]
+        busy = scanning(server, token)
+        if found and not unmatched and not busy:
+            say(f"server {server}: {len(films)} films and {len(episodes)} episodes of {len(shows)} shows, all with IDs")
+            return
+        progress = f"server {server}: {len(films)}/{wanted['films']} films, " \
+                   f"{len(episodes)}/{wanted['episodes']} episodes, {len(unmatched)} without IDs" \
+                   + (", scanning" if busy else "")
+        if progress != last:
+            say(progress)
+            last = progress
+        if found and not busy and waited >= 60:
+            # Jellyfin has finished and something still has no ID: its
+            # metadata sources do not know it, or could not be reached.
+            say(f"server {server}: no TMDB/IMDb ID for: {', '.join(unmatched)}")
+            return
+        if time.monotonic() > deadline:
+            fail(f"server {server} has not finished its library scan after {SCAN_MINUTES} minutes; "
+                 "check it in the server's dashboard")
+        if not busy:
+            waited += 5
+            if waited % 30 == 0:
+                # A scan asked for on a brand-new server is sometimes
+                # dropped (it finishes at once with nothing found). Ask again.
+                api(server, "POST", "/Library/Refresh", token=token)
+        time.sleep(5)
+
+
+# --- commands --------------------------------------------------------------
+
+
+def cmd_up(args):
+    need_vm_running()
+    if docker("compose", "version", check=False) is None:
+        cmd_setup_vm(args)
+    if ssh("curl -sS -m 10 -o /dev/null https://api.themoviedb.org/3/", check=False) is None:
+        say("warning: the machine cannot reach api.themoviedb.org, so films will get no IDs")
+    servers = plan()
+    ssh(f"mkdir -p {REMOTE_DIR} && cat > {REMOTE_DIR}/docker-compose.yml", stdin=compose_file(servers))
+    compose("up", "--detach", "--remove-orphans")
+    tokens = {}
+    for server in PORTS:
+        # A server left paused by `offline --hang` comes back with the rest.
+        docker("unpause", container(server), check=False)
+        wait_until_answering(server)
+        tokens[server] = set_up(server, servers[server])
+    for server in PORTS:
+        wait_for_library(server, tokens[server], servers[server])
+    cmd_status(args)
+
+
+def cmd_status(_args):
+    state = vm_state()
+    if state not in (None, "running"):
+        say(f"the machine is {state}: servers c, d and e are all OFFLINE (`dev/vm-servers wake-vm` brings them back)")
+        return
+    if address(check=False) is None:
+        say("the machine does not answer over ssh: servers c, d and e are OFFLINE")
+        return
+    states = container_states()
+    for server in PORTS:
+        info = public_info(server, timeout=2) if states[server] in ("running", "paused") else None
+        if not info:
+            say(f"{server}  {base_url(server)}  OFFLINE (container {states[server]})")
+            continue
+        say(f"{server}  {base_url(server)}  online  Jellyfin {info.get('Version')}")
+        try:
+            token = sign_in(server, VIEWER)
+            for film in sorted(items(server, token, "Movie"), key=lambda item: item["Name"]):
+                ids = film.get("ProviderIds") or {}
+                tags = ", ".join(f"{key.lower()} {value}" for key, value in sorted(ids.items())) or "no IDs"
+                say(f"     {film['Name']}  [{Path(film.get('Path', '')).suffix.lstrip('.')}; {tags}]")
+            seasons = {}
+            for episode in items(server, token, "Episode"):
+                key = (episode.get("SeriesName", "?"), episode.get("ParentIndexNumber", 0))
+                seasons.setdefault(key, []).append(episode.get("IndexNumber", 0))
+            series_ids = {show["Name"]: show.get("ProviderIds") or {} for show in items(server, token, "Series")}
+            for (show, season), numbers in sorted(seasons.items()):
+                ids = series_ids.get(show, {})
+                tags = ", ".join(f"{key.lower()} {value}" for key, value in sorted(ids.items())) or "no IDs"
+                say(f"     {show}, season {season}: episodes {compact(numbers)}  [{tags}]")
+        except (OSError, KeyError, ValueError):
+            say("     not set up yet; run `dev/vm-servers up`")
+
+
+def compact(numbers):
+    """[1, 2, 3, 5] -> '1-3, 5'."""
+    runs = []
+    for number in sorted(set(numbers)):
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in runs)
+
+
+def cmd_offline(args):
+    need_vm_running()
+    state = container_states()[args.server]
+    if state == "not created":
+        fail("the servers are not set up; run `dev/vm-servers up` first")
+    if args.hang:
+        # Paused: connections open and then get no answer.
+        if state == "exited":
+            fail(f"server {args.server} is stopped; run `dev/vm-servers online {args.server}` first")
+        if state != "paused":
+            docker("pause", container(args.server))
+        say(f"server {args.server} is offline: {base_url(args.server)} accepts connections and never answers")
+    else:
+        # Stopped: connections are refused straight away.
+        if state == "paused":
+            docker("unpause", container(args.server))
+        docker("stop", container(args.server))
+        say(f"server {args.server} is offline: {base_url(args.server)} refuses connections")
+
+
+def cmd_online(args):
+    need_vm_running()
+    state = container_states()[args.server]
+    if state == "not created":
+        fail("the servers are not set up; run `dev/vm-servers up` first")
+    if state == "paused":
+        docker("unpause", container(args.server))
+    elif state != "running":
+        docker("start", container(args.server))
+    wait_until_answering(args.server)
+    say(f"server {args.server} is online at {base_url(args.server)}")
+
+
+def cmd_sleep_vm(_args):
+    """Suspends the whole machine, like a MacBook going to sleep."""
+    state = vm_state()
+    if state is None:
+        fail("this needs Parallels' prlctl and the machine's name (`vm` in the config file)")
+    if state == "running":
+        result = subprocess.run(["prlctl", "suspend", vm_name()], capture_output=True, text=True)
+        if result.returncode != 0:
+            fail(f"prlctl suspend failed: {result.stderr.strip() or result.stdout.strip()}")
+    elif state != "suspended":
+        fail(f"the machine is {state}")
+    say("the machine is asleep: servers c, d and e are offline, and connections to them time out")
+
+
+def cmd_wake_vm(_args):
+    state = vm_state()
+    if state is None:
+        fail("this needs Parallels' prlctl and the machine's name (`vm` in the config file)")
+    if state == "suspended":
+        result = subprocess.run(["prlctl", "resume", vm_name()], capture_output=True, text=True)
+        if result.returncode != 0:
+            fail(f"prlctl resume failed: {result.stderr.strip() or result.stdout.strip()}")
+    elif state == "stopped":
+        result = subprocess.run(["prlctl", "start", vm_name()], capture_output=True, text=True)
+        if result.returncode != 0:
+            fail(f"prlctl start failed: {result.stderr.strip() or result.stdout.strip()}")
+    elif state != "running":
+        fail(f"the machine is {state}")
+    for _ in range(90):
+        if address(check=False):
+            break
+        time.sleep(2)
+    else:
+        fail("the machine is running but does not answer over ssh")
+    for server, state in container_states().items():
+        if state == "running":
+            wait_until_answering(server)
+            say(f"server {server} is online at {base_url(server)}")
+        else:
+            say(f"server {server} is still offline (container {state})")
+
+
+def tunnel_is_up():
+    return subprocess.run(["ssh", "-S", str(TUNNEL_SOCKET), "-O", "check", ssh_host()],
+                          capture_output=True).returncode == 0
+
+
+def cmd_tunnel(args):
+    """Forwards a localhost port to each server over ssh.
+
+    For programs that macOS will not let talk to the local network (see
+    dev/README.md). Through the tunnel a stopped server and a sleeping
+    machine both look like a connection that opens and then closes or hangs,
+    so use the machine's own address to test how being offline looks.
+    """
+    if args.stop:
+        if tunnel_is_up():
+            subprocess.run(["ssh", "-S", str(TUNNEL_SOCKET), "-O", "exit", ssh_host()], capture_output=True)
+        say("the tunnel is closed")
+        return
+    if not tunnel_is_up():
+        need_vm_running()
+        TUNNEL_SOCKET.parent.mkdir(parents=True, exist_ok=True)
+        forwards = [part for port in PORTS.values()
+                    for part in ("-L", f"127.0.0.1:{port + TUNNEL_OFFSET}:127.0.0.1:{port}")]
+        result = subprocess.run(["ssh", "-f", "-N", "-M", "-S", str(TUNNEL_SOCKET), "-o", "BatchMode=yes",
+                                 "-o", "ExitOnForwardFailure=yes", *forwards, ssh_host()])
+        if result.returncode != 0:
+            fail("could not open the tunnel; is one of its ports taken?")
+    for server, port in PORTS.items():
+        say(f"{server}  http://127.0.0.1:{port + TUNNEL_OFFSET}  ->  port {port} on the machine")
+
+
+def cmd_remotes(args):
+    """Prints --remote arguments for potluck-catalog."""
+    remotes = [f"127.0.0.1:{port}:{VIEWER}" for port in (8196, 8296)] if args.all else []
+    if args.tunnel:
+        if not tunnel_is_up():
+            fail("the tunnel is not open; run `dev/vm-servers tunnel` first")
+        remotes += [f"127.0.0.1:{port + TUNNEL_OFFSET}:{VIEWER}" for port in PORTS.values()]
+    else:
+        host = address()
+        remotes += [f"{host}:{port}:{VIEWER}" for port in PORTS.values()]
+    say(" ".join(f"--remote {remote}" for remote in remotes))
+
+
+def cmd_down(_args):
+    need_vm_running()
+    compose("down")
+
+
+def cmd_reset(_args):
+    """Removes the servers and their state. The library is not touched."""
+    need_vm_running()
+    compose("down", "--volumes")
+    say("servers and their state removed; the library is untouched")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="dev/vm-servers", description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("up", help="start the three servers, set them up and wait for their library scan").set_defaults(run=cmd_up)
+    commands.add_parser("status", help="show each server, whether it answers, and what it has").set_defaults(run=cmd_status)
+    offline = commands.add_parser("offline", help="take a server offline")
+    offline.add_argument("server", choices=sorted(PORTS))
+    offline.add_argument("--hang", action="store_true", help="leave connections hanging instead of refusing them")
+    offline.set_defaults(run=cmd_offline)
+    online = commands.add_parser("online", help="bring a server back")
+    online.add_argument("server", choices=sorted(PORTS))
+    online.set_defaults(run=cmd_online)
+    commands.add_parser("sleep-vm", help="suspend the whole machine: all three servers go away").set_defaults(run=cmd_sleep_vm)
+    commands.add_parser("wake-vm", help="resume the machine and wait for its servers").set_defaults(run=cmd_wake_vm)
+    remotes = commands.add_parser("remotes", help="print --remote arguments for potluck-catalog")
+    remotes.add_argument("--all", action="store_true", help="include dev/servers' a and b on localhost")
+    remotes.add_argument("--tunnel", action="store_true", help="the servers' localhost ports from `tunnel`")
+    remotes.set_defaults(run=cmd_remotes)
+    tunnel = commands.add_parser("tunnel", help="make the servers answer on localhost ports too, over ssh")
+    tunnel.add_argument("--stop", action="store_true", help="close the tunnel")
+    tunnel.set_defaults(run=cmd_tunnel)
+    commands.add_parser("setup-vm", help="only install Docker on the machine").set_defaults(run=cmd_setup_vm)
+    commands.add_parser("down", help="stop and remove the containers, keeping their state").set_defaults(run=cmd_down)
+    commands.add_parser("reset", help="remove the containers and their state").set_defaults(run=cmd_reset)
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

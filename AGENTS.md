@@ -76,7 +76,8 @@ The project is MPL-2.0, which applies file by file.
   lists the merged catalog.
 - `Packages/PlayerKit/`: the `Player` protocol, `PlayerEvent` and
   `PlayerFailure`.
-- `dev/`: `dev/servers` and its Docker Compose file. See dev/README.md.
+- `dev/`: `dev/servers` and its Docker Compose file, and `dev/vm-servers`
+  with its example config. See dev/README.md.
 
 ## Build, test and run
 
@@ -118,7 +119,9 @@ sharing or sandbox.
 
 **Tests against the dev servers** are skipped unless `POTLUCK_DEV_SERVERS=1`
 is set. They take server a offline twice, for under a minute in all, and
-bring it back; other sessions using the servers will notice. They look for
+bring it back; other sessions using the servers will notice. One sets the
+`viewer` account's played state on a few films and clears it afterwards, so
+never point them at a server someone watches films on. They look for
 the films in dev/README.md by title and ignore any others, so adding films to
 a dev server does not break them.
 
@@ -217,6 +220,33 @@ Everything else still needs `https`. Do not replace this with
 these ranges, add the narrowest entry that covers them. A player engine that
 opens its own connections (VLCKit, MPVKit) is not subject to any of this.
 
+## Watch history
+
+The app owns watch history: `WatchHistoryStore` keeps it on the device and
+syncs it through iCloud. Nothing is ever written to a server's played state.
+
+`WatchHistoryImporter` reads each remote account's own played state and
+resume position, once when the remote is added and again on request
+(`importAgain`). It only fills gaps. The rule, which `WatchEntry.winner`
+applies wherever two versions of a film's entry meet (on the device, and when
+entries arrive from another device through iCloud):
+
+1. **An entry the app recorded beats an imported one, whatever their dates.**
+   Every entry carries its `origin`, `app` or `imported`. Playing a film in
+   the app, or marking it played or unplayed, makes its entry the app's own.
+2. **Two entries of the same origin: the most recent wins.** For imported
+   entries the date is the server's last-played date, so when servers
+   disagree the most recent activity wins.
+
+Keep to it when changing history:
+
+- An entry with no origin is the app's own. Entries saved or synced before
+  origins existed have none, and must stay readable.
+- Never settle two entries by date alone; go through `WatchEntry.winner`.
+- That a remote was imported is remembered in the history store and synced
+  as an entry with the ID `import:<remote>`, so another device does not
+  import again. It is not a film's entry and is not listed with them.
+
 ## Dev servers
 
 ```sh
@@ -232,3 +262,37 @@ is never to be used for testing. The dev servers and their films are shared by
 every worktree on the machine, so taking one offline affects other sessions
 using them; bring it back when you finish. Accounts and films are listed in
 dev/README.md.
+
+## Servers on a virtual machine
+
+`dev/vm-servers` runs three more servers, c, d and e, on a Linux virtual
+machine, with a real library shared out between them: films on one, two or
+all three servers, and shows split by season or episode. It works over ssh
+from the Mac and is set up per machine in `dev/vm-servers.local.toml`; if
+that file is missing, this machine has no such servers. dev/README.md has the
+details.
+
+```sh
+dev/vm-servers status
+dev/vm-servers offline c [--hang]
+dev/vm-servers online c
+dev/vm-servers sleep-vm        # the whole machine goes to sleep; all three go away
+dev/vm-servers wake-vm
+POTLUCK_PASSWORD=potluck-dev swift run --package-path Packages/PotluckCore \
+  potluck-catalog $(dev/vm-servers remotes --all)
+```
+
+- **`dev/vm-servers.local.toml` is never committed**, and nothing from it
+  goes anywhere in the repository: no ssh host, address, folder path, or film
+  or show title. The same goes for output of `status` and `potluck-catalog`
+  against these servers: keep it out of commits, tests and docs. Tests that
+  need known titles use the Blender films on servers a and b.
+- **The library belongs to the person and is only ever read.** It is mounted
+  read only; never copy, move, rename or write to it.
+- Like servers a and b, these are shared by every worktree: bring a server
+  back, and wake the machine, when you finish.
+- A program that gets "No route to host" from these servers while `curl`
+  works is being refused by macOS's Local Network permission. Agents'
+  terminals usually are: run `dev/vm-servers tunnel` and pass
+  `$(dev/vm-servers remotes --all --tunnel)` instead, and close it with
+  `tunnel --stop` when you finish. See dev/README.md.

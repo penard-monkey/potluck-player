@@ -16,8 +16,8 @@ import Merging
 /// the signed app and not in `swift test` or an ad-hoc build.
 ///
 /// An upload replaces the record in the cloud. The store takes in the
-/// cloud's changes just before uploading and only sends entries that won, so
-/// the most recent update is the one that stays.
+/// cloud's changes just before uploading and only sends entries that won
+/// (see `WatchEntry.winner`), so the winning entry is the one that stays.
 public actor CloudKitWatchHistorySync: WatchHistorySync {
     public static let appContainer = "iCloud.com.penard.potluckplayer"
 
@@ -99,6 +99,7 @@ public actor CloudKitWatchHistorySync: WatchHistorySync {
         record["duration"] = entry.duration
         record["isPlayed"] = entry.isPlayed ? 1 : 0
         record["updatedAt"] = entry.updatedAt
+        record["origin"] = entry.origin.rawValue
         return record
     }
 
@@ -109,7 +110,9 @@ public actor CloudKitWatchHistorySync: WatchHistorySync {
             position: record["position"] as? Double ?? 0,
             duration: record["duration"] as? Double,
             isPlayed: (record["isPlayed"] as? Int ?? 0) != 0,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            // Records saved before origins existed were recorded by the app.
+            origin: (record["origin"] as? String).flatMap(WatchEntry.Origin.init) ?? .app
         )
     }
 

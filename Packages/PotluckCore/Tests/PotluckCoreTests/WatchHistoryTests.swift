@@ -11,7 +11,7 @@ import WatchHistory
 
 /// A stand-in for iCloud: one shared set of entries that several stores sync
 /// with, as several devices would.
-private actor FakeCloud: WatchHistorySync {
+actor FakeCloud: WatchHistorySync {
     private(set) var entries: [MovieID: WatchEntry] = [:]
     private(set) var uploads = 0
     private var failing = false
@@ -33,7 +33,7 @@ private actor FakeCloud: WatchHistorySync {
 }
 
 /// A clock the test moves by hand.
-private final class TestClock: @unchecked Sendable {
+final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var date = Date(timeIntervalSince1970: 1_800_000_000)
 

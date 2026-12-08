@@ -14,9 +14,9 @@ import Remotes
 /// watch history and tells the server that the stream is in use.
 ///
 /// The server is told when playback starts, progresses and stops, so it can
-/// run the stream properly. It is never asked to mark anything played, and
-/// the app never reads the server's own played state; a server keeps a
-/// resume point of its own from these reports, which the app ignores.
+/// run the stream properly. It is never asked to mark anything played. A
+/// server keeps a resume point of its own from these reports; playback
+/// ignores it, and only `WatchHistoryImporter` ever reads it.
 ///
 /// When a copy fails, end its session with `stopped(at:)` and start a new
 /// session for the next copy from the same position.
