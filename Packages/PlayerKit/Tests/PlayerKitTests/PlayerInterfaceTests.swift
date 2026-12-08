@@ -15,12 +15,15 @@ private final class FakePlayer: Player {
     private let continuation: AsyncStream<PlayerEvent>.Continuation
     private(set) var position: Duration = .zero
     private(set) var isPlaying = false
+    private(set) var played: [URL] = []
+    private(set) var subtitleTracks: [PlayerTrack] = []
 
     init() {
         (events, continuation) = AsyncStream.makeStream()
     }
 
-    func play(_: URL, from position: Duration) {
+    func play(_ url: URL, from position: Duration) {
+        played.append(url)
         self.position = position
         isPlaying = true
         continuation.yield(.position(position))
@@ -34,6 +37,18 @@ private final class FakePlayer: Player {
         continuation.yield(.position(position))
     }
 
+    func stop() { isPlaying = false }
+
+    func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
+        subtitleTracks = subtitleTracks.map { PlayerTrack(id: $0.id, name: $0.name, isSelected: $0.id == id) }
+    }
+
+    func fail(_ failure: PlayerFailure, andFinish finishes: Bool) {
+        isPlaying = false
+        continuation.yield(.failed(failure, position: position))
+        if finishes { continuation.finish() }
+    }
+
     func finish() {
         isPlaying = false
         continuation.yield(.ended)
@@ -41,9 +56,7 @@ private final class FakePlayer: Player {
     }
 
     func fail(_ failure: PlayerFailure) {
-        isPlaying = false
-        continuation.yield(.failed(failure, position: position))
-        continuation.finish()
+        fail(failure, andFinish: true)
     }
 }
 
@@ -73,5 +86,44 @@ private final class FakePlayer: Player {
         var last: PlayerEvent?
         for await event in player.events { last = event }
         #expect(last == .failed(.connectionLost, position: .seconds(600)))
+    }
+
+    // MARK: Falling back to the converted version
+
+    private let converted = URL(string: "http://localhost:8196/Videos/1/main.m3u8")!
+
+    @Test func convertsOnlyWhenTheFileCannotBePlayed() async {
+        let player = FakePlayer()
+        let playback = FallbackPlayback(player: player)
+        playback.play([url, converted], from: .seconds(40))
+        player.fail(.unsupportedMedia, andFinish: false)
+        // The failure is answered by the converted version, from the same place.
+        var events = playback.events.makeAsyncIterator()
+        #expect(await events.next() == .position(.seconds(40)))
+        #expect(await events.next() == .position(.seconds(40)))
+        #expect(player.played == [url, converted])
+        #expect(playback.versionInUse == 1)
+
+        // Nothing is left to try, so the next failure is passed on.
+        player.fail(.unsupportedMedia)
+        #expect(await events.next() == .failed(.unsupportedMedia, position: .seconds(40)))
+        #expect(await events.next() == nil)
+    }
+
+    @Test func aLostConnectionIsNotAReasonToConvert() async {
+        let player = FakePlayer()
+        let playback = FallbackPlayback(player: player)
+        playback.play([url, converted], from: .zero)
+        player.fail(.connectionLost)
+
+        var received: [PlayerEvent] = []
+        for await event in playback.events { received.append(event) }
+        #expect(received == [.position(.zero), .failed(.connectionLost, position: .zero)])
+        #expect(player.played == [url])
+    }
+
+    @Test func bothEnginesAreBuiltIn() {
+        #expect(PlayerEngine.available == [.vlc, .mpv])
+        #expect(PlayerEngine.allCases.allSatisfy { $0.makePlayer() != nil })
     }
 }
