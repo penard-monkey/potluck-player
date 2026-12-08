@@ -47,6 +47,10 @@ targets:
         # Transport Security blocks unless it is told otherwise. Only two
         # kinds of address are let through, and everything else still needs
         # https. See "Plain http" in AGENTS.md before widening this.
+        # Remotes on the local network (another Mac at home, a virtual
+        # machine) are only reachable once the person allows it; this is the
+        # reason shown with the question.
+        NSLocalNetworkUsageDescription: Potluck Player connects to the Jellyfin servers you add, which may be on your local network.
         NSAppTransportSecurity:
           # Servers on the same machine or the local network.
           NSAllowsLocalNetworking: true

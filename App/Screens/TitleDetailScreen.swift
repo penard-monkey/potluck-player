@@ -1,0 +1,180 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import CatalogCache
+import HealthChecks
+import Merging
+import SwiftUI
+import WatchHistory
+
+/// One title: what it is, where its copies are, and the button to play it.
+struct TitleDetailScreen: View {
+    @Environment(AppModel.self) private var app
+    let id: MovieID
+    @State private var width: CGFloat = 0
+
+    /// Looked up each time, so the screen follows servers going and coming.
+    private var entry: LibraryEntry? {
+        app.entries.first { $0.movie.allIDs.contains(id) }
+    }
+
+    var body: some View {
+        Group {
+            if let entry {
+                ScrollView {
+                    Group {
+                        // Side by side when there is room, stacked on a
+                        // narrow window or a phone.
+                        if width >= 640 {
+                            HStack(alignment: .top, spacing: 28) {
+                                poster(entry).frame(width: 240)
+                                details(entry).frame(maxWidth: 640, alignment: .leading)
+                                Spacer(minLength: 0)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 20) {
+                                poster(entry).frame(maxWidth: 200)
+                                details(entry)
+                            }
+                        }
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .navigationTitle(entry.movie.title)
+            } else {
+                ContentUnavailableView(
+                    "No longer in the library",
+                    systemImage: "film",
+                    description: Text("The server that held this was removed, or the film was taken off it.")
+                )
+            }
+        }
+        #if !os(macOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func poster(_ entry: LibraryEntry) -> some View {
+        PosterImage(entry: entry)
+            .saturation(entry.isPlayable ? 1 : 0)
+            .opacity(entry.isPlayable ? 1 : 0.5)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private func details(_ entry: LibraryEntry) -> some View {
+        let movie = entry.movie
+        let watch = app.watchEntry(for: movie)
+        let resume = app.resumePosition(for: movie)
+
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(movie.title)
+                    .font(.largeTitle.bold())
+                Text(facts(movie, watch: watch))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let reason = entry.unavailableReason(serverName: app.serverName) {
+                Label(reason, systemImage: "wifi.slash")
+                    .foregroundStyle(.secondary)
+                Text("It will be playable again when a server holding it comes back.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 12) {
+                    Button {
+                        app.play(entry)
+                    } label: {
+                        Label(
+                            resume > 0 ? "Resume from \(Duration.seconds(resume).formattedAsTime)" : "Play",
+                            systemImage: "play.fill"
+                        )
+                        .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+
+                    if resume > 0 {
+                        Button("From the Beginning") { app.play(entry, fromBeginning: true) }
+                            .controlSize(.large)
+                    }
+                }
+            }
+
+            Button {
+                app.setPlayed(watch?.isPlayed != true, for: movie)
+            } label: {
+                Label(
+                    watch?.isPlayed == true ? "Mark as Unwatched" : "Mark as Watched",
+                    systemImage: watch?.isPlayed == true ? "circle" : "checkmark.circle"
+                )
+            }
+            .buttonStyle(.borderless)
+
+            if let overview = movie.overview, !overview.isEmpty {
+                Text(overview)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(entry.copies.count == 1 ? "On one server" : "On \(entry.copies.count) servers")
+                    .font(.headline)
+                ForEach(entry.copies, id: \.copy.id) { status in
+                    CopyRow(status: status, isNearest: status.copy.id == entry.nearestCopy?.id && entry.copies.count > 1)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func facts(_ movie: MergedMovie, watch: WatchEntry?) -> String {
+        var facts: [String] = []
+        if let year = movie.year { facts.append(String(year)) }
+        if let runtime = movie.runtime { facts.append(runtime.formattedAsLength) }
+        if watch?.isPlayed == true { facts.append("Watched") }
+        return facts.joined(separator: " · ")
+    }
+}
+
+/// One copy of a title: its server, that server's state, and the file.
+private struct CopyRow: View {
+    @Environment(AppModel.self) private var app
+    let status: LibraryEntry.CopyStatus
+    let isNearest: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Circle().fill(status.health.color).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(app.serverName(status.copy.remoteID))
+                    if isNearest {
+                        Text("Nearest")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.tint.opacity(0.2), in: Capsule())
+                    }
+                }
+                Text(([status.health.summary] + fileFacts).joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var fileFacts: [String] {
+        guard let source = status.copy.sources.first else { return [] }
+        var facts: [String] = []
+        if let container = source.container { facts.append(container.uppercased()) }
+        if let size = source.sizeInBytes { facts.append(size.formatted(.byteCount(style: .file))) }
+        return facts
+    }
+}

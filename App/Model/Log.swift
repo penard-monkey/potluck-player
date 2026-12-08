@@ -1,0 +1,32 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import Foundation
+import os
+
+/// The app's log. Read it with
+/// `log stream --predicate 'subsystem == "com.penard.potluckplayer"'`.
+///
+/// Messages are public in the log, so they must never hold a token, a
+/// password or a stream address (which carries the token).
+enum Log {
+    private static let appLog = Logger(subsystem: "com.penard.potluckplayer", category: "app")
+    private static let playbackLog = Logger(subsystem: "com.penard.potluckplayer", category: "playback")
+    private static let syncLog = Logger(subsystem: "com.penard.potluckplayer", category: "sync")
+
+    static func app(_ message: String) { write(message, to: appLog, "app") }
+    static func playback(_ message: String) { write(message, to: playbackLog, "playback") }
+    static func sync(_ message: String) { write(message, to: syncLog, "sync") }
+
+    private static func write(_ message: String, to logger: Logger, _ category: String) {
+        logger.notice("\(message, privacy: .public)")
+        #if DEBUG
+        // Also on standard output, for a debug build started from a terminal.
+        print("[\(category)] \(message)")
+        fflush(stdout)
+        #endif
+    }
+}
