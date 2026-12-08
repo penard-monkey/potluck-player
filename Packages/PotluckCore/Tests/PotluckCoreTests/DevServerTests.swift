@@ -413,4 +413,106 @@ struct DevServerTests {
         #expect(await history.entry(for: bunny.movie)?.position == 45)
         await core.cleanUp()
     }
+
+    // MARK: Importing history
+
+    /// Sets what the server remembers about the viewer account watching one
+    /// film. The server's answer is not read.
+    private func setPlayState(
+        of copy: MovieCopy, through connection: RemoteConnection,
+        played: Bool = false, position: TimeInterval = 0, at date: Date? = nil
+    ) async throws {
+        let state = UpdateUserItemDataDto(
+            isPlayed: played, lastPlayedDate: date, playbackPositionTicks: Int(position * 10_000_000)
+        )
+        _ = try await connection.data(for: Paths.updateItemUserData(itemID: copy.itemID, state))
+    }
+
+    @Test func historyOnTheServersIsImportedWhenTheirRemotesAreAdded() async throws {
+        let core = try await Core()
+        await core.load()
+        let a = try await core.store.connection(for: core.a.id)
+        let b = try await core.store.connection(for: core.b.id)
+
+        func copy(_ title: String, on remote: Remote) async throws -> MovieCopy {
+            try #require(await core.cache.catalog(for: remote.id)?.movies.first { $0.title == title })
+        }
+        let bunnyOnA = try await copy("Big Buck Bunny", on: core.a)
+        let bunnyOnB = try await copy("Big Buck Bunny", on: core.b)
+        let steel = try await copy("Tears of Steel", on: core.a)
+        let dream = try await copy("Elephants Dream", on: core.b)
+        let pattern = try await copy("Potluck Test Pattern", on: core.b)
+        let steelLength = try #require(steel.runtime)
+        let dreamLength = try #require(dream.runtime)
+        let touched = [(bunnyOnA, a), (bunnyOnB, b), (steel, a), (dream, b), (pattern, b)]
+
+        // Whole seconds, so the dates come back from the server as sent.
+        let yesterday = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 86400).rounded(.down))
+        let lastWeek = yesterday - 6 * 86400
+
+        do {
+            // The servers disagree about Big Buck Bunny; b's is more recent.
+            try await setPlayState(of: bunnyOnA, through: a, position: 100, at: lastWeek)
+            try await setPlayState(of: bunnyOnB, through: b, position: 200, at: yesterday)
+            // Nearly at the end, with no played flag.
+            try await setPlayState(of: steel, through: a, position: steelLength * 0.95, at: lastWeek)
+            try await setPlayState(of: dream, through: b, played: true, at: yesterday)
+            // No TMDB or IMDb ID.
+            try await setPlayState(of: pattern, through: b, played: true, at: lastWeek)
+
+            // What the importer is given to read.
+            let onB = try await MovieFetcher.playStates(from: b)
+            let bunnyState = try #require(onB.first { $0.copyID == bunnyOnB.id })
+            #expect(bunnyState.tmdbID == "10378")
+            #expect(abs(bunnyState.position - 200) < 0.001)
+            #expect(abs(try #require(bunnyState.lastPlayedAt).timeIntervalSince(yesterday)) < 1)
+            #expect(onB.first { $0.copyID == pattern.id }?.isPlayed == true)
+
+            // The app already has an entry of its own for Elephants Dream.
+            let history = WatchHistoryStore(file: nil)
+            let dreamID = try await core.entry("Elephants Dream").movie.id
+            let own = await history.record(position: 30, duration: dreamLength, for: dreamID)
+
+            // Both remotes are in the store, so starting imports from both.
+            let importer = WatchHistoryImporter(store: core.store, history: history)
+            await importer.start()
+            for _ in 0 ..< 300 {
+                if await history.importedRemotes == [core.a.id, core.b.id] { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            await importer.stop()
+            #expect(await history.importedRemotes == [core.a.id, core.b.id])
+
+            let bunny = try #require(await history.entry(for: try await core.entry("Big Buck Bunny").movie))
+            #expect(bunny.id == .tmdb("10378"))
+            #expect(bunny.origin == .imported)
+            #expect(abs(bunny.position - 200) < 0.001)
+            #expect(!bunny.isPlayed)
+            #expect(abs(bunny.updatedAt.timeIntervalSince(yesterday)) < 1)
+
+            let steelEntry = try #require(await history.entry(for: try await core.entry("Tears of Steel").movie))
+            #expect(steelEntry.isPlayed)
+            #expect(steelEntry.position == 0)
+
+            let patternEntry = try #require(await history.entry(for: try await core.entry("Potluck Test Pattern").movie))
+            #expect(patternEntry.id == .unmatched(pattern.id))
+            #expect(patternEntry.isPlayed)
+
+            // The app's own entry stands, though the server's is played.
+            #expect(await history.entry(for: [dreamID]) == own)
+
+            // Again on request: nothing changes, here or on the servers.
+            let again = await importer.importAgain()
+            #expect(again.changed.isEmpty)
+            #expect(again.failed.isEmpty)
+            #expect(try await MovieFetcher.playStates(from: b).first { $0.copyID == bunnyOnB.id } == bunnyState)
+        } catch {
+            for (copy, connection) in touched { try? await setPlayState(of: copy, through: connection) }
+            await core.cleanUp()
+            throw error
+        }
+        // Put the viewer account back to having watched none of them.
+        for (copy, connection) in touched { try await setPlayState(of: copy, through: connection) }
+        await core.cleanUp()
+    }
 }

@@ -110,7 +110,9 @@ sharing or sandbox.
 
 **Tests against the dev servers** are skipped unless `POTLUCK_DEV_SERVERS=1`
 is set. They take server a offline twice, for under a minute in all, and
-bring it back; other sessions using the servers will notice. They look for
+bring it back; other sessions using the servers will notice. One sets the
+`viewer` account's played state on a few films and clears it afterwards, so
+never point them at a server someone watches films on. They look for
 the films in dev/README.md by title and ignore any others, so adding films to
 a dev server does not break them.
 
@@ -174,6 +176,33 @@ Everything else still needs `https`. Do not replace this with
 `NSAllowsArbitraryLoads`. If remotes ever get host names or addresses outside
 these ranges, add the narrowest entry that covers them. A player engine that
 opens its own connections (VLCKit, MPVKit) is not subject to any of this.
+
+## Watch history
+
+The app owns watch history: `WatchHistoryStore` keeps it on the device and
+syncs it through iCloud. Nothing is ever written to a server's played state.
+
+`WatchHistoryImporter` reads each remote account's own played state and
+resume position, once when the remote is added and again on request
+(`importAgain`). It only fills gaps. The rule, which `WatchEntry.winner`
+applies wherever two versions of a film's entry meet (on the device, and when
+entries arrive from another device through iCloud):
+
+1. **An entry the app recorded beats an imported one, whatever their dates.**
+   Every entry carries its `origin`, `app` or `imported`. Playing a film in
+   the app, or marking it played or unplayed, makes its entry the app's own.
+2. **Two entries of the same origin: the most recent wins.** For imported
+   entries the date is the server's last-played date, so when servers
+   disagree the most recent activity wins.
+
+Keep to it when changing history:
+
+- An entry with no origin is the app's own. Entries saved or synced before
+  origins existed have none, and must stay readable.
+- Never settle two entries by date alone; go through `WatchEntry.winner`.
+- That a remote was imported is remembered in the history store and synced
+  as an entry with the ID `import:<remote>`, so another device does not
+  import again. It is not a film's entry and is not listed with them.
 
 ## Dev servers
 

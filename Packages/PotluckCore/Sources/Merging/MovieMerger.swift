@@ -57,9 +57,15 @@ public enum MovieMerger {
 
     /// The IDs a copy can be matched on.
     static func sharedIDs(of copy: MovieCopy) -> [MovieID] {
+        sharedIDs(tmdbID: copy.tmdbID, imdbID: copy.imdbID)
+    }
+
+    /// The IDs a film with these TMDB and IMDb IDs is matched on, the TMDB
+    /// one first. Empty when it has neither.
+    public static func sharedIDs(tmdbID: String?, imdbID: String?) -> [MovieID] {
         var ids: [MovieID] = []
-        if let tmdb = cleaned(copy.tmdbID) { ids.append(.tmdb(tmdb)) }
-        if let imdb = cleaned(copy.imdbID) { ids.append(.imdb(imdb)) }
+        if let tmdb = cleaned(tmdbID) { ids.append(.tmdb(tmdb)) }
+        if let imdb = cleaned(imdbID) { ids.append(.imdb(imdb)) }
         return ids
     }
 
