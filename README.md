@@ -67,6 +67,18 @@ swift test --package-path Packages/PotluckCore
 swift test --package-path Packages/PlayerKit
 ```
 
+## CI
+
+GitHub Actions (`.github/workflows/ci.yml`) checks every pull request to
+`main` and every push to `main`:
+
+- the licence headers (`scripts/check-license-headers`);
+- the tests of both packages;
+- that the app builds, unsigned, for the Mac and for an iPad simulator.
+
+CI has no Jellyfin servers and no signing certificates, so the tests against
+the dev servers and the signed builds are run on a developer's machine only.
+
 ## Dev servers
 
 ```sh
