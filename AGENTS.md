@@ -131,6 +131,33 @@ ad-hoc build above for pictures: a team-signed build is sandboxed and can only
 write inside its own container (`~/Library/Containers/com.penard.potluckplayer`),
 which a terminal is usually not allowed to read.
 
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request to `main` and every
+push to `main`, in three kinds of job:
+
+- **Licence headers:** `scripts/check-license-headers`.
+- **Tests:** `swift test` for `PotluckCore` and for `PlayerKit`, with
+  `POTLUCK_DEV_SERVERS` unset.
+- **App:** `xcodegen generate`, then `xcodebuild` for the Mac and for an iPad
+  simulator with `CODE_SIGNING_ALLOWED=NO`.
+
+The tests against the dev servers and the signed builds stay local: CI has no
+Jellyfin servers, no team and no certificates. A green run does not show that
+the app can be signed or that iCloud and the Keychain work.
+
+Rules for the workflow, because the repository is public:
+
+- No secrets, signing or uploads. `permissions: contents: read` stays at the
+  top, and `pull_request_target` is never used.
+- Actions are pinned to a full commit SHA with the version in a comment.
+- The macOS jobs run on the `xcode-27` runner and select the Xcode named by
+  `XCODE_VERSION` at the top of the file. Change it there, to a version the
+  runner image has; never lower a package's `swift-tools-version` to suit CI.
+- Only SwiftPM's downloads are cached (sources and binary frameworks), not
+  build output. A package's cache is replaced when its `Package.swift` or
+  `Package.resolved` changes.
+
 ## Plain http
 
 Remotes are raw IP addresses over plain `http`: the dev servers on localhost,

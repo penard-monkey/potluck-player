@@ -1,0 +1,127 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Checks every pull request to main and every push to main: licence headers,
+# the package tests, and an unsigned build of the app for the Mac and for an
+# iPad simulator.
+#
+# The repository is public, so nothing here uses secrets, signs anything or
+# uploads anything. The tests against the dev servers and the signed builds
+# stay on a developer's machine (see AGENTS.md).
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a branch stops the run still going for the push before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Xcode every macOS job selects. It must be one the runner image has
+  # (the `xcode-27` image lists them) and new enough for the
+  # swift-tools-version of the packages. It is part of the cache keys.
+  XCODE_VERSION: "27.2"
+
+jobs:
+  license-headers:
+    name: Licence headers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check licence headers
+        run: scripts/check-license-headers
+
+  packages:
+    name: Tests (${{ matrix.package }})
+    runs-on: xcode-27
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [PotluckCore, PlayerKit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode ${{ env.XCODE_VERSION }}
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
+          xcodebuild -version
+          swift --version
+      # Only what SwiftPM downloads is cached (sources and binary frameworks),
+      # not what it builds: the downloads are what a player engine makes
+      # large, and they change only when the package's dependencies do. Each
+      # package has its own cache, so a change to one leaves the other's alone.
+      - name: Cache SwiftPM downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            Packages/${{ matrix.package }}/.build/checkouts
+            Packages/${{ matrix.package }}/.build/repositories
+            Packages/${{ matrix.package }}/.build/artifacts
+            Packages/${{ matrix.package }}/.build/workspace-state.json
+          key: spm-${{ matrix.package }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles(format('Packages/{0}/Package.swift', matrix.package), format('Packages/{0}/Package.resolved', matrix.package)) }}
+      # POTLUCK_DEV_SERVERS is left unset: there are no Jellyfin servers here,
+      # so the tests against the dev servers are skipped.
+      - name: Test
+        run: swift test --package-path "Packages/${{ matrix.package }}"
+
+  app:
+    name: App (${{ matrix.name }})
+    runs-on: xcode-27
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            destination: platform=macOS,arch=arm64
+          - name: iPad simulator
+            destination: platform=iOS Simulator,name=iPad (A16),OS=latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode ${{ env.XCODE_VERSION }}
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
+          xcodebuild -version
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install xcodegen
+      - name: Generate the Xcode project
+        run: xcodegen generate
+      # The packages Xcode downloads for the app, kept outside its build
+      # folder so that only they are cached. Both builds share one cache.
+      - name: Cache Xcode's package downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/xcode-packages
+          key: xcode-packages-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift', 'Packages/*/Package.resolved') }}
+      # CODE_SIGNING_ALLOWED=NO: no team, no certificates, no entitlements.
+      # This shows that the app compiles and links, not that it can be signed.
+      - name: Build, unsigned
+        run: |
+          xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+            -destination '${{ matrix.destination }}' \
+            -derivedDataPath .build/xcode \
+            -clonedSourcePackagesDirPath .build/xcode-packages \
+            CODE_SIGNING_ALLOWED=NO \
+            build
