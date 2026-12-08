@@ -19,7 +19,28 @@ public enum MovieFetcher {
         from connection: RemoteConnection,
         timeout: Duration = .seconds(30)
     ) async throws -> [MovieCopy] {
-        var movies: [MovieCopy] = []
+        try await items(from: connection, fields: [.providerIDs, .mediaSources, .sortName, .overview], userData: false, timeout: timeout)
+            .map { $0.copy(on: connection.remote.id) }
+    }
+
+    /// What the remote's account has watched: every film it has played or
+    /// stopped partway through, as the server remembers it. Films the
+    /// account never touched are left out. Nothing is changed on the server.
+    public static func playStates(
+        from connection: RemoteConnection,
+        timeout: Duration = .seconds(30)
+    ) async throws -> [RemotePlayState] {
+        try await items(from: connection, fields: [.providerIDs], userData: true, timeout: timeout)
+            .compactMap { $0.playState(on: connection.remote.id) }
+    }
+
+    private static func items(
+        from connection: RemoteConnection,
+        fields: [ItemFields],
+        userData: Bool,
+        timeout: Duration
+    ) async throws -> [ItemsPage.Item] {
+        var items: [ItemsPage.Item] = []
         var seen: Set<String> = []
         var startIndex = 0
 
@@ -27,9 +48,9 @@ public enum MovieFetcher {
             var parameters = Paths.GetItemsParameters()
             parameters.includeItemTypes = [.movie]
             parameters.isRecursive = true
-            parameters.fields = [.providerIDs, .mediaSources, .sortName, .overview]
+            parameters.fields = fields
             parameters.sortBy = [.sortName]
-            parameters.enableUserData = false
+            parameters.enableUserData = userData
             parameters.startIndex = startIndex
             parameters.limit = pageSize
 
@@ -37,13 +58,65 @@ public enum MovieFetcher {
                 for: Paths.getItems(parameters: parameters), timeout: timeout
             )
             for item in page.Items where seen.insert(item.Id).inserted {
-                movies.append(item.copy(on: connection.remote.id))
+                items.append(item)
             }
 
             startIndex += page.Items.count
             if page.Items.isEmpty || startIndex >= (page.TotalRecordCount ?? 0) { break }
         }
-        return movies
+        return items
+    }
+
+    /// Reads a date as Jellyfin writes it: ISO 8601 with up to seven digits
+    /// of fraction, such as `2026-12-07T15:04:05.1234567Z`. A date with no
+    /// time zone is taken as UTC.
+    static func date(_ text: String?) -> Date? {
+        guard var whole = text?.trimmingCharacters(in: .whitespaces), !whole.isEmpty else { return nil }
+        var fraction = 0.0
+        if let dot = whole.firstIndex(of: ".") {
+            let after = whole[whole.index(after: dot)...]
+            let digits = after.prefix { $0.isNumber }
+            fraction = Double("0.\(digits)") ?? 0
+            whole = String(whole[..<dot]) + after.dropFirst(digits.count)
+        }
+        if let time = whole.split(separator: "T").last, !time.contains(where: { "Zz+-".contains($0) }) {
+            whole += "Z"
+        }
+        guard let date = try? Date(whole, strategy: .iso8601) else { return nil }
+        return date.addingTimeInterval(fraction)
+    }
+}
+
+/// What a server remembers about its account watching one copy of a film.
+public struct RemotePlayState: Sendable, Hashable {
+    public var copyID: CopyID
+    public var tmdbID: String?
+    public var imdbID: String?
+    /// The film's length in seconds.
+    public var runtime: TimeInterval?
+    /// The server's own "played" flag.
+    public var isPlayed: Bool
+    /// The server's resume position, in seconds.
+    public var position: TimeInterval
+    /// When the account last played it there, when the server says.
+    public var lastPlayedAt: Date?
+
+    public init(
+        copyID: CopyID,
+        tmdbID: String? = nil,
+        imdbID: String? = nil,
+        runtime: TimeInterval? = nil,
+        isPlayed: Bool = false,
+        position: TimeInterval = 0,
+        lastPlayedAt: Date? = nil
+    ) {
+        self.copyID = copyID
+        self.tmdbID = tmdbID
+        self.imdbID = imdbID
+        self.runtime = runtime
+        self.isPlayed = isPlayed
+        self.position = position
+        self.lastPlayedAt = lastPlayedAt
     }
 }
 
@@ -57,7 +130,14 @@ private struct ItemsPage: Decodable {
             let Size: Int64?
         }
 
+        struct PlayState: Decodable {
+            let Played: Bool?
+            let PlaybackPositionTicks: Int64?
+            let LastPlayedDate: String?
+        }
+
         let Id: String
+        let UserData: PlayState?
         let Name: String?
         let SortName: String?
         let ProductionYear: Int?
@@ -85,6 +165,21 @@ private struct ItemsPage: Decodable {
                         MovieCopy.Source(id: $0, name: source.Name, container: source.Container, sizeInBytes: source.Size)
                     }
                 }
+            )
+        }
+
+        func playState(on remoteID: RemoteID) -> RemotePlayState? {
+            let isPlayed = UserData?.Played ?? false
+            let position = TimeInterval(UserData?.PlaybackPositionTicks ?? 0) / 10_000_000
+            guard isPlayed || position > 0 else { return nil }
+            return RemotePlayState(
+                copyID: CopyID(remoteID: remoteID, itemID: Id),
+                tmdbID: providerID("tmdb"),
+                imdbID: providerID("imdb"),
+                runtime: RunTimeTicks.map { TimeInterval($0) / 10_000_000 },
+                isPlayed: isPlayed,
+                position: position,
+                lastPlayedAt: MovieFetcher.date(UserData?.LastPlayedDate)
             )
         }
 
