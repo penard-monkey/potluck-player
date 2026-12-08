@@ -4,9 +4,11 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
-// potluck-catalog: lists the merged catalog from the command line, with each
-// film's availability. It wires the core together the way the app does, and
-// is the quickest way to watch a server go offline and come back.
+// potluck-catalog: lists the merged catalog from the command line: each film
+// with its availability, then each show with its seasons, how many episodes
+// can be played now and how many each server holds. It wires the core
+// together the way the app does, and is the quickest way to watch a server
+// go offline and come back.
 //
 //   swift run --package-path Packages/PotluckCore potluck-catalog
 //   swift run --package-path Packages/PotluckCore potluck-catalog --watch
@@ -114,9 +116,43 @@ func name(_ id: RemoteID) -> String {
     remotes[id].map { "\($0.address)" } ?? id.rawValue
 }
 
+/// One show: a line for the show and one for each season, with the episodes
+/// each server holds of it.
+func render(_ entry: ShowEntry) -> [String] {
+    func counts(_ episodes: [EpisodeEntry]) -> String {
+        var held: [RemoteID: (count: Int, isOnline: Bool)] = [:]
+        for episode in episodes {
+            // A server with two files of one episode holds it once.
+            var seen: Set<RemoteID> = []
+            for status in episode.copies where seen.insert(status.copy.remoteID).inserted {
+                held[status.copy.remoteID, default: (0, status.health.isOnline)].count += 1
+            }
+        }
+        let servers = held.sorted { $0.key < $1.key }
+            .map { "\(name($0.key)) \($0.value.count)" + ($0.value.isOnline ? "" : " (off)") }
+        return "\(episodes.count) episodes, \(episodes.count(where: \.isPlayable)) playable  (\(servers.joined(separator: ", ")))"
+    }
+
+    let show = entry.show
+    let title = show.title + (show.year.map { " (\($0))" } ?? "")
+    let id = show.id.isShared ? show.id.rawValue : "no IDs"
+    let status = entry.isPlayable
+        ? "\(entry.playableCount) of \(entry.episodeCount) episodes playable"
+        : "UNAVAILABLE, last seen " + (entry.lastSeen?.formatted(clockFormat) ?? "never")
+    var lines = ["  \(entry.isPlayable ? "+" : "-") \(title)  [\(id)]  \(status)"]
+    for season in entry.seasons {
+        let name = season.isSpecials ? "specials" : "season \(season.number)"
+        lines.append("      \(season.isPlayable ? "+" : "-") \(name): \(counts(season.episodes))")
+    }
+    if !entry.unnumbered.isEmpty {
+        lines.append("      \(entry.unnumbered.contains(where: \.isPlayable) ? "+" : "-") no number: \(counts(entry.unnumbered))")
+    }
+    return lines
+}
+
 /// The catalog as text. Response times are left out of the film lines, so
 /// the text only changes when something a screen would show changes.
-func render(_ entries: [LibraryEntry], _ snapshot: HealthSnapshot) -> String {
+func render(_ entries: [LibraryEntry], _ shows: [ShowEntry], _ snapshot: HealthSnapshot) -> String {
     var lines: [String] = []
     for id in remotes.keys.sorted() {
         lines.append("  remote \(name(id)): \(describe(snapshot[id] ?? .unknown))")
@@ -129,17 +165,22 @@ func render(_ entries: [LibraryEntry], _ snapshot: HealthSnapshot) -> String {
         let id = entry.movie.id.isShared ? entry.movie.id.rawValue : "no IDs"
         lines.append("  \(entry.isPlayable ? "+" : "-") \(title)  [\(id)]  \(status)  (copies: \(where_))")
     }
+    if !shows.isEmpty { lines.append("  shows:") }
+    for show in shows { lines += render(show) }
     return lines.joined(separator: "\n")
 }
 
-func printCatalog(_ entries: [LibraryEntry]) async {
+func printCatalog(_ entries: [LibraryEntry], _ shows: [ShowEntry]) async {
     let snapshot = await health.snapshot
     let times = remotes.keys.sorted().compactMap { id in
         snapshot[id]?.responseTime.map { "\(name(id)) \(Int(($0.seconds * 1000).rounded())) ms" }
     }
-    print("[\(Date().formatted(clockFormat))] \(entries.count) films, \(entries.filter(\.isPlayable).count) playable"
+    let episodes = shows.reduce(0) { $0 + $1.episodeCount }
+    let playable = shows.reduce(0) { $0 + $1.playableCount }
+    print("[\(Date().formatted(clockFormat))] \(entries.count) films, \(entries.filter(\.isPlayable).count) playable; "
+        + "\(shows.count) shows, \(episodes) episodes, \(playable) playable"
         + (times.isEmpty ? "" : "  (response: \(times.joined(separator: ", ")))"))
-    print(render(entries, snapshot))
+    print(render(entries, shows, snapshot))
     fflush(stdout)
 }
 
@@ -151,10 +192,11 @@ if watch {
     let printing = Task {
         var last = ""
         for await entries in library.updates() {
-            let text = await render(entries, health.snapshot)
+            let shows = await library.shows()
+            let text = await render(entries, shows, health.snapshot)
             guard text != last else { continue }
             last = text
-            await printCatalog(entries)
+            await printCatalog(entries, shows)
         }
     }
     if let watchSeconds {
@@ -170,7 +212,7 @@ if watch {
 } else {
     await health.checkAll()
     await refresher.refreshAll()
-    await printCatalog(await library.entries())
+    await printCatalog(await library.entries(), await library.shows())
 }
 
 for id in remotes.keys { try? await store.signOut(id) }

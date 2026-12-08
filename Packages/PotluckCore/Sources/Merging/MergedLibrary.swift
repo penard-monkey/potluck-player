@@ -43,18 +43,18 @@ public struct LibraryEntry: Identifiable, Sendable, Equatable {
 
     public init(movie: MergedMovie, health: HealthSnapshot) {
         self.movie = movie
-        let playable = CopyChooser.ranked(movie.copies, health: health)
-        let playableIDs = Set(playable.map(\.id))
-        let rest = movie.copies.filter { !playableIDs.contains($0.id) }
-        self.copies = (playable + rest).map { CopyStatus(copy: $0, health: health[$0.remoteID] ?? .unknown) }
+        self.copies = CopyChooser.statuses(of: movie.copies, health: health).map {
+            CopyStatus(copy: $0.copy, health: $0.health)
+        }
     }
 }
 
-/// The merged catalog that screens show: every film from every remote's
-/// saved catalog, each with its availability.
+/// The merged catalog that screens show: every film and every show from
+/// every remote's saved catalog, each with its availability.
 ///
-/// It reads the catalog cache, so films on an offline remote stay listed,
-/// and the health monitor, which says whether they can be played.
+/// It reads the catalog cache, so films and episodes on an offline remote
+/// stay listed, and the health monitor, which says whether they can be
+/// played.
 public actor MergedLibrary {
     private let store: RemoteStore
     private let health: HealthMonitor
@@ -66,13 +66,9 @@ public actor MergedLibrary {
         self.cache = cache
     }
 
-    /// The merged catalog now.
+    /// The merged films now.
     public func entries() async -> [LibraryEntry] {
-        // A catalog left behind by a remote that is no longer in the profile
-        // is not shown.
-        let current = await Set(store.remotes.map(\.id))
-        let catalogs = await cache.catalogs.filter { current.contains($0.remoteID) }
-        let snapshot = await health.snapshot
+        let (catalogs, snapshot) = await current()
         return MovieMerger.merge(catalogs).map { LibraryEntry(movie: $0, health: snapshot) }
     }
 
@@ -80,20 +76,51 @@ public actor MergedLibrary {
         await entries().first { $0.movie.allIDs.contains(id) }
     }
 
-    /// The merged catalog now, then again each time a remote changes state,
+    /// The merged films now, then again each time a remote changes state,
     /// a catalog is refreshed, or a remote is added or removed.
     public nonisolated func updates() -> AsyncStream<[LibraryEntry]> {
+        updates { await self.entries() }
+    }
+
+    /// The merged shows now, each with the availability of every episode.
+    public func shows() async -> [ShowEntry] {
+        let (catalogs, snapshot) = await current()
+        return ShowMerger.merge(catalogs).map { ShowEntry(show: $0, health: snapshot) }
+    }
+
+    public func show(for id: ShowID) async -> ShowEntry? {
+        await shows().first { $0.show.allIDs.contains(id) }
+    }
+
+    /// The merged shows now, then again each time a remote changes state,
+    /// a catalog is refreshed, or a remote is added or removed.
+    public nonisolated func showUpdates() -> AsyncStream<[ShowEntry]> {
+        updates { await self.shows() }
+    }
+
+    /// The saved catalogs of the profile's remotes, and their health.
+    private func current() async -> ([RemoteCatalog], HealthSnapshot) {
+        // A catalog left behind by a remote that is no longer in the profile
+        // is not shown.
+        let current = await Set(store.remotes.map(\.id))
+        let catalogs = await cache.catalogs.filter { current.contains($0.remoteID) }
+        return (catalogs, await health.snapshot)
+    }
+
+    private nonisolated func updates<Value: Sendable>(
+        _ value: @escaping @Sendable () async -> Value
+    ) -> AsyncStream<Value> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task {
                 await withTaskGroup(of: Void.self) { group in
                     group.addTask {
-                        for await _ in await self.health.updates() { await continuation.yield(self.entries()) }
+                        for await _ in await self.health.updates() { await continuation.yield(value()) }
                     }
                     group.addTask {
-                        for await _ in await self.cache.updates() { await continuation.yield(self.entries()) }
+                        for await _ in await self.cache.updates() { await continuation.yield(value()) }
                     }
                     group.addTask {
-                        for await _ in await self.store.updates() { await continuation.yield(self.entries()) }
+                        for await _ in await self.store.updates() { await continuation.yield(value()) }
                     }
                 }
                 continuation.finish()
@@ -111,5 +138,19 @@ public actor MergedLibrary {
         guard let movie = await entry(for: id)?.movie else { return nil }
         let snapshot = await health.check(Array(movie.remoteIDs))
         return CopyChooser.nearest(of: movie.copies, health: snapshot, excluding: failed)
+    }
+
+    /// The copy to carry on with when playback of an episode fails, chosen
+    /// the same way as a film's. `episode` is the episode's history ID and
+    /// `show` any ID of its show. The next copy may be a file on another
+    /// remote that holds several episodes.
+    public func nextCopy(
+        for episode: MovieID,
+        in show: ShowID,
+        afterFailureOf failed: Set<CopyID>
+    ) async -> EpisodeCopy? {
+        guard let episode = await self.show(for: show)?.show.episode(for: episode) else { return nil }
+        let snapshot = await health.check(Array(episode.remoteIDs))
+        return CopyChooser.nearest(of: episode.copies, health: snapshot, excluding: failed)
     }
 }

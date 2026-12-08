@@ -29,29 +29,8 @@ public enum MovieMerger {
             .flatMap(\.movies)
             .sorted { ($0.remoteID, $0.itemID) < ($1.remoteID, $1.itemID) }
 
-        // Group copies that share an ID. `group[i]` points towards the first
-        // copy of the group that copy `i` belongs to.
-        var group = Array(copies.indices)
-        func root(_ index: Int) -> Int {
-            var index = index
-            while group[index] != index { index = group[index] }
-            return index
-        }
-        var firstCopy: [MovieID: Int] = [:]
-        for (index, copy) in copies.enumerated() {
-            for id in sharedIDs(of: copy) {
-                if let other = firstCopy[id] {
-                    let (a, b) = (root(other), root(index))
-                    group[max(a, b)] = min(a, b)
-                } else {
-                    firstCopy[id] = index
-                }
-            }
-        }
-
-        let grouped = Dictionary(grouping: copies.indices, by: root)
-        return grouped.values
-            .map { movie(from: $0.sorted().map { copies[$0] }) }
+        return Chaining.groups(count: copies.count) { sharedIDs(of: copies[$0]) }
+            .map { movie(from: $0.map { copies[$0] }) }
             .sorted { ($0.sortTitle, $0.year ?? 0, $0.id) < ($1.sortTitle, $1.year ?? 0, $1.id) }
     }
 

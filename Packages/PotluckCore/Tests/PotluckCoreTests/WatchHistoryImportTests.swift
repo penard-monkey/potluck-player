@@ -411,7 +411,9 @@ private final class FakeServers: @unchecked Sendable {
         #expect(servers.fetches(from: F.b) == 1)
         #expect(await history.entry(for: [bunny])?.position == 300)
         await importer.stop()
-        #expect(await eventually { await cloud.entries.count == 4 })
+        // Two films, and for each remote a note for its films and one for
+        // its episodes.
+        #expect(await eventually { await cloud.entries.count == 6 })
 
         // Nor does the next launch.
         let relaunched = WatchHistoryStore(file: file, sync: cloud, now: { t0 })

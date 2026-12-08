@@ -65,7 +65,7 @@ The project is MPL-2.0, which applies file by file.
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
   `Merging`, `WatchHistory`, each building on the ones before it; one test
   target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
-  lists the merged catalog.
+  lists the merged catalog, films and shows.
 - `Packages/PlayerKit/`: the `Player` protocol, `PlayerEvent` and
   `PlayerFailure`; the two engines in `Engines/` (VLCKit and MPVKit, both
   prebuilt LGPL binaries); `PlayerEngine.makePlayer()` to create one,
@@ -91,6 +91,10 @@ swift test --package-path Packages/PlayerKit
 
 # The same, plus the tests against the dev servers (they must be up)
 POTLUCK_DEV_SERVERS=1 swift test --package-path Packages/PotluckCore
+
+# The same, plus the tests of shows against the servers on the virtual
+# machine (they must be up, with `dev/vm-servers tunnel` open)
+POTLUCK_VM_SERVERS=1 swift test --package-path Packages/PotluckCore
 
 # The merged catalog from both dev servers; --watch keeps printing as servers
 # go offline and come back
@@ -122,6 +126,12 @@ bring it back; other sessions using the servers will notice. One sets the
 never point them at a server someone watches films on. They look for
 the films in dev/README.md by title and ignore any others, so adding films to
 a dev server does not break them.
+
+**Tests against the servers on the virtual machine** are skipped unless
+`POTLUCK_VM_SERVERS=1` is set. They are the only tests with real shows
+(servers a and b have none), and they only read: no server is taken offline
+and nothing is written to one. They reach the servers through the tunnel and
+name no show; they check what holds for any library split between servers.
 
 **What `swift test` cannot reach.** The Keychain store
 (`KeychainCredentialStore`) and iCloud sync (`CloudKitWatchHistorySync`) need
@@ -230,8 +240,43 @@ Keep to it when changing history:
   origins existed have none, and must stay readable.
 - Never settle two entries by date alone; go through `WatchEntry.winner`.
 - That a remote was imported is remembered in the history store and synced
-  as an entry with the ID `import:<remote>`, so another device does not
-  import again. It is not a film's entry and is not listed with them.
+  as an entry with the ID `import:<remote>` (and `import:shows:<remote>` for
+  its episodes), so another device does not import again. It is not a
+  film's entry and is not listed with them.
+
+## Shows
+
+The core knows shows as well as films; the app's screens for them come later.
+Films' types and behaviour are unchanged, and shows sit beside them:
+`RemoteCatalog.shows`, `ShowMerger`, `MergedLibrary.shows()`, and history
+under the same `WatchEntry` and `WatchHistoryStore`.
+
+- **Shows match on a shared TMDB, TVDB or IMDb ID**, chaining like films. A
+  show with none is never merged. A show's ID (`ShowID`) is not a film's:
+  TMDB numbers them separately.
+- **Episodes match by season and episode number** within a merged show,
+  never by the episode's own IDs. A file holding several episodes
+  (`EpisodeCopy.lastEpisode`) is a copy of each. An episode with no season
+  or episode number is never matched: it is listed under
+  `MergedShow.unnumbered`.
+- **Availability is per episode** (`EpisodeEntry`); seasons and shows are
+  summarised from their episodes (`SeasonEntry`, `ShowEntry`). Choosing a
+  copy is the films' own code: `CopyChooser`, and `MergedLibrary.nextCopy`.
+- **An episode's history ID is its show's ID with the season and episode**,
+  `tmdb:1399/s1e3`, kept as a `MovieID` so history, sync and the precedence
+  rule are the films' own. Look an episode's entry up through
+  `WatchHistoryStore.entry(for: episode)`, which tries every ID of the show.
+- **A file of several episodes**: the position is kept under the episode it
+  was opened from, and once the file counts as watched every episode in it
+  does (`PlaybackSession(episode:copy:…)` does this).
+- **The next episode** (`WatchHistoryStore.nextEpisode(in:)`) comes from the
+  app's history alone: the one stopped partway through, else the one after
+  the last watched, by time. Specials (season 0) are never next and never
+  count as the last watched. It is given with its availability, playable or
+  not.
+- **Importing** covers episodes too. A remote's films and episodes are noted
+  apart (`import:<remote>` and `import:shows:<remote>`), so a remote imported
+  before the app knew shows gets its episodes imported once.
 
 ## Dev servers
 

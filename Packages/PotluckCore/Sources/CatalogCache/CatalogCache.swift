@@ -51,12 +51,15 @@ public actor CatalogCache {
         changes.stream(startingWith: catalogs)
     }
 
-    /// Fetches a remote's films and saves them in place of the old copy.
-    /// When the fetch fails the old copy stays as it was.
+    /// Fetches a remote's films and shows and saves them in place of the
+    /// old copy. When either fetch fails the old copy stays as it was.
     @discardableResult
     public func refresh(from connection: RemoteConnection) async throws -> RemoteCatalog {
-        let movies = try await MovieFetcher.movies(from: connection)
-        let catalog = RemoteCatalog(remoteID: connection.remote.id, movies: movies, fetchedAt: Date())
+        async let movies = MovieFetcher.movies(from: connection)
+        async let shows = ShowFetcher.shows(from: connection)
+        let catalog = try await RemoteCatalog(
+            remoteID: connection.remote.id, movies: movies, shows: shows, fetchedAt: Date()
+        )
         try save(catalog)
         return catalog
     }
@@ -67,7 +70,7 @@ public actor CatalogCache {
         try data.write(to: file(for: catalog.remoteID), options: .atomic)
         let before = saved[catalog.remoteID]
         saved[catalog.remoteID] = catalog
-        if before?.movies != catalog.movies { changes.send(catalogs) }
+        if before?.movies != catalog.movies || before?.shows != catalog.shows { changes.send(catalogs) }
     }
 
     /// Forgets a remote's catalog, when the remote is signed out.

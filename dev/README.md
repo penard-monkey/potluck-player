@@ -196,6 +196,15 @@ swift run --package-path Packages/PotluckCore potluck-catalog $(dev/vm-servers r
 dev/vm-servers tunnel --stop
 ```
 
+The core's tests of shows run against these servers through the tunnel, when
+asked for. They only read, and they name no show:
+
+```sh
+dev/vm-servers tunnel
+POTLUCK_VM_SERVERS=1 swift test --package-path Packages/PotluckCore --filter VMServerTests
+dev/vm-servers tunnel --stop
+```
+
 Through the tunnel every kind of offline looks alike (the connection opens,
 then closes or hangs), so test how offline looks against the machine's own
 address. The app asks for the permission itself the first time it connects.
