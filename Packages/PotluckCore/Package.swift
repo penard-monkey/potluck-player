@@ -8,6 +8,9 @@
 import PackageDescription
 
 let jellyfinAPI: Target.Dependency = .product(name: "JellyfinAPI", package: "jellyfin-sdk-swift")
+// The HTTP client the Jellyfin SDK is built on. Named here because Remotes
+// reads its error type to tell a refused token from an unreachable server.
+let get: Target.Dependency = .product(name: "Get", package: "Get")
 
 let package = Package(
     name: "PotluckCore",
@@ -20,16 +23,23 @@ let package = Package(
             name: "PotluckCore",
             targets: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory"]
         ),
+        // Lists the merged catalog from the dev servers. See dev/README.md.
+        .executable(name: "potluck-catalog", targets: ["PotluckCatalogTool"]),
     ],
     dependencies: [
         .package(url: "https://github.com/jellyfin/jellyfin-sdk-swift.git", .upToNextMinor(from: "3.4.0")),
+        .package(url: "https://github.com/kean/Get", from: "2.1.6"),
     ],
     targets: [
-        .target(name: "Remotes", dependencies: [jellyfinAPI]),
-        .target(name: "HealthChecks", dependencies: [jellyfinAPI]),
-        .target(name: "CatalogCache", dependencies: [jellyfinAPI]),
-        .target(name: "Merging"),
-        .target(name: "WatchHistory"),
+        .target(name: "Remotes", dependencies: [jellyfinAPI, get]),
+        .target(name: "HealthChecks", dependencies: ["Remotes", jellyfinAPI]),
+        .target(name: "CatalogCache", dependencies: ["Remotes", "HealthChecks", jellyfinAPI]),
+        .target(name: "Merging", dependencies: ["Remotes", "HealthChecks", "CatalogCache"]),
+        .target(name: "WatchHistory", dependencies: ["Remotes", "CatalogCache", "Merging", jellyfinAPI]),
+        .executableTarget(
+            name: "PotluckCatalogTool",
+            dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory"]
+        ),
         .testTarget(
             name: "PotluckCoreTests",
             dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", jellyfinAPI]

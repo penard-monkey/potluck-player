@@ -17,6 +17,14 @@ dev/servers reset              # remove accounts and libraries, keeping the film
 The first `up` downloads about 660 MB and takes a few minutes. Later runs
 start in seconds.
 
+To see both servers as the app sees them, as one merged catalog with each
+film's availability, run this while taking a server offline and bringing it
+back:
+
+```sh
+swift run --package-path Packages/PotluckCore potluck-catalog --watch
+```
+
 ## The servers
 
 | Server | Address | Films |
