@@ -45,6 +45,8 @@ final class PlaybackModel: Identifiable {
     private(set) var serverName = ""
     /// A short message to show for a few seconds, such as a change of server.
     private(set) var notice: String?
+    /// The subtitles in the stream that is playing.
+    private(set) var subtitleTracks: [PlayerTrack] = []
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let firstCopy: MovieCopy?
@@ -61,13 +63,13 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private let screen = ScreenAwake()
 
-    init(entry: LibraryEntry, startAt: Duration, app: AppModel) {
+    init(entry: LibraryEntry, startAt: Duration, player: any Player, app: AppModel) {
         movie = entry.movie
         firstCopy = entry.nearestCopy
         position = startAt
         duration = entry.movie.runtime.map { .seconds($0) }
         self.app = app
-        player = Engine.makePlayer()
+        self.player = player
     }
 
     var isPaused: Bool { phase == .paused }
@@ -105,7 +107,7 @@ final class PlaybackModel: Identifiable {
         noticeTask?.cancel()
         screen.set(false)
         let last = player.position > .zero ? player.position : position
-        Engine.stop(player)
+        player.stop()
         if phase != .ended { await session?.stopped(at: last) }
         session = nil
     }
@@ -159,6 +161,11 @@ final class PlaybackModel: Identifiable {
         seek(to: position + amount)
     }
 
+    func selectSubtitles(_ id: PlayerTrack.ID?) {
+        player.selectSubtitleTrack(id)
+        subtitleTracks = player.subtitleTracks
+    }
+
     /// Tries again after every copy failed, when the person asks.
     func retry() {
         guard case .waiting = phase else { return }
@@ -177,6 +184,7 @@ final class PlaybackModel: Identifiable {
         case let .position(newPosition):
             if newPosition != position { lastMovement = .now }
             position = newPosition
+            if player.subtitleTracks != subtitleTracks { subtitleTracks = player.subtitleTracks }
             if phase == .loading {
                 phase = .playing
                 Log.playback("Picture from \(serverName) at \(newPosition.formattedAsTime)")
@@ -226,7 +234,7 @@ final class PlaybackModel: Identifiable {
         // Keep the furthest point reached, so nothing is watched twice.
         position = failedAt > .zero ? failedAt : position
         Log.playback("Copy on \(from) failed (\(failure)) at \(position.formattedAsTime)")
-        Engine.stop(player)
+        player.stop()
 
         if let copy {
             if failure == .connectionLost { dropped.insert(copy.id) } else { unplayable.insert(copy.id) }
@@ -247,7 +255,7 @@ final class PlaybackModel: Identifiable {
                 : "The copy on \(from) could not be played. Trying \(to).")
             await start(next)
         } else if dropped.isEmpty {
-            phase = .failed("This file cannot be played yet. The player for it is on its way.")
+            phase = .failed("This file could not be played.")
         } else {
             phase = .waiting("\(from) stopped responding and no other server has this. Your place is saved.")
             Log.playback("No other copy online; waiting")

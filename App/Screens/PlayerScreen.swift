@@ -134,6 +134,30 @@ struct PlayerScreen: View {
                 }
                 .padding(.top, 4)
                 Spacer()
+                if !playback.subtitleTracks.isEmpty {
+                    Menu {
+                        Button("Off") { playback.selectSubtitles(nil) }
+                        ForEach(playback.subtitleTracks) { track in
+                            Button {
+                                playback.selectSubtitles(track.id)
+                            } label: {
+                                if track.isSelected {
+                                    Label(track.name, systemImage: "checkmark")
+                                } else {
+                                    Text(track.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "captions.bubble")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .accessibilityLabel("Subtitles")
+                }
             }
             .padding(.horizontal)
             .padding(.top, 8)

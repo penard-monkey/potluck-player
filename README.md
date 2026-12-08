@@ -16,9 +16,10 @@ are empty.
 | `project.yml` | The Xcode project definition, and the source of truth for it. `PotluckPlayer.xcodeproj` is generated from it and is not committed. |
 | `App/` | The SwiftUI app for macOS, iPadOS and iOS. |
 | `Packages/PotluckCore/` | Swift package with no interface code: `Remotes`, `HealthChecks`, `CatalogCache`, `Merging`, `WatchHistory`. Uses [jellyfin-sdk-swift](https://github.com/jellyfin/jellyfin-sdk-swift). |
-| `Packages/PlayerKit/` | Swift package with the small `Player` interface that playback engines sit behind. |
+| `Packages/PlayerKit/` | Swift package with the small `Player` interface and the two playback engines behind it, VLC and mpv. See [docs/player-engines.md](docs/player-engines.md). |
 | `dev/` | Two Jellyfin servers in Docker with free sample films. See [dev/README.md](dev/README.md). |
-| `scripts/` | Repository checks. |
+| `scripts/` | Repository checks, and `compare-engines`, which plays the dev servers' films on each engine. |
+| `docs/` | Write-ups: the comparison of the playback engines. |
 
 ## Requirements
 

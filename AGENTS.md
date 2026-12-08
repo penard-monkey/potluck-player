@@ -66,8 +66,9 @@ The project is MPL-2.0, which applies file by file.
     screens show; `LoginStorage` picks the Keychain or, in a debug build
     without entitlements, a file; `PosterLoader` keeps posters on the device.
   - `App/Playback/`: `PlaybackModel` plays the nearest copy and carries on
-    from another when it fails; `Engine.swift` is the only file that names a
-    playback engine.
+    from another when it fails; `Engine.swift` is where the app's screens get
+    a player and its picture, on the engine chosen in the servers screen
+    (`EngineSetting`, mpv unless changed).
   - `App/Screens/`: the grid, a title's page, the servers screen, the player.
     Screens say "server" where the code says "remote".
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
@@ -75,7 +76,13 @@ The project is MPL-2.0, which applies file by file.
   target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
   lists the merged catalog.
 - `Packages/PlayerKit/`: the `Player` protocol, `PlayerEvent` and
-  `PlayerFailure`.
+  `PlayerFailure`; the two engines in `Engines/` (VLCKit and MPVKit, both
+  prebuilt LGPL binaries); `PlayerEngine.makePlayer()` to create one,
+  `PlayerView` to show its picture, and `FallbackPlayback` to play the file as
+  it is first and the server's converted version second.
+- `App/Debug/`: debug builds only. The Debug menu with the engine switch, the
+  player test screen, and the run behind `scripts/compare-engines`.
+- `docs/player-engines.md`: the engine comparison and how to repeat it.
 - `dev/`: `dev/servers` and its Docker Compose file, and `dev/vm-servers`
   with its example config. See dev/README.md.
 
@@ -175,6 +182,27 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   is only reachable after the person allows "Potluck Player" under System
   Settings → Privacy & Security → Local Network. Until then requests fail
   with "The Internet connection appears to be offline".
+## Playback engines
+
+- **Both engines in one app need the linker setting in
+  `Packages/PlayerKit/Package.swift` (`mpvFirst`).** VLCKit's library exports
+  its own old FFmpeg, and without the setting mpv is linked against it and
+  quits the app the moment a player is created. Do not remove it while both
+  engines are built in. `swift test` for PlayerKit creates both engines, so
+  it catches this.
+- `POTLUCK_ENGINES=vlc` or `=mpv` in the environment of a build leaves the
+  other engine out entirely (for measuring size, or once one is dropped).
+- The Debug menu (menu bar, or the ladybug button in the corner) switches
+  the engine and opens the player test screen. `POTLUCK_PLAY="<part of a
+  film's name>"` in the environment opens the test screen playing that film,
+  and `-playerEngine vlc` or `mpv` as a launch argument picks the engine: use
+  both with `xcrun simctl launch` to take pictures of playback.
+  `POTLUCK_PLAY_VERSION=converted` plays the server's converted version, and
+  `=broken` gives a bad address first, to show the fallback.
+- `scripts/compare-engines mac|ipad [folder]` plays every dev-server film on
+  each engine and prints start time, seek times, processor use, energy and
+  memory. It needs the dev servers up and a debug build. Nothing else heavy
+  should run during it, so run it through the gate slot.
 
 ## CI
 

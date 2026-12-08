@@ -265,7 +265,11 @@ final class AppModel {
     func play(_ entry: LibraryEntry, fromBeginning: Bool = false) {
         guard playback == nil, entry.isPlayable else { return }
         let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
-        let model = PlaybackModel(entry: entry, startAt: .seconds(position), app: self)
+        guard let player = Engine.makePlayer() else {
+            Log.playback("No playback engine was built into this copy of the app")
+            return
+        }
+        let model = PlaybackModel(entry: entry, startAt: .seconds(position), player: player, app: self)
         playback = model
         model.begin()
     }

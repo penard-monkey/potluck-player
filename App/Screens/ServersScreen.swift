@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import HealthChecks
+import PlayerKit
 import Remotes
 import SwiftUI
 
@@ -16,6 +17,7 @@ struct ServersScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var signIn: SignInRequest?
     @State private var removing: Remote?
+    @AppStorage(EngineSetting.key) private var engineName = EngineSetting.current.rawValue
 
     var body: some View {
         NavigationStack {
@@ -82,8 +84,14 @@ struct ServersScreen: View {
                     Text("What you watched on a server with its own apps is brought in when the server is added. It only fills gaps: what you watched here always wins, and nothing is written to the servers.")
                 }
 
-                Section("Playback") {
-                    LabeledContent("Player", value: Engine.displayName)
+                Section {
+                    Picker("Player", selection: $engineName) {
+                        ForEach(PlayerEngine.available) { Text($0.displayName).tag($0.rawValue) }
+                    }
+                } header: {
+                    Text("Playback")
+                } footer: {
+                    Text("The engine that plays the films. It applies from the next film you start.")
                 }
             }
             .formStyle(.grouped)

@@ -14,7 +14,8 @@ dev/servers down               # stop both, keeping accounts and libraries
 dev/servers reset              # remove accounts and libraries, keeping the films
 ```
 
-The first `up` downloads about 660 MB and takes a few minutes. Later runs
+The first `up` downloads about 660 MB, makes about 5 GB of films from it and
+takes five to ten minutes, most of it encoding the 4K film. Later runs
 start in seconds.
 
 To see both servers as the app sees them, as one merged catalog with each
@@ -29,7 +30,7 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 | Server | Address | Films |
 | --- | --- | --- |
-| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio) |
+| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the six "Potluck Awkward" films below |
 | b | `http://127.0.0.1:8296` | Big Buck Bunny (360p M4V), Elephants Dream (480p MOV), Potluck Test Pattern (MP4) |
 
 - **Big Buck Bunny is on both**, as two different files, so merging and
@@ -40,6 +41,25 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
   clip, there to test films that cannot be matched.
 - The others get their IDs from the `[tmdbid-…]` tag in their folder name, and
   Jellyfin adds the IMDb ID when it can reach its metadata sources.
+
+### The awkward films
+
+Server a also has six films that a playback engine finds hard, for comparing
+engines (docs/player-engines.md). They are made from Tears of Steel with
+ffmpeg and carry no TMDB or IMDb ID, so they never merge with another film.
+
+| Film | What is awkward about it |
+| --- | --- |
+| Potluck Awkward - HEVC HDR10 4K | 2160p 10-bit HEVC in HDR10, in MKV, with E-AC-3 audio. Two and a half minutes. |
+| Potluck Awkward - Image Subtitles | Two image subtitle tracks, PGS (shown by default) and VobSub. A caption appears every six seconds and shows its own time, so a glance tells whether subtitles are in step. |
+| Potluck Awkward - TrueHD Audio | Dolby TrueHD audio. Three minutes. |
+| Potluck Awkward - Xvid AVI | MPEG-4 ASP (Xvid) and MP3 in AVI. Three minutes. |
+| Potluck Awkward - VP9 WebM | VP9 and Opus in WebM. Three minutes. |
+| Potluck Awkward - Large File | The film ten times over with DTS audio: two hours, 4.6 GB. |
+
+The PGS track is written by `dev/servers` itself, because ffmpeg cannot turn
+text into image subtitles. The HDR10 film is the ordinary picture converted to
+the HDR curve and colours, so it looks like the original on an HDR screen.
 
 The films are Blender's open movies (CC BY), downloaded from
 `download.blender.org`.

@@ -17,13 +17,11 @@ struct ContentView: View {
         ZStack {
             NavigationStack(path: $app.path) {
                 LibraryScreen()
-                    .hidingWindowToolbar(app.playback != nil)
                     .navigationDestination(for: Route.self) { route in
                         switch route {
                         case let .title(id):
                             TitleDetailScreen(id: id)
-                                .hidingWindowToolbar(app.playback != nil)
-                        }
+                                    }
                     }
             }
             .sheet(isPresented: $app.showsServers) { ServersScreen() }
@@ -35,6 +33,11 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: app.playback?.id)
         #if os(macOS)
+        .onChange(of: app.playback?.id, initial: true) { _, playing in
+            WindowChrome.setToolbarHidden(playing != nil)
+        }
+        #endif
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 360)
         #endif
         .task { app.start() }
@@ -44,15 +47,17 @@ struct ContentView: View {
     }
 }
 
-private extension View {
-    /// On the Mac, takes the window's toolbar away while the player covers
-    /// the window. Asked of the screen on show, which is the one the
-    /// navigation stack listens to.
-    func hidingWindowToolbar(_ hidden: Bool) -> some View {
-        #if os(macOS)
-        toolbar(hidden ? .hidden : .automatic, for: .windowToolbar)
-        #else
-        self
-        #endif
+#if os(macOS)
+/// Takes the Mac window's toolbar away while the player covers the window.
+/// SwiftUI's own toolbar visibility is not used: it stops applying once the
+/// content sits inside another view that presents sheets.
+@MainActor
+private enum WindowChrome {
+    static func setToolbarHidden(_ hidden: Bool) {
+        for window in NSApp.windows where window.sheetParent == nil && window.toolbar != nil {
+            window.toolbar?.isVisible = !hidden
+            window.titleVisibility = hidden ? .hidden : .visible
+        }
     }
 }
+#endif

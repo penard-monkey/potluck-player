@@ -7,28 +7,21 @@
 import PlayerKit
 import SwiftUI
 
-/// The one place where the app picks a playback engine and its picture.
-///
-/// For now it is the temporary engine on Apple's player. When the VLCKit and
-/// MPVKit engines are merged, this is the only file that changes.
+/// Where the app's screens get a player and its picture, whichever engine
+/// is chosen. Nothing else in the app's own screens names an engine.
 @MainActor
 enum Engine {
-    static let displayName = "Apple's player (temporary)"
-
-    static func makePlayer() -> any Player {
-        AVFoundationPlayer()
-    }
-
-    @ViewBuilder
-    static func view(for player: any Player) -> some View {
-        if let player = player as? AVFoundationPlayer {
-            AVFoundationPlayerView(player)
-        } else {
-            Color.black
+    /// A new player on the chosen engine, or on any engine in this build
+    /// when the chosen one was left out. Nil only when no engine was built in.
+    static func makePlayer() -> (any Player)? {
+        if let player = EngineSetting.current.makePlayer() { return player }
+        for engine in PlayerEngine.available {
+            if let player = engine.makePlayer() { return player }
         }
+        return nil
     }
 
-    static func stop(_ player: any Player) {
-        (player as? AVFoundationPlayer)?.stop()
+    static func view(for player: any Player) -> some View {
+        PlayerView(player)
     }
 }

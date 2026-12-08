@@ -9,8 +9,9 @@ import Foundation
 /// The small interface every playback engine sits behind, so the engine can
 /// change without touching the rest of the app.
 ///
-/// There is no engine yet. An engine conforms to this protocol and keeps its
-/// own library (VLCKit, MPVKit) out of the rest of the app.
+/// An engine conforms to this protocol and keeps its own library (VLCKit,
+/// MPVKit) out of the rest of the app. `PlayerEngine.makePlayer()` creates
+/// one, and `PlayerView` shows its picture.
 @MainActor
 public protocol Player: AnyObject {
     /// Position reports and the ended and failed events, in order.
@@ -32,4 +33,27 @@ public protocol Player: AnyObject {
     /// Moves to `position`. Returns once the engine has accepted the seek; the
     /// new position then arrives as a `PlayerEvent.position`.
     func seek(to position: Duration) async
+
+    /// Stops playing and lets go of the stream. `play` can be called again.
+    func stop()
+
+    /// The subtitles in the current stream. Empty until playback has started.
+    var subtitleTracks: [PlayerTrack] { get }
+
+    /// Shows the subtitle track with this `id`, or none when `id` is nil.
+    func selectSubtitleTrack(_ id: PlayerTrack.ID?)
+}
+
+/// One selectable track in a stream. The `id` is the engine's own and only
+/// means something to the player it came from.
+public struct PlayerTrack: Sendable, Equatable, Identifiable {
+    public let id: Int
+    public let name: String
+    public let isSelected: Bool
+
+    public init(id: Int, name: String, isSelected: Bool) {
+        self.id = id
+        self.name = name
+        self.isSelected = isSelected
+    }
 }
