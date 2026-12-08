@@ -67,7 +67,13 @@ The project is MPL-2.0, which applies file by file.
   target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
   lists the merged catalog.
 - `Packages/PlayerKit/`: the `Player` protocol, `PlayerEvent` and
-  `PlayerFailure`.
+  `PlayerFailure`; the two engines in `Engines/` (VLCKit and MPVKit, both
+  prebuilt LGPL binaries); `PlayerEngine.makePlayer()` to create one,
+  `PlayerView` to show its picture, and `FallbackPlayback` to play the file as
+  it is first and the server's converted version second.
+- `App/Debug/`: debug builds only. The Debug menu with the engine switch, the
+  player test screen, and the run behind `scripts/compare-engines`.
+- `docs/player-engines.md`: the engine comparison and how to repeat it.
 - `dev/`: `dev/servers` and its Docker Compose file. See dev/README.md.
 
 ## Build, test and run
@@ -130,6 +136,26 @@ It writes the PNG about two seconds after launch and keeps running. Use the
 ad-hoc build above for pictures: a team-signed build is sandboxed and can only
 write inside its own container (`~/Library/Containers/com.penard.potluckplayer`),
 which a terminal is usually not allowed to read.
+
+## Playback engines
+
+- **Both engines in one app need the linker setting in
+  `Packages/PlayerKit/Package.swift` (`mpvFirst`).** VLCKit's library exports
+  its own old FFmpeg, and without the setting mpv is linked against it and
+  quits the app the moment a player is created. Do not remove it while both
+  engines are built in. `swift test` for PlayerKit creates both engines, so
+  it catches this.
+- `POTLUCK_ENGINES=vlc` or `=mpv` in the environment of a build leaves the
+  other engine out entirely (for measuring size, or once one is dropped).
+- The Debug menu (menu bar, or the ladybug button in the corner) switches
+  the engine and opens the player test screen. `POTLUCK_PLAY="<part of a
+  film's name>"` in the environment opens the test screen playing that film,
+  and `-playerEngine vlc` or `mpv` as a launch argument picks the engine: use
+  both with `xcrun simctl launch` to take pictures of playback.
+- `scripts/compare-engines mac|ipad [folder]` plays every dev-server film on
+  each engine and prints start time, seek times, processor use, energy and
+  memory. It needs the dev servers up and a debug build. Nothing else heavy
+  should run during it, so run it through the gate slot.
 
 ## Plain http
 
