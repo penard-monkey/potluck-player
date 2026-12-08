@@ -26,6 +26,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = "com.penard.potluckplayer"
 ENGINES = ["vlc", "mpv"]
+# Keeps the Mac and its display awake for as long as a run lasts: going to
+# sleep in the middle of one spoils its timings.
+AWAKE = ["caffeinate", "-dims"]
 
 
 def run_mac(engine, folder):
@@ -34,7 +37,7 @@ def run_mac(engine, folder):
         sys.exit(f"no Mac build at {app}; build it first (see AGENTS.md)")
     out = folder / f"mac-{engine}.json"
     out.unlink(missing_ok=True)
-    command = ["open", "-n", "-W", "--env", f"POTLUCK_BENCH={out}", "--env", f"POTLUCK_BENCH_ENGINES={engine}",
+    command = AWAKE + ["open", "-n", "-W", "--env", f"POTLUCK_BENCH={out}", "--env", f"POTLUCK_BENCH_ENGINES={engine}",
                "--stderr", str(folder / f"mac-{engine}.log")]
     if os.environ.get("POTLUCK_BENCH_FILMS"):
         command += ["--env", f"POTLUCK_BENCH_FILMS={os.environ['POTLUCK_BENCH_FILMS']}"]
@@ -57,7 +60,7 @@ def run_ipad(engine, folder):
     result.unlink(missing_ok=True)
     # --console keeps simctl attached until the app quits at the end of its run.
     with open(folder / f"ipad-{engine}.log", "w") as log:
-        subprocess.run(simctl + ["launch", "--console", "--terminate-running-process", "booted", BUNDLE],
+        subprocess.run(AWAKE + simctl + ["launch", "--console", "--terminate-running-process", "booted", BUNDLE],
                        env=env, stdout=log, stderr=subprocess.STDOUT)
     if not result.exists():
         return []

@@ -11,7 +11,9 @@ import QuartzCore
 
 /// What mpv tells the player, already taken out of mpv's own structures.
 enum MPVSignal: Sendable {
-    case fileLoaded
+    /// The stream is open. Its subtitle tracks come with the signal, read on
+    /// mpv's event queue so that the main thread never waits for mpv.
+    case fileLoaded(subtitles: [PlayerTrack])
     /// The first frame after a load or a seek is on screen.
     case playbackRestart
     case time(Double)
@@ -56,6 +58,14 @@ final class MPVCore: @unchecked Sendable {
             "idle": "yes",
             "keep-open": "no",
         ]
+        // Sound through AVFoundation, never mpv's CoreAudio output: with that
+        // one, this build of mpv crashes the app when the Mac's audio devices
+        // change (headphones connecting) while a player exists.
+        #if os(macOS)
+        mpv_set_option_string(handle, "ao", "avfoundation")
+        #else
+        mpv_set_option_string(handle, "ao", "avfoundation,audiounit")
+        #endif
         for (name, value) in options {
             mpv_set_option_string(handle, name, value)
         }
@@ -84,9 +94,13 @@ final class MPVCore: @unchecked Sendable {
     }
 
     func set(_ property: String, _ value: String) {
-        mpv_set_property_string(handle, property, value)
+        // Through the "set" command, so that this too never waits for mpv.
+        command(["set", property, value])
     }
 
+    // The readers below wait for mpv's answer. They are only for the
+    // diagnostics, which the debug screens ask for; the player itself never
+    // waits for mpv on the main thread.
     func string(_ property: String) -> String? {
         guard let value = mpv_get_property_string(handle, property) else { return nil }
         defer { mpv_free(value) }
@@ -136,7 +150,7 @@ private final class EventPump: @unchecked Sendable {
         while !isDestroyed, let event = mpv_wait_event(handle, 0)?.pointee, event.event_id != MPV_EVENT_NONE {
             switch event.event_id {
             case MPV_EVENT_FILE_LOADED:
-                onSignal(.fileLoaded)
+                onSignal(.fileLoaded(subtitles: subtitleTracks()))
             case MPV_EVENT_PLAYBACK_RESTART:
                 onSignal(.playbackRestart)
             case MPV_EVENT_PROPERTY_CHANGE:
@@ -156,6 +170,29 @@ private final class EventPump: @unchecked Sendable {
             default:
                 break
             }
+        }
+    }
+
+    private func subtitleTracks() -> [PlayerTrack] {
+        // The readers below wait for mpv's answer. They are only for the
+    // diagnostics, which the debug screens ask for; the player itself never
+    // waits for mpv on the main thread.
+    func string(_ property: String) -> String? {
+            guard let value = mpv_get_property_string(handle, property) else { return nil }
+            defer { mpv_free(value) }
+            return String(cString: value)
+        }
+        guard let count = string("track-list/count").flatMap(Int.init) else { return [] }
+        return (0 ..< count).compactMap { index in
+            let prefix = "track-list/\(index)"
+            guard string("\(prefix)/type") == "sub", let id = string("\(prefix)/id").flatMap(Int.init) else { return nil }
+            let name = [string("\(prefix)/title"), string("\(prefix)/lang"), string("\(prefix)/codec")]
+                .compactMap(\.self).joined(separator: ", ")
+            return PlayerTrack(
+                id: id,
+                name: name.isEmpty ? "Subtitle \(id)" : name,
+                isSelected: string("\(prefix)/selected") == "yes"
+            )
         }
     }
 

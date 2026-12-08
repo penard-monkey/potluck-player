@@ -27,8 +27,10 @@ final class MPVMetalLayer: CAMetalLayer {
         }
     }
 
-    // mpv turns HDR output on from its own thread, and the screen only
-    // switches when this is set on the main thread.
+    // mpv turns HDR output on from its video thread, and the screen only
+    // switches when this is set on the main thread. The video thread must
+    // not wait for it: the main thread may itself be waiting for mpv, and
+    // the two would then wait for each other for ever.
     override var wantsExtendedDynamicRangeContent: Bool {
         get { super.wantsExtendedDynamicRangeContent }
         set {
@@ -36,7 +38,7 @@ final class MPVMetalLayer: CAMetalLayer {
                 setExtendedRange(newValue)
             } else {
                 nonisolated(unsafe) let layer = self
-                DispatchQueue.main.sync { layer.setExtendedRange(newValue) }
+                DispatchQueue.main.async { layer.setExtendedRange(newValue) }
             }
         }
     }

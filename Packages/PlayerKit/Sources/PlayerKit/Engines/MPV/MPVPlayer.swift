@@ -94,7 +94,7 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
         core?.set("sid", id.map(String.init) ?? "no")
-        readTracks()
+        subtitleTracks = subtitleTracks.map { PlayerTrack(id: $0.id, name: $0.name, isSelected: $0.id == id) }
     }
 
     // MARK: DiagnosablePlayer
@@ -133,9 +133,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     private func handle(_ signal: MPVSignal) {
         switch signal {
-        case .fileLoaded:
+        case let .fileLoaded(subtitles):
             isLoaded = true
-            readTracks()
+            subtitleTracks = subtitles
 
         case .playbackRestart:
             isWaitingForFrame = false
@@ -191,21 +191,6 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         default:
             let reason = String(cString: mpv_error_string(error))
             return .engine(([reason] + recentLog).joined(separator: "; "))
-        }
-    }
-
-    private func readTracks() {
-        guard let core, let count = core.int("track-list/count") else { return }
-        subtitleTracks = (0 ..< count).compactMap { index in
-            let prefix = "track-list/\(index)"
-            guard core.string("\(prefix)/type") == "sub", let id = core.int("\(prefix)/id") else { return nil }
-            let parts = [core.string("\(prefix)/title"), core.string("\(prefix)/lang"), core.string("\(prefix)/codec")]
-            let name = parts.compactMap(\.self).joined(separator: ", ")
-            return PlayerTrack(
-                id: id,
-                name: name.isEmpty ? "Subtitle \(id)" : name,
-                isSelected: core.string("\(prefix)/selected") == "yes"
-            )
         }
     }
 
