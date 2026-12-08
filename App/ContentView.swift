@@ -17,15 +17,15 @@ struct ContentView: View {
         ZStack {
             NavigationStack(path: $app.path) {
                 LibraryScreen()
+                    .hidingWindowToolbar(app.playback != nil)
                     .navigationDestination(for: Route.self) { route in
                         switch route {
-                        case let .title(id): TitleDetailScreen(id: id)
+                        case let .title(id):
+                            TitleDetailScreen(id: id)
+                                .hidingWindowToolbar(app.playback != nil)
                         }
                     }
             }
-            #if os(macOS)
-            .toolbar(app.playback == nil ? .automatic : .hidden, for: .windowToolbar)
-            #endif
             .sheet(isPresented: $app.showsServers) { ServersScreen() }
 
             if let playback = app.playback {
@@ -41,5 +41,18 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { app.becameActive() }
         }
+    }
+}
+
+private extension View {
+    /// On the Mac, takes the window's toolbar away while the player covers
+    /// the window. Asked of the screen on show, which is the one the
+    /// navigation stack listens to.
+    func hidingWindowToolbar(_ hidden: Bool) -> some View {
+        #if os(macOS)
+        toolbar(hidden ? .hidden : .automatic, for: .windowToolbar)
+        #else
+        self
+        #endif
     }
 }
