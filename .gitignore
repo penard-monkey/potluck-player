@@ -15,3 +15,6 @@ App/Info.plist
 dev/media/
 dev/.data/
 __pycache__/
+
+# dev/vm-servers: the ssh host, addresses, folders and titles of one setup
+dev/*.local.toml
