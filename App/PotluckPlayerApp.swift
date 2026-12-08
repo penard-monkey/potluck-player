@@ -8,12 +8,18 @@ import SwiftUI
 
 @main
 struct PotluckPlayerApp: App {
+    @State private var app = AppModel()
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(app)
             #if DEBUG && os(macOS)
                 .task { DebugSnapshot.saveIfRequested() }
             #endif
         }
+        #if os(macOS)
+        .defaultSize(width: 1100, height: 760)
+        #endif
     }
 }

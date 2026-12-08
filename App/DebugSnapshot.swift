@@ -12,13 +12,17 @@ import AppKit
 ///
 /// Launch with the environment variable `POTLUCK_SNAPSHOT` set to a PNG path.
 /// The app writes its first window there a moment after launch, then carries
-/// on as normal. A sandboxed build can only write inside its own container.
+/// on as normal. `POTLUCK_SNAPSHOT_DELAY` gives the seconds to wait first (1.5
+/// when not set), for screens that take a while to fill. The picture of a
+/// playing film is left out: the video is drawn outside the window's own
+/// views. A sandboxed build can only write inside its own container.
 @MainActor
 enum DebugSnapshot {
     static func saveIfRequested() {
         guard let path = ProcessInfo.processInfo.environment["POTLUCK_SNAPSHOT"] else { return }
+        let delay = ProcessInfo.processInfo.environment["POTLUCK_SNAPSHOT_DELAY"].flatMap(Double.init) ?? 1.5
         Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(delay))
             guard let window = NSApp.windows.first(where: \.isVisible),
                   let view = window.contentView?.superview ?? window.contentView,
                   let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)

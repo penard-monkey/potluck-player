@@ -6,20 +6,40 @@
 
 import SwiftUI
 
-/// Placeholder screen. The merged grid replaces it.
+/// The app's one window: the library, with the player over it while
+/// something plays.
 struct ContentView: View {
-    var body: some View {
-        ContentUnavailableView(
-            "Potluck Player",
-            systemImage: "film.stack",
-            description: Text("Everyone brings their own films. Nothing to show yet.")
-        )
-        #if os(macOS)
-        .frame(minWidth: 480, minHeight: 320)
-        #endif
-    }
-}
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
-#Preview {
-    ContentView()
+    var body: some View {
+        @Bindable var app = app
+        ZStack {
+            NavigationStack(path: $app.path) {
+                LibraryScreen()
+                    .navigationDestination(for: Route.self) { route in
+                        switch route {
+                        case let .title(id): TitleDetailScreen(id: id)
+                        }
+                    }
+            }
+            #if os(macOS)
+            .toolbar(app.playback == nil ? .automatic : .hidden, for: .windowToolbar)
+            #endif
+            .sheet(isPresented: $app.showsServers) { ServersScreen() }
+
+            if let playback = app.playback {
+                PlayerScreen(playback: playback)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: app.playback?.id)
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 360)
+        #endif
+        .task { app.start() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { app.becameActive() }
+        }
+    }
 }
