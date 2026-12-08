@@ -63,6 +63,7 @@ extension AppModel {
                 if !autoplay { return }
                 if entry.isPlayable {
                     if let start = environment["POTLUCK_START"].flatMap(Double.init) {
+                        await history.setPlayed(false, for: entry.movie.id)
                         await history.record(position: start, duration: entry.movie.runtime, for: entry.movie.id)
                         try? await Task.sleep(for: .milliseconds(200))
                     }
