@@ -46,6 +46,8 @@ final class AppModel {
     let refresher: CatalogRefresher
     let library: MergedLibrary
     let history: WatchHistoryStore
+    /// Brings in what was watched on the servers before or outside the app.
+    let importer: WatchHistoryImporter
     let posters: PosterLoader
     let loginStorage: LoginStorage
     let usesCloudKit: Bool
@@ -59,6 +61,9 @@ final class AppModel {
     private(set) var hasLoadedLibrary = false
     private(set) var watchEntries: [MovieID: WatchEntry] = [:]
     private(set) var syncState: SyncState
+    private(set) var isImportingHistory = false
+    /// What the last "import again" did, in a sentence.
+    private(set) var importResult: String?
 
     var path: [Route] = []
     var showsServers = false
@@ -82,6 +87,7 @@ final class AppModel {
             file: data.appending(path: "watch-history.json"),
             sync: usesCloudKit ? CloudKitWatchHistorySync(tokenFile: data.appending(path: "cloud-token")) : nil
         )
+        importer = WatchHistoryImporter(store: store, history: history)
         posters = PosterLoader(
             directory: URL.cachesDirectory.appending(path: "PotluckPlayer/Posters", directoryHint: .isDirectory)
         )
@@ -123,6 +129,8 @@ final class AppModel {
             Task { [self] in
                 await health.start()
                 await refresher.start()
+                // Imports from each remote once, when it is added.
+                await importer.start()
             },
             Task { [self] in
                 while !Task.isCancelled {
@@ -230,6 +238,26 @@ final class AppModel {
             Log.sync("Sync failed: \(error)")
             syncState = .failed(Self.describe(error))
         }
+    }
+
+    /// Reads every remote's own played state again. It only fills gaps:
+    /// what the app recorded itself is never replaced.
+    func importHistoryAgain() async {
+        guard !isImportingHistory else { return }
+        isImportingHistory = true
+        defer { isImportingHistory = false }
+        let outcome = await importer.importAgain()
+        let changed = outcome.changed.count
+        var result = changed == 0
+            ? "Nothing new on the servers."
+            : "Brought in \(changed) \(changed == 1 ? "title" : "titles")."
+        if !outcome.failed.isEmpty {
+            let names = outcome.failed.map(serverName).sorted().joined(separator: ", ")
+            result += " Could not read \(names)."
+        }
+        importResult = result
+        Log.sync("Import again: \(result)")
+        await syncHistory()
     }
 
     // MARK: Playback

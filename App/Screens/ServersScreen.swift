@@ -62,6 +62,26 @@ struct ServersScreen: View {
                     Text("Servers and their logins travel to your other devices through iCloud Keychain, and watch history through iCloud.")
                 }
 
+                Section {
+                    Button {
+                        Task { await app.importHistoryAgain() }
+                    } label: {
+                        HStack {
+                            Text("Import Watch History Again")
+                            if app.isImportingHistory { ProgressView().controlSize(.small) }
+                        }
+                    }
+                    .disabled(app.isImportingHistory || app.remotes.isEmpty)
+                    if let result = app.importResult {
+                        Text(result)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Watch History")
+                } footer: {
+                    Text("What you watched on a server with its own apps is brought in when the server is added. It only fills gaps: what you watched here always wins, and nothing is written to the servers.")
+                }
+
                 Section("Playback") {
                     LabeledContent("Player", value: Engine.displayName)
                 }
