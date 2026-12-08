@@ -21,7 +21,8 @@ import Merging
 /// - `POTLUCK_OPEN`: open the first title whose name contains this.
 /// - `POTLUCK_AUTOPLAY=1`: with `POTLUCK_OPEN`, play it once it is playable.
 ///   `POTLUCK_START` gives the second to start from, in place of the saved
-///   position.
+///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
+///   seconds, to reach past what the engine has buffered.
 extension AppModel {
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
@@ -66,6 +67,12 @@ extension AppModel {
                         try? await Task.sleep(for: .milliseconds(200))
                     }
                     play(entry)
+                    let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }
+                    if seek.count == 2 {
+                        try? await Task.sleep(for: .seconds(seek[0]))
+                        Log.playback("POTLUCK_SEEK: seeking to \(Duration.seconds(seek[1]).formattedAsTime)")
+                        playback?.seek(to: .seconds(seek[1]))
+                    }
                     return
                 }
             }
