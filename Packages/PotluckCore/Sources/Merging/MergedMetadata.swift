@@ -42,6 +42,15 @@ public struct PersonCopy: Hashable, Sendable {
     }
 }
 
+extension PersonCopy {
+    /// The address of the person's picture on `remote`, which must be this
+    /// copy's remote. Nil when that remote has no picture of them.
+    public func imageURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+        guard remote.id == remoteID else { return nil }
+        return remote.personImageURL(personID: personID, tag: imageTag, maxHeight: maxHeight)
+    }
+}
+
 /// One person's part in a merged film or show.
 public struct MergedPerson: Hashable, Sendable, Identifiable {
     /// A person is the same on two servers when the name matches and the
