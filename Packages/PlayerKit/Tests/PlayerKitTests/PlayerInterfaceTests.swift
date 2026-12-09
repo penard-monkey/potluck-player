@@ -6,6 +6,7 @@
 
 import Foundation
 import PlayerKit
+import PlayerKitVLC
 import Testing
 
 /// A stand-in engine: proves the interface can be implemented and driven.
@@ -122,7 +123,12 @@ private final class FakePlayer: Player {
         #expect(player.played == [url])
     }
 
+    /// Creating both in one process is also the check of the `mpvFirst`
+    /// linker setting: without it, creating mpv's player quits the process.
     @Test func bothEnginesAreBuiltIn() {
+        // mpv is the module's own; VLC is there once its module adds it.
+        #expect(PlayerEngine.available.contains(.mpv))
+        VLCEngine.install()
         #expect(PlayerEngine.available == [.vlc, .mpv])
         #expect(PlayerEngine.allCases.allSatisfy { $0.makePlayer() != nil })
     }

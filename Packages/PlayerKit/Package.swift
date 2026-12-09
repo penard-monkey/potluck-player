@@ -7,9 +7,11 @@
 
 import PackageDescription
 
-// Which engines are built in: "vlc", "mpv" or both. An engine that is left
-// out is neither downloaded for the build nor linked into the app.
+// Which engines the package has: "vlc", "mpv" or both. An engine that is
+// left out is not downloaded either. For measuring one engine alone:
 //   POTLUCK_ENGINES=mpv xcodebuild …
+// This is not how release archives leave VLC out: they do not link the
+// product PlayerKitVLC, whatever this is set to (docs/release.md).
 let engines = (Context.environment["POTLUCK_ENGINES"] ?? "vlc,mpv").split(separator: ",").map(String.init)
 let vlc = engines.contains("vlc")
 let mpv = engines.contains("mpv")
@@ -19,7 +21,8 @@ let mpv = engines.contains("mpv")
 // reaches VLCKit before mpv's static libraries, so with both engines in one
 // app mpv would be handed VLC's FFmpeg and refuse to start. Naming mpv's
 // libraries here puts them ahead of VLCKit on the linker's command line.
-// Only needed while both engines are built in.
+// Only needed while both engines are built in, so it is a setting of the
+// VLC module: whatever links VLC gets it, and nothing else does.
 let mpvFirst: [LinkerSetting] = [
     "Libmpv", "Libavcodec", "Libavdevice", "Libavfilter", "Libavformat", "Libavutil", "Libswresample", "Libswscale",
     "Libass", "Libfreetype", "Libfribidi", "Libharfbuzz", "Libunibreak", "Libplacebo", "Libshaderc_combined",
@@ -35,7 +38,11 @@ let package = Package(
         .tvOS(.v18),
     ],
     products: [
+        // The interface and the mpv engine.
         .library(name: "PlayerKit", targets: ["PlayerKit"]),
+        // The VLC engine. An app has VLCKit in it only when it links this
+        // product; the app's release archives do not (docs/release.md).
+        .library(name: "PlayerKitVLC", targets: ["PlayerKitVLC"]),
     ],
     // Both engines are prebuilt LGPL binaries, pinned to exact versions.
     // docs/player-engines.md explains the choice of each package.
@@ -45,14 +52,17 @@ let package = Package(
     targets: [
         .target(
             name: "PlayerKit",
-            dependencies:
-                (vlc ? [.product(name: "VLCKitSPM", package: "vlckit-spm")] : []) +
-                (mpv ? [.product(name: "MPVKit", package: "MPVKit")] : []),
-            swiftSettings:
-                (vlc ? [.define("POTLUCK_VLC")] : []) +
-                (mpv ? [.define("POTLUCK_MPV")] : []),
+            dependencies: mpv ? [.product(name: "MPVKit", package: "MPVKit")] : [],
+            swiftSettings: mpv ? [.define("POTLUCK_MPV")] : []
+        ),
+        // Without "vlc" in POTLUCK_ENGINES this is an empty module, so that
+        // whatever names the product still builds.
+        .target(
+            name: "PlayerKitVLC",
+            dependencies: ["PlayerKit"] + (vlc ? [.product(name: "VLCKitSPM", package: "vlckit-spm")] : []),
+            swiftSettings: vlc ? [.define("POTLUCK_VLC")] : [],
             linkerSettings: vlc && mpv ? mpvFirst : []
         ),
-        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerKit"]),
+        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerKit", "PlayerKitVLC"]),
     ]
 )

@@ -86,14 +86,17 @@ struct ServersScreen: View {
                     Text("What you watched on a server with its own apps is brought in when the server is added. It only fills gaps: what you watched here always wins, and nothing is written to the servers.")
                 }
 
-                Section {
-                    Picker("Player", selection: $engineName) {
-                        ForEach(PlayerEngine.available) { Text($0.displayName).tag($0.rawValue) }
+                // A release has one engine, and nothing to choose.
+                if Engine.available.count > 1 {
+                    Section {
+                        Picker("Player", selection: $engineName) {
+                            ForEach(Engine.available) { Text($0.displayName).tag($0.rawValue) }
+                        }
+                    } header: {
+                        Text("Playback")
+                    } footer: {
+                        Text("The engine that plays the films. It applies from the next film you start.")
                     }
-                } header: {
-                    Text("Playback")
-                } footer: {
-                    Text("The engine that plays the films. It applies from the next film you start.")
                 }
 
                 Section {

@@ -69,7 +69,7 @@ private struct DebugMenuItems: View {
 
     var body: some View {
         Picker("Playback engine", selection: $engineName) {
-            ForEach(PlayerEngine.available) { Text($0.displayName).tag($0.rawValue) }
+            ForEach(Engine.available) { Text($0.displayName).tag($0.rawValue) }
         }
         Button("Player test screen") { DebugState.shared.showsPlayerTest = true }
     }

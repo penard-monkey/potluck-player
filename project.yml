@@ -39,8 +39,9 @@ packages:
   OrfisKit:
     path: Packages/OrfisKit
 
-targets:
-  PotluckPlayer:
+# What the app's two targets share: everything but the playback engines.
+targetTemplates:
+  App:
     type: application
     supportedDestinations: [iOS, macOS]
     sources:
@@ -84,7 +85,9 @@ targets:
               NSExceptionAllowsInsecureHTTPLoads: true
     dependencies:
       - package: PotluckCore
+      # The player's interface and the mpv engine.
       - package: PlayerKit
+        product: PlayerKit
       - package: OrfisKit
     settings:
       base:
@@ -104,6 +107,39 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_PREVIEWS: YES
+
+targets:
+  # The app as it is built and run every day, with both playback engines and
+  # the switch between them.
+  PotluckPlayer:
+    templates: [App]
+    dependencies:
+      # The VLC engine: VLCKit is in an app only when it links this.
+      - package: PlayerKit
+        product: PlayerKitVLC
+    settings:
+      base:
+        # App/Playback/Engine.swift adds VLC to the engines when this is set.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POTLUCK_VLC_ENGINE
+
+  # The same app with mpv only: what the PotluckPlayer scheme archives, from
+  # Xcode's Archive menu, from xcodebuild and in Xcode Cloud. It differs from
+  # the target above in not linking the VLC engine, and in nothing else.
+  # docs/release.md has the reasons.
+  PotluckPlayerRelease:
+    templates: [App]
+    postBuildScripts:
+      - name: No VLC in a release
+        basedOnDependencyAnalysis: false
+        script: |
+          # Stops the archive if VLCKit has found its way into the app:
+          # as a framework in the bundle, or as a library the app loads.
+          app="${TARGET_BUILD_DIR}/${WRAPPER_NAME}"
+          if [ -n "$(find "$app" -iname '*vlc*' -print -quit)" ] ||
+             xcrun otool -L "${TARGET_BUILD_DIR}/${EXECUTABLE_PATH}" | grep -qi vlc; then
+            echo "error: VLC is in the release app. PotluckPlayerRelease must not link PlayerKitVLC (project.yml)."
+            exit 1
+          fi
 
   # The Apple TV app. A target of its own, so that nothing about it can
   # change the iPad, iPhone and Mac app above; it has the same bundle ID, so
@@ -149,8 +185,14 @@ targets:
     dependencies:
       - package: PotluckCore
       - package: PlayerKit
+        product: PlayerKit
+      # Both engines, as in the everyday target above. A TV target for
+      # release archives would leave this out: see docs/release.md.
+      - package: PlayerKit
+        product: PlayerKitVLC
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POTLUCK_VLC_ENGINE
         PRODUCT_NAME: Potluck Player
         PRODUCT_MODULE_NAME: PotluckPlayer
         PRODUCT_BUNDLE_IDENTIFIER: com.penard.potluckplayer
@@ -177,12 +219,17 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:
+  # Run, test and profile build the everyday target, with both engines.
+  # Archive builds the release target, with mpv only: nobody has to remember
+  # to leave VLC out of an upload.
   PotluckPlayer:
     build:
       targets:
-        PotluckPlayer: all
+        PotluckPlayer: [run, test, profile, analyze]
+        PotluckPlayerRelease: [archive]
     run:
       config: Debug
+      executable: PotluckPlayer
     archive:
       config: Release
   PotluckPlayerTV:

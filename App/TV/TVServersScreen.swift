@@ -79,10 +79,10 @@ struct TVServersScreen: View {
                 """)
             }
 
-            if PlayerEngine.available.count > 1 {
+            if Engine.available.count > 1 {
                 Section {
                     Picker("Player", selection: $engineName) {
-                        ForEach(PlayerEngine.available) { Text($0.displayName).tag($0.rawValue) }
+                        ForEach(Engine.available) { Text($0.displayName).tag($0.rawValue) }
                     }
                 } header: {
                     Text("Playback")

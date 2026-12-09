@@ -9,17 +9,18 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 
-typealias PlatformView = NSView
+package typealias PlatformView = NSView
 #else
 import UIKit
 
-typealias PlatformView = UIView
+package typealias PlatformView = UIView
 #endif
 
 /// A player that has a picture to show. Each engine brings its own view;
 /// `PlayerView` puts it on screen without the app knowing which engine it is.
+/// For the package's own modules only (`PlayerKitVLC` is one).
 @MainActor
-protocol VideoSurfaceProviding: AnyObject {
+package protocol VideoSurfaceProviding: AnyObject {
     var surface: PlatformView { get }
 }
 

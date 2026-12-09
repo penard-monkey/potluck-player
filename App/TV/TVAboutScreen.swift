@@ -33,7 +33,7 @@ struct TVAboutScreen: View {
 
             if let list {
                 section("Libraries", list.libraries(ofEngine: nil), footer: "Used to talk to your Jellyfin servers.")
-                ForEach(PlayerEngine.available) { engine in
+                ForEach(Engine.available) { engine in
                     section("Playback: \(engine.displayName)", list.libraries(ofEngine: engine), footer: Self.lgplNote)
                 }
             } else {
