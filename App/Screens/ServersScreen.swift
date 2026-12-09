@@ -99,8 +99,7 @@ struct ServersScreen: View {
                 Section {
                     NavigationLink("About & Licences") { AboutScreen() }
                     // Hidden when there is nothing to send with: a debug
-                    // build not pointed at a laptop's Orfis, or a release
-                    // build before its keys exist (Feedback.swift).
+                    // build not pointed at a laptop's Orfis (Feedback.swift).
                     if Feedback.isAvailable {
                         NavigationLink("Send Feedback") { FeedbackScreen() }
                     }
