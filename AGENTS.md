@@ -416,7 +416,7 @@ cannot be sent is kept on the device and sent later.
 - **A debug build never sends to the real Orfis**, and neither does a test.
   In a debug build the entry is hidden unless `POTLUCK_ORFIS_URL` and
   `POTLUCK_ORFIS_KEY` point it at an Orfis on this machine. A release build
-  hides it while its key is empty.
+  always shows it and sends to the real Orfis with the production keys.
 - **`Packages/OrfisKit` is never edited here.** If the form or the sending
   needs a change, it is a change to Orfis, copied again as
   `Packages/OrfisKit/VENDORED.md` says.

@@ -18,9 +18,9 @@ enum Feedback {
     /// Publishable Orfis product keys. They route a report to Potluck Player
     /// and scope its rate limit; they unlock nothing and are meant to ship in
     /// the app, so they are not secrets under "The repository is public".
-    /// Empty until the Orfis deploy that creates them.
-    private static let macKey = ""   // Orfis: potluck-player · Mac app
-    private static let iOSKey = ""   // Orfis: potluck-player · iPhone and iPad app
+    /// These are the production keys; only a release build uses them.
+    private static let macKey = "pk_potluck-player_b7587010445bca15dc"   // Orfis: potluck-player · Mac app
+    private static let iOSKey = "pk_potluck-player_d6326c03cf20c7a4d6"   // Orfis: potluck-player · iPhone and iPad app
     private static let productionURL = URL(string: "https://orfis.otterly.digital")!
 
     static let configuration: OrfisConfiguration? = {
