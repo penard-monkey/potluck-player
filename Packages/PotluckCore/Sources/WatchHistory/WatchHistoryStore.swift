@@ -16,7 +16,8 @@ public protocol WatchHistorySync: Sendable {
     func upload(_ entries: [WatchEntry]) async throws
 }
 
-/// The app's watch history: saved on the device and synced through iCloud.
+/// The app's watch history, of films and of episodes: saved on the device
+/// and synced through iCloud.
 ///
 /// The app owns it. Nothing is ever written to a server's own played state.
 /// A server's played state is read only by `WatchHistoryImporter`, whose
@@ -32,6 +33,10 @@ public actor WatchHistoryStore {
         /// files saved before importing existed.
         var imports: [String: Date]?
         var pendingImports: [String]?
+        /// The same for the remotes' episodes. Missing in files saved
+        /// before the app knew shows.
+        var showImports: [String: Date]?
+        var pendingShowImports: [String]?
     }
 
     private let file: URL?
@@ -39,8 +44,9 @@ public actor WatchHistoryStore {
     private let now: @Sendable () -> Date
     private var saved: [MovieID: WatchEntry] = [:]
     private var pending: Set<MovieID> = []
-    private var imports: [RemoteID: Date] = [:]
-    private var pendingImports: Set<RemoteID> = []
+    private typealias Part = WatchEntry.ImportedPart
+    private var imports: [Part: [RemoteID: Date]] = [:]
+    private var pendingImports: [Part: Set<RemoteID>] = [:]
     private let changes = Broadcast<[WatchEntry]>()
 
     /// `file` is where history is kept on the device; nil keeps it in memory
@@ -54,8 +60,10 @@ public actor WatchHistoryStore {
         {
             saved = Dictionary(decoded.entries.map { ($0.id, $0) }, uniquingKeysWith: WatchEntry.winner)
             pending = Set(decoded.pending)
-            for (id, date) in decoded.imports ?? [:] { imports[RemoteID(rawValue: id)] = date }
-            pendingImports = Set((decoded.pendingImports ?? []).map(RemoteID.init(rawValue:)))
+            for (id, date) in decoded.imports ?? [:] { imports[.films, default: [:]][RemoteID(rawValue: id)] = date }
+            for (id, date) in decoded.showImports ?? [:] { imports[.shows, default: [:]][RemoteID(rawValue: id)] = date }
+            pendingImports[.films] = Set((decoded.pendingImports ?? []).map(RemoteID.init(rawValue:)))
+            pendingImports[.shows] = Set((decoded.pendingShowImports ?? []).map(RemoteID.init(rawValue:)))
         }
     }
 
@@ -70,6 +78,11 @@ public actor WatchHistoryStore {
     /// When more than one is found, `WatchEntry.winner` chooses.
     public func entry(for movie: MergedMovie) -> WatchEntry? {
         entry(for: movie.allIDs)
+    }
+
+    /// The entry for an episode, looked up under every ID of its show.
+    public func entry(for episode: MergedEpisode) -> WatchEntry? {
+        entry(for: episode.allIDs)
     }
 
     public func entry(for ids: [MovieID]) -> WatchEntry? {
@@ -118,6 +131,41 @@ public actor WatchHistoryStore {
         return entry
     }
 
+    /// Marks several episodes played or unplayed at once: a season, a whole
+    /// show, or the episodes of one file.
+    @discardableResult
+    public func setPlayed(_ isPlayed: Bool, for ids: [MovieID]) -> [WatchEntry] {
+        guard !ids.isEmpty else { return [] }
+        let date = now()
+        let entries = ids.map {
+            WatchEntry(id: $0, position: 0, duration: saved[$0]?.duration, isPlayed: isPlayed, updatedAt: date)
+        }
+        for entry in entries {
+            saved[entry.id] = entry
+            pending.insert(entry.id)
+        }
+        save()
+        changes.send(self.entries)
+        return entries
+    }
+
+    /// Remembers where playback of an episode's file has got to.
+    ///
+    /// `ids` are the history IDs of every episode in the file, the one being
+    /// played first (`MergedEpisode.historyIDs(playing:)`). The position is
+    /// kept under the first. Once the file counts as played, every episode
+    /// in it does.
+    @discardableResult
+    public func record(position: TimeInterval, duration: TimeInterval?, forEpisodes ids: [MovieID]) -> WatchEntry? {
+        guard let first = ids.first else { return nil }
+        let entry = record(position: position, duration: duration, for: first)
+        if entry.isPlayed {
+            let rest = ids.dropFirst().filter { saved[$0]?.isPlayed != true || saved[$0]?.origin != .app }
+            setPlayed(true, for: Array(rest))
+        }
+        return entry
+    }
+
     private func store(_ entry: WatchEntry) {
         saved[entry.id] = entry
         pending.insert(entry.id)
@@ -152,21 +200,37 @@ public actor WatchHistoryStore {
         return changed
     }
 
-    /// The remotes whose history has been imported, on this device or on
-    /// another one that has synced since.
-    public var importedRemotes: Set<RemoteID> { Set(imports.keys) }
+    /// The remotes whose films' history has been imported, on this device
+    /// or on another one that has synced since.
+    public var importedRemotes: Set<RemoteID> { Set((imports[.films] ?? [:]).keys) }
+
+    /// The remotes whose episodes' history has been imported.
+    public var importedShowRemotes: Set<RemoteID> { Set((imports[.shows] ?? [:]).keys) }
 
     public func hasImported(from id: RemoteID) -> Bool {
-        imports[id] != nil
+        imports[.films]?[id] != nil
     }
 
-    /// Remembers that a remote's history was imported, here and, after the
-    /// next sync, on the person's other devices. It stays remembered when
-    /// the remote is signed out and added again.
+    public func hasImportedShows(from id: RemoteID) -> Bool {
+        imports[.shows]?[id] != nil
+    }
+
+    /// Remembers that a remote's films' history was imported, here and,
+    /// after the next sync, on the person's other devices. It stays
+    /// remembered when the remote is signed out and added again.
     public func markImported(from id: RemoteID) {
-        guard imports[id] == nil else { return }
-        imports[id] = now()
-        pendingImports.insert(id)
+        mark(.films, from: id)
+    }
+
+    /// The same for a remote's episodes.
+    public func markShowsImported(from id: RemoteID) {
+        mark(.shows, from: id)
+    }
+
+    private func mark(_ part: Part, from id: RemoteID) {
+        guard imports[part]?[id] == nil else { return }
+        imports[part, default: [:]][id] = now()
+        pendingImports[part, default: []].insert(id)
         save()
     }
 
@@ -180,12 +244,12 @@ public actor WatchHistoryStore {
     public func merge(_ incoming: [WatchEntry]) -> [WatchEntry] {
         var changed: [WatchEntry] = []
         for entry in incoming {
-            if let remote = entry.markedRemote {
+            if let (remote, part) = entry.importMark {
                 // Another device imported this remote's history. The earlier
                 // date is kept so every device ends up with the same one.
-                if imports[remote].map({ entry.updatedAt <= $0 }) ?? true {
-                    imports[remote] = entry.updatedAt
-                    pendingImports.remove(remote)
+                if imports[part]?[remote].map({ entry.updatedAt <= $0 }) ?? true {
+                    imports[part, default: [:]][remote] = entry.updatedAt
+                    pendingImports[part]?.remove(remote)
                 }
                 continue
             }
@@ -219,7 +283,9 @@ public actor WatchHistoryStore {
         merge(try await sync.fetchChanges())
 
         let outgoing = pending.compactMap { saved[$0] }
-        let markers = pendingImports.compactMap { id in imports[id].map { WatchEntry.importMarker(for: id, at: $0) } }
+        let markers = pendingImports.flatMap { part, ids in
+            ids.compactMap { id in imports[part]?[id].map { WatchEntry.importMarker(for: id, part: part, at: $0) } }
+        }
         guard !outgoing.isEmpty || !markers.isEmpty else { return }
         try await sync.upload(outgoing + markers)
         // Only what was sent is settled; an entry changed during the upload
@@ -228,7 +294,7 @@ public actor WatchHistoryStore {
             pending.remove(entry.id)
         }
         for marker in markers {
-            if let id = marker.markedRemote { pendingImports.remove(id) }
+            if let (id, part) = marker.importMark { pendingImports[part]?.remove(id) }
         }
         save()
     }
@@ -238,11 +304,17 @@ public actor WatchHistoryStore {
         let contents = File(
             entries: saved.values.sorted { $0.id < $1.id },
             pending: pending.sorted(),
-            imports: Dictionary(uniqueKeysWithValues: imports.map { ($0.key.rawValue, $0.value) }),
-            pendingImports: pendingImports.map(\.rawValue).sorted()
+            imports: dates(.films),
+            pendingImports: (pendingImports[.films] ?? []).map(\.rawValue).sorted(),
+            showImports: dates(.shows),
+            pendingShowImports: (pendingImports[.shows] ?? []).map(\.rawValue).sorted()
         )
         guard let data = try? JSONEncoder().encode(contents) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
+    }
+
+    private func dates(_ part: Part) -> [String: Date] {
+        Dictionary(uniqueKeysWithValues: (imports[part] ?? [:]).map { ($0.key.rawValue, $0.value) })
     }
 }

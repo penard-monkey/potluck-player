@@ -8,12 +8,15 @@ import Foundation
 import Merging
 import Remotes
 
-/// What the app remembers about watching one film.
+/// What the app remembers about watching one film or one episode.
 ///
-/// It is keyed by the film's TMDB or IMDb ID, not by a server's item, so
-/// resuming works whichever remote plays the film.
+/// It is keyed by the film's TMDB or IMDb ID, or by the show's ID with the
+/// season and episode (`tmdb:1399/s1e3`), not by a server's item, so
+/// resuming works whichever remote plays it. An episode counts as played by
+/// the same rule as a film, and two versions of its entry are settled the
+/// same way.
 public struct WatchEntry: Codable, Sendable, Hashable, Identifiable {
-    /// The share of a film after which it counts as played.
+    /// The share of a film or an episode after which it counts as played.
     public static let playedFraction = 0.9
 
     public var id: MovieID
@@ -91,16 +94,32 @@ public struct WatchEntry: Codable, Sendable, Hashable, Identifiable {
 /// The note that a remote's history has been imported is synced as an entry
 /// of its own, with an ID no film has, so it reaches the person's other
 /// devices the same way history does and needs nothing new in iCloud.
+///
+/// There are two notes for a remote: `import:<remote>` for its films and
+/// `import:shows:<remote>` for its episodes. Episodes have their own because
+/// remotes imported before the app knew shows still have episodes to import.
 extension WatchEntry {
-    private static let importPrefix = "import:"
-
-    static func importMarker(for remote: RemoteID, at date: Date) -> WatchEntry {
-        WatchEntry(id: MovieID(rawValue: importPrefix + remote.rawValue), position: 0, updatedAt: date)
+    /// Which part of a remote's history a note is about.
+    enum ImportedPart: String, Sendable, CaseIterable {
+        case films = "import:"
+        case shows = "import:shows:"
     }
 
-    /// The remote this entry marks as imported; nil for a film's entry.
-    var markedRemote: RemoteID? {
-        guard id.rawValue.hasPrefix(Self.importPrefix) else { return nil }
-        return RemoteID(rawValue: String(id.rawValue.dropFirst(Self.importPrefix.count)))
+    static func importMarker(for remote: RemoteID, part: ImportedPart = .films, at date: Date) -> WatchEntry {
+        WatchEntry(id: MovieID(rawValue: part.rawValue + remote.rawValue), position: 0, updatedAt: date)
     }
+
+    /// The remote and the part this entry marks as imported; nil for a
+    /// film's or an episode's entry.
+    var importMark: (remote: RemoteID, part: ImportedPart)? {
+        // The longer prefix first: the shorter one is its beginning.
+        for part in [ImportedPart.shows, .films] where id.rawValue.hasPrefix(part.rawValue) {
+            return (RemoteID(rawValue: String(id.rawValue.dropFirst(part.rawValue.count))), part)
+        }
+        return nil
+    }
+
+    /// The remote this entry marks as imported; nil for a film's or an
+    /// episode's entry.
+    var markedRemote: RemoteID? { importMark?.remote }
 }

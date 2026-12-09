@@ -10,8 +10,9 @@ import JellyfinAPI
 import Merging
 import Remotes
 
-/// One playback of one copy of a film: remembers the position in the app's
-/// watch history and tells the server that the stream is in use.
+/// One playback of one copy of a film or of an episode: remembers the
+/// position in the app's watch history and tells the server that the stream
+/// is in use.
 ///
 /// The server is told when playback starts, progresses and stops, so it can
 /// run the stream properly. It is never asked to mark anything played. A
@@ -21,8 +22,16 @@ import Remotes
 /// When a copy fails, end its session with `stopped(at:)` and start a new
 /// session for the next copy from the same position.
 public actor PlaybackSession {
+    /// The ID history is saved under: the film's, or the episode's.
     public let movieID: MovieID
-    public let copy: MovieCopy
+    /// The copy being played.
+    public let copyID: CopyID
+
+    /// Every history ID the file counts for, `movieID` first. More than one
+    /// only for a file holding several episodes.
+    private let historyIDs: [MovieID]
+    private let mediaSourceID: String?
+    private let runtime: TimeInterval?
 
     private let connection: RemoteConnection
     private let history: WatchHistoryStore
@@ -42,7 +51,32 @@ public actor PlaybackSession {
         reportInterval: Duration = .seconds(10)
     ) {
         self.movieID = movie.id
-        self.copy = copy
+        self.copyID = copy.id
+        self.historyIDs = [movie.id]
+        self.mediaSourceID = copy.sources.first?.id
+        self.runtime = copy.runtime
+        self.connection = connection
+        self.history = history
+        self.reportInterval = reportInterval
+    }
+
+    /// A playback of `copy`, one of `episode`'s files. The position is kept
+    /// under the episode. When the file holds several episodes, all of them
+    /// are watched once the file has been.
+    public init(
+        episode: MergedEpisode,
+        copy: EpisodeCopy,
+        connection: RemoteConnection,
+        history: WatchHistoryStore,
+        reportInterval: Duration = .seconds(10)
+    ) {
+        self.movieID = episode.id
+        self.copyID = copy.id
+        self.historyIDs = episode.historyIDs(playing: copy)
+        self.mediaSourceID = copy.sources.first?.id
+        // The file's length, which for a file of several episodes is all
+        // of them.
+        self.runtime = copy.runtime ?? episode.runtime
         self.connection = connection
         self.history = history
         self.reportInterval = reportInterval
@@ -51,7 +85,7 @@ public actor PlaybackSession {
     /// Playback started at `position`. Returns whether the server was told.
     @discardableResult
     public func started(at position: Duration) async -> Bool {
-        await history.record(position: position.seconds, duration: copy.runtime, for: movieID)
+        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs)
         lastReport = .now
         let state = state(at: position, isPaused: false)
         return await tell { try await $0.send(Paths.reportPlaybackStart(state), timeout: $1) }
@@ -65,7 +99,7 @@ public actor PlaybackSession {
         guard due || isPaused != wasPaused else { return false }
         lastReport = .now
         wasPaused = isPaused
-        await history.record(position: position.seconds, duration: copy.runtime, for: movieID)
+        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs)
         let state = state(at: position, isPaused: isPaused)
         return await tell { try await $0.send(Paths.reportPlaybackProgress(state), timeout: $1) }
     }
@@ -75,10 +109,10 @@ public actor PlaybackSession {
     /// a server that has dropped cannot be, and that is fine.
     @discardableResult
     public func stopped(at position: Duration) async -> Bool {
-        await history.record(position: position.seconds, duration: copy.runtime, for: movieID)
+        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs)
         let stop = PlaybackStopInfo(
-            itemID: copy.itemID,
-            mediaSourceID: copy.sources.first?.id,
+            itemID: copyID.itemID,
+            mediaSourceID: mediaSourceID,
             playSessionID: playSessionID,
             positionTicks: Self.ticks(position)
         )
@@ -89,8 +123,8 @@ public actor PlaybackSession {
         PlaybackStateInfo(
             canSeek: true,
             isPaused: isPaused,
-            itemID: copy.itemID,
-            mediaSourceID: copy.sources.first?.id,
+            itemID: copyID.itemID,
+            mediaSourceID: mediaSourceID,
             playMethod: .directPlay,
             playSessionID: playSessionID,
             positionTicks: Self.ticks(position)

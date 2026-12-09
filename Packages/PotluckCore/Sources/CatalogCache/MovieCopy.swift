@@ -52,9 +52,6 @@ public struct MovieCopy: Codable, Sendable, Hashable, Identifiable {
     public var posterTag: String?
     public var sources: [Source]
 
-    public var remoteID: RemoteID { id.remoteID }
-    public var itemID: String { id.itemID }
-
     public init(
         remoteID: RemoteID,
         itemID: String,
@@ -85,11 +82,23 @@ public struct MovieCopy: Codable, Sendable, Hashable, Identifiable {
 public struct RemoteCatalog: Codable, Sendable, Equatable {
     public var remoteID: RemoteID
     public var movies: [MovieCopy]
+    /// The remote's shows, each with the episodes the remote holds. Empty
+    /// in a catalog saved before shows were fetched.
+    public var shows: [ShowCopy]
     public var fetchedAt: Date
 
-    public init(remoteID: RemoteID, movies: [MovieCopy], fetchedAt: Date) {
+    public init(remoteID: RemoteID, movies: [MovieCopy], shows: [ShowCopy] = [], fetchedAt: Date) {
         self.remoteID = remoteID
         self.movies = movies
+        self.shows = shows
         self.fetchedAt = fetchedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        remoteID = try values.decode(RemoteID.self, forKey: .remoteID)
+        movies = try values.decode([MovieCopy].self, forKey: .movies)
+        shows = try values.decodeIfPresent([ShowCopy].self, forKey: .shows) ?? []
+        fetchedAt = try values.decode(Date.self, forKey: .fetchedAt)
     }
 }
