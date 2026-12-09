@@ -21,6 +21,9 @@ app; servers are only a library. README.md has the overview.
   AppKit) and its tests run with `swift test`, with no simulator.
 - **Playback engines stay behind `PlayerKit`'s `Player` protocol.** Nothing
   outside the player package imports an engine's library.
+- **A release has no VLC in it.** The scheme archives the target
+  `PotluckPlayerRelease`, which must never link `PlayerKitVLC`. See
+  "Playback engines".
 - **`project.yml` is the source of truth for the Xcode project.** Change
   settings there and run `xcodegen generate`; never commit
   `PotluckPlayer.xcodeproj`.
@@ -79,6 +82,9 @@ playback engines make this a condition of giving the app to anyone.
   and commit what it writes.** It needs the network and the package
   checkouts (build the app once). CI runs `scripts/update-licences --check`
   and fails when the list no longer matches the pins.
+- The script also writes `ci_scripts/Package.resolved`, every package's pin
+  in one file, which Xcode Cloud and CI's release archive build from (see
+  "Xcode Cloud"). Never edit it by hand either.
 - The libraries inside MPVKit's binaries have no licence files, so the
   script has a table of them (`LIBRARIES`). It stops when MPVKit links a
   binary the table does not know or takes one from a different build; look
@@ -91,7 +97,10 @@ playback engines make this a condition of giving the app to anyone.
 ## Layout
 
 - `project.yml`: Xcode project definition (XcodeGen).
-- `App/`: the app target, for macOS, iPadOS and iOS. Bundle ID
+- `ci_scripts/`: what Xcode Cloud runs. See "Xcode Cloud" under CI.
+- `App/`: the app, for macOS, iPadOS and iOS, built by two targets that
+  differ only in the engines they link: `PotluckPlayer`, for every day, and
+  `PotluckPlayerRelease`, for archives (see "Playback engines"). Bundle ID
   `com.penard.potluckplayer`; iCloud (CloudKit) and Keychain sharing are on in
   `App/PotluckPlayer.entitlements`.
   - `App/Model/`: `AppModel` wires the core together and holds what the
@@ -116,11 +125,13 @@ playback engines make this a condition of giving the app to anyone.
   `Merging`, `WatchHistory`, each building on the ones before it; one test
   target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
   lists the merged catalog, films and shows.
-- `Packages/PlayerKit/`: the `Player` protocol, `PlayerEvent` and
-  `PlayerFailure`; the two engines in `Engines/` (VLCKit and MPVKit, both
-  prebuilt LGPL binaries); `PlayerEngine.makePlayer()` to create one,
-  `PlayerView` to show its picture, and `FallbackPlayback` to play the file as
-  it is first and the server's converted version second.
+- `Packages/PlayerKit/`: two modules. `PlayerKit` has the `Player`
+  protocol, `PlayerEvent` and `PlayerFailure`; the mpv engine in
+  `Engines/MPV` (MPVKit); `PlayerEngine.makePlayer()` to create a player,
+  `PlayerView` to show its picture, and `FallbackPlayback` to play the file
+  as it is first and the server's converted version second. `PlayerKitVLC`
+  has the VLC engine (VLCKit) and `VLCEngine.install()`, which adds it to
+  `PlayerEngine`. Both engines are prebuilt LGPL binaries.
 - `Packages/OrfisKit/`: the Send Feedback form and what sends it, a copy of
   Orfis's Swift package. Only the app target uses it. Never edited here: see
   "Feedback (Orfis)".
@@ -346,14 +357,33 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
 
 ## Playback engines
 
-- **Both engines in one app need the linker setting in
-  `Packages/PlayerKit/Package.swift` (`mpvFirst`).** VLCKit's library exports
-  its own old FFmpeg, and without the setting mpv is linked against it and
-  quits the app the moment a player is created. Do not remove it while both
-  engines are built in. `swift test` for PlayerKit creates both engines, so
-  it catches this.
+- **An app has VLC only when it links `PlayerKitVLC`.** The targets
+  `PotluckPlayer` and `PotluckPlayerTV` do, and set `POTLUCK_VLC_ENGINE`,
+  which makes `App/Playback/Engine.swift` call `VLCEngine.install()`.
+  `PotluckPlayerRelease` does neither, and it is what the `PotluckPlayer`
+  scheme archives: from Xcode's Archive menu, from `xcodebuild archive` and
+  in Xcode Cloud, a release has mpv only with nothing to remember. Its
+  build ends with a check that fails if anything of VLC's is in the app.
+  `xcodebuild … build` builds `PotluckPlayer`, with both engines, in the
+  Release configuration too.
+- **A change to the app's target goes in the `App` template in
+  `project.yml`**, which both targets are made from. Only the VLC engine
+  may differ between them.
+- **The app asks `Engine.available` for the engines it has**, never
+  `PlayerEngine.available`: the first look at it is what installs VLC.
+- **The linker setting `mpvFirst` in `Packages/PlayerKit/Package.swift`
+  stays while both engines are built in.** VLCKit's library exports its own
+  old FFmpeg; when both engines were one module, mpv was linked against it
+  without the setting and quit the app the moment a player was created. It
+  is now a setting of the `PlayerKitVLC` module, so whatever links VLC gets
+  it. Since VLC moved to its own module, `swift test` for PlayerKit and the
+  Mac's debug app both worked without it (tried on 2026-12-09, mpv playing
+  a film); the iPad and the Apple TV were not tried, so it is kept. The
+  test no longer catches its loss: after touching it, play a film on mpv in
+  a debug build on each platform.
 - `POTLUCK_ENGINES=vlc` or `=mpv` in the environment of a build leaves the
-  other engine out entirely (for measuring size, or once one is dropped).
+  other engine out of the package entirely (for measuring size, or once one
+  is dropped). Releases do not depend on it.
 - The Debug menu (menu bar, or the ladybug button in the corner) switches
   the engine and opens the player test screen. `POTLUCK_PLAY="<part of a
   film's name>"` in the environment opens the test screen playing that film,
@@ -369,7 +399,7 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request to `main` and every
-push to `main`, in three kinds of job:
+push to `main`, in four kinds of job:
 
 - **Licence headers:** `scripts/check-license-headers`, and
   `scripts/update-licences --check` for the list of licences the app shows.
@@ -379,6 +409,10 @@ push to `main`, in three kinds of job:
   `CODE_SIGNING_ALLOWED=NO` for the Mac, for an iPad simulator, and for an
   Apple TV simulator (the `PotluckPlayerTV` scheme, `generic/platform=tvOS
   Simulator`, which needs the SDK only).
+- **Release archive:** `ci_scripts/ci_post_clone.sh`, then `xcodebuild
+  archive` for iOS, unsigned, from the pins in `ci_scripts/Package.resolved`
+  with automatic resolution off, as Xcode Cloud builds. It is the only job
+  that builds `PotluckPlayerRelease`, and it fails if VLC is in the app.
 
 The tests against the dev servers and the signed builds stay local: CI has no
 Jellyfin servers, no team and no certificates. A green run does not show that
@@ -395,6 +429,27 @@ Rules for the workflow, because the repository is public:
 - Only SwiftPM's downloads are cached (sources and binary frameworks), not
   build output. A package's cache is replaced when its `Package.swift` or
   `Package.resolved` changes.
+
+### Xcode Cloud
+
+Xcode Cloud archives the app for iOS and the Mac and hands both to
+TestFlight, on a `v*` tag or when started by hand. Its workflow lives in
+App Store Connect and is the account owner's: never try to create, change
+or start one. docs/release.md has the owner's steps. The repository's part:
+
+- **`ci_scripts/ci_post_clone.sh`** is all Xcode Cloud runs of ours: it
+  installs XcodeGen if it is missing, generates the project and copies
+  `ci_scripts/Package.resolved` into it. Xcode Cloud only builds from pins
+  inside the project, and a generated project has none. The script must stay
+  executable, and it also runs on a Mac: `ci_scripts/ci_post_clone.sh`.
+- **No environment variables and no secrets.** The workflow needs none, and
+  the script reads none. Do not make a release depend on one: that an
+  archive has mpv only comes from the scheme (see "Playback engines").
+- **Build numbers are Xcode Cloud's own.** Nothing in the repository sets
+  one for it; `CURRENT_PROJECT_VERSION` is for uploads by hand.
+- **Not run there yet.** The script and an unsigned archive were tried on a
+  Mac in a fresh clone; the first real run is the owner's.
+- The Apple TV is not in it: docs/release.md, "Adding the Apple TV".
 
 ## Feedback (Orfis)
 

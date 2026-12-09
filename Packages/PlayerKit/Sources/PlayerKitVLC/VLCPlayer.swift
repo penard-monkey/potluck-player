@@ -6,6 +6,7 @@
 
 #if POTLUCK_VLC
 import Foundation
+import PlayerKit
 import VLCKitSPM
 
 /// Plays through VLC (VLCKit 3).

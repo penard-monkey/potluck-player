@@ -80,7 +80,11 @@ GitHub Actions (`.github/workflows/ci.yml`) checks every pull request to
 
 - the licence headers (`scripts/check-license-headers`);
 - the tests of both packages;
-- that the app builds, unsigned, for the Mac and for an iPad simulator.
+- that the app builds, unsigned, for the Mac and for an iPad simulator;
+- that the release archive builds, unsigned, and has only the mpv engine.
+
+Releases to TestFlight are built by Xcode Cloud from a `v*` tag:
+[docs/release.md](docs/release.md).
 
 CI has no Jellyfin servers and no signing certificates, so the tests against
 the dev servers and the signed builds are run on a developer's machine only.

@@ -15,11 +15,11 @@ enum EngineSetting {
     /// mpv, which the engine comparison recommends (docs/player-engines.md),
     /// or whichever engine this build has when mpv was left out.
     static var fallback: PlayerEngine {
-        PlayerEngine.available.contains(.mpv) ? .mpv : PlayerEngine.available.first ?? .mpv
+        Engine.available.contains(.mpv) ? .mpv : Engine.available.first ?? .mpv
     }
 
     static var current: PlayerEngine {
         let saved = UserDefaults.standard.string(forKey: key).flatMap(PlayerEngine.init(rawValue:))
-        return saved.flatMap { PlayerEngine.available.contains($0) ? $0 : nil } ?? fallback
+        return saved.flatMap { Engine.available.contains($0) ? $0 : nil } ?? fallback
     }
 }

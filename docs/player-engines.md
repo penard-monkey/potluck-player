@@ -35,7 +35,8 @@ Things to know about each:
 - **The two clash when built into one app.** VLCKit's library exports its own
   old FFmpeg, and mpv, linked against that by accident, quits the app. The
   `mpvFirst` linker setting in `Packages/PlayerKit/Package.swift` prevents it,
-  and is needed only while both are built in.
+  and is needed only while both are built in. Release archives have mpv
+  only (docs/release.md), so they never meet this.
 
 ## What was played
 
@@ -209,7 +210,8 @@ This is a reading of the licences, not legal advice.
 
 ## Recommendation
 
-Use mpv as the engine and build release versions with `POTLUCK_ENGINES=mpv`.
+Use mpv as the engine and build release versions with mpv only. The
+`PotluckPlayer` scheme's archive does that by itself (docs/release.md).
 
 - It played everything, including the one film VLC played silently.
 - It starts in under half the time and seeks about four times faster, which

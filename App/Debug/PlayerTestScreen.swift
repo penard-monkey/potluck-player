@@ -22,7 +22,7 @@ struct PlayerTestScreen: View {
             List {
                 Section("Engine") {
                     Picker("Engine", selection: $engineName) {
-                        ForEach(PlayerEngine.available) { Text($0.displayName).tag($0.rawValue) }
+                        ForEach(Engine.available) { Text($0.displayName).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()

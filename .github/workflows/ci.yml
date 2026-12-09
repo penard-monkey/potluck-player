@@ -5,8 +5,9 @@
 # Copyright (c) 2026 Potluck Player contributors
 
 # Checks every pull request to main and every push to main: licence headers
-# and the list of licences the app shows, the package tests, and an unsigned build of the app for the Mac, for an
-# iPad simulator and for an Apple TV simulator.
+# and the list of licences the app shows, the package tests, an unsigned build of the app for the Mac, for an
+# iPad simulator and for an Apple TV simulator, and an unsigned release
+# archive.
 #
 # The repository is public, so nothing here uses secrets, signs anything or
 # uploads anything. The tests against the dev servers and the signed builds
@@ -139,3 +140,39 @@ jobs:
             -clonedSourcePackagesDirPath .build/xcode-packages \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+  # The archive a release is made from, built the way Xcode Cloud builds it:
+  # the project from ci_scripts/ci_post_clone.sh, the packages from the pins
+  # in ci_scripts/Package.resolved and nothing newer. Nothing else here
+  # builds the target that is archived (PotluckPlayerRelease, which has no
+  # VLC); its last build step fails if VLC is in the app.
+  release:
+    name: Release archive (iOS)
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode ${{ env.XCODE_VERSION }}
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app"
+          xcodebuild -version
+      - name: Generate the Xcode project, as Xcode Cloud does
+        run: ci_scripts/ci_post_clone.sh
+      - name: Cache Xcode's package downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/xcode-packages
+          key: xcode-packages-release-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('project.yml', 'Packages/*/Package.swift', 'ci_scripts/Package.resolved') }}
+      # Unsigned, like every build here: this shows that the release compiles,
+      # links and has mpv only, not that it can be signed or uploaded.
+      - name: Archive, unsigned
+        run: |
+          xcodebuild archive -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath .build/xcode \
+            -clonedSourcePackagesDirPath .build/xcode-packages \
+            -archivePath .build/PotluckPlayer-iOS \
+            -disableAutomaticPackageResolution \
+            CODE_SIGNING_ALLOWED=NO

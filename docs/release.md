@@ -2,7 +2,8 @@
 
 What is ready in the repository, and the steps that need the person who owns
 the Apple developer account. Nothing here has been uploaded, and no App Store
-Connect record exists yet. Written on 2026-12-08, with Xcode 27.2.
+Connect record exists yet. Written on 2026-12-08, with Xcode 27.2; the
+parts about Xcode Cloud on 2026-12-09.
 
 The parts about licences and export rules are a reading of them, not legal
 advice.
@@ -17,6 +18,8 @@ advice.
 | Privacy manifest | `App/PrivacyInfo.xcprivacy` | Collected only when a person sends feedback: their message, diagnostics, an optional email. No tracking, four reasons for system calls. |
 | Licences screen | Servers → About & Licences; on the Mac also the app menu | Written by `scripts/update-licences`. See [Licences](#licences). |
 | Entitlements | `App/PotluckPlayer.entitlements` | Sandbox, outgoing network, iCloud (CloudKit), Keychain sharing. No push. |
+| A release without VLC | The target `PotluckPlayerRelease` in `project.yml`, which the `PotluckPlayer` scheme archives | See [Which engines a release has](#which-engines-a-release-has). |
+| Xcode Cloud | `ci_scripts/ci_post_clone.sh` and `ci_scripts/Package.resolved` | See [Xcode Cloud](#xcode-cloud). The workflow itself is the account owner's to create. |
 
 Checked on 2026-12-08: the Release configuration builds unsigned for an iPad
 or iPhone (`generic/platform=iOS`) and for the Mac, and the team-signed debug
@@ -37,7 +40,7 @@ so the same App Store Connect record can hold it. What it still needs:
 | iCloud Keychain on a real Apple TV | Not tried. The servers are meant to arrive from the person's other devices this way; if they do not on a device, adding one in the Servers tab still works. |
 | Local network | The same `NSLocalNetworkUsageDescription` and plain-http settings as the other app. The question appears the first time a server on the local network is reached. |
 | The platform in App Store Connect | For the account's owner: the app's page → **Add Platform** → tvOS, once there is a build to upload. |
-| Engines | Both are built in, as elsewhere. Build with `POTLUCK_ENGINES=mpv` for an upload, for the reasons in [Licences](#licences). |
+| Engines | Both are built in, and its scheme archives the same target it runs. Before an upload it needs a target without VLC, as the other app has: see [Adding the Apple TV](#adding-the-apple-tv). |
 
 ## Before every upload
 
@@ -49,10 +52,12 @@ swift test --package-path Packages/PlayerKit
 swift test --package-path Packages/OrfisKit
 ```
 
-Then raise the build number. App Store Connect refuses a build number it has
-already seen for the same version, so every upload needs a new one: change
-`CURRENT_PROJECT_VERSION` in `project.yml`, or pass it to the one build as
-below. Change `MARKETING_VERSION` when the version people see changes.
+Then, for an upload by hand, raise the build number. App Store Connect
+refuses a build number it has already seen for the same version, so every
+upload needs a new one: change `CURRENT_PROJECT_VERSION` in `project.yml`,
+or pass it to the one build as below. A build from Xcode Cloud gets its
+number from Xcode Cloud instead: see [Build numbers](#build-numbers). Change
+`MARKETING_VERSION` when the version people see changes.
 
 ## One-time steps, for the account's owner
 
@@ -148,26 +153,47 @@ If live updates are wanted later, it takes all of these together:
 
 ## Each release
 
+### Which engines a release has
+
+A release has mpv only. docs/player-engines.md recommends it (a third of
+the size), and About & Licences only covers VLC's own licence, not those of
+the many libraries inside VLCKit (see [Licences](#licences)).
+
+Nobody has to remember this. The VLC engine is a module of its own in the
+player package (`PlayerKitVLC`), and VLCKit is in an app only when the app
+links that module. `project.yml` has two targets for the app, the same in
+everything else:
+
+| Target | Engines | Built by the `PotluckPlayer` scheme for |
+| --- | --- | --- |
+| `PotluckPlayer` | mpv and VLC, with the switch between them | Run, Test, Profile, and `xcodebuild … build` in either configuration |
+| `PotluckPlayerRelease` | mpv | Archive: Xcode's Product → Archive, `xcodebuild archive`, and Xcode Cloud |
+
+`PotluckPlayerRelease` ends its build with a check that stops the archive
+if anything of VLC's is in the app. About & Licences lists the engines the
+app has, so a release shows no VLC there, and the servers screen has no
+choice of player to offer.
+
+`POTLUCK_ENGINES` (AGENTS.md) still leaves an engine out of the package
+altogether, for measuring one alone. A release does not depend on it.
+
 ### 4. Archive
 
-Build release archives with mpv only. docs/player-engines.md recommends it
-(a third of the size), and About & Licences only covers VLC's own licence,
-not those of the many libraries inside VLCKit (see [Licences](#licences)).
-The variable must be in the environment of `xcodebuild`, so archive from a
-terminal, not from Xcode's menu. A build folder of its own keeps the choice
-of engines from mixing with the debug builds.
+By hand, from Xcode (Product → Archive, with the `PotluckPlayer` scheme and
+"Any iOS Device" or "My Mac" chosen) or from a terminal. A build folder of
+its own keeps the archive apart from the debug builds.
 
 ```sh
 xcodegen generate
 
 # iPad and iPhone
-POTLUCK_ENGINES=mpv xcodebuild archive -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+xcodebuild archive -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
   -destination 'generic/platform=iOS' -derivedDataPath .build/release \
   -archivePath .build/archives/PotluckPlayer-iOS \
   -allowProvisioningUpdates CURRENT_PROJECT_VERSION=2
 
 # Mac
-POTLUCK_ENGINES=mpv xcodebuild archive -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+xcodebuild archive -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
   -destination 'generic/platform=macOS' -derivedDataPath .build/release \
   -archivePath .build/archives/PotluckPlayer-macOS \
   -allowProvisioningUpdates CURRENT_PROJECT_VERSION=2
@@ -176,12 +202,15 @@ POTLUCK_ENGINES=mpv xcodebuild archive -project PotluckPlayer.xcodeproj -scheme 
 Both platforms may use the same build number. `-allowProvisioningUpdates`
 needs the team's account in Xcode → Settings → Accounts.
 
-To check that the release configuration still builds, without signing
-anything, as CI would:
+To check that the release still builds, without signing anything, as CI
+does (the "Release archive" job):
 
 ```sh
-xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer -configuration Release \
-  -destination 'generic/platform=iOS' -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build
+ci_scripts/ci_post_clone.sh
+xcodebuild archive -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+  -destination 'generic/platform=iOS' -derivedDataPath .build/release \
+  -archivePath .build/release/PotluckPlayer-iOS \
+  -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO
 ```
 
 ### 5. Upload
@@ -211,6 +240,138 @@ xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer -configuration
     would need `https` or a change there.
   - Giving the app to other people is distribution under the LGPL. See the
     next section.
+
+## Xcode Cloud
+
+Xcode Cloud can do steps 4 and 5: archive for iOS and the Mac and hand both
+to TestFlight, when a tag is pushed or when asked. The repository is ready
+for it; the workflow is the account owner's to create, once, in Xcode.
+Nothing here has been run in Xcode Cloud yet: the script was run on a Mac,
+in a fresh clone, and the archives built from what it made.
+
+### What the repository does for it
+
+- **`ci_scripts/ci_post_clone.sh`** runs right after Xcode Cloud clones the
+  repository. The Xcode project is not in the repository, so the script
+  makes it: it installs XcodeGen with Homebrew (the latest version, as the
+  GitHub workflow does; it is skipped when XcodeGen is already there), runs
+  `xcodegen generate`, and prints the versions of everything.
+- **`ci_scripts/Package.resolved`** holds the version of every package the
+  app is built from. Xcode Cloud does not choose versions itself: it builds
+  from the `Package.resolved` inside the Xcode project, which a generated
+  project does not have, so the script copies this one in.
+  `scripts/update-licences` writes the file from the packages' own pins and
+  `--check` fails when it no longer matches them, so a build in Xcode Cloud
+  has exactly the versions About & Licences lists.
+- **The archive has mpv only** because of what the scheme archives
+  ([above](#which-engines-a-release-has)). No environment variable is
+  involved, and the workflow needs none.
+- There is no `ci_pre_xcodebuild.sh` or `ci_post_xcodebuild.sh`: nothing
+  needs them.
+
+### Build numbers
+
+Xcode Cloud numbers its builds itself, from 1 upwards, one for every build
+of any workflow, and App Store Connect uses that number for a build Xcode
+Cloud hands to TestFlight, whatever `CURRENT_PROJECT_VERSION` says. The
+repository leaves it at that: no script touches the build number.
+
+The first upload by hand was build 1, which is also where Xcode Cloud
+starts, and App Store Connect refuses a number it has seen. So before the
+first run, set where Xcode Cloud counts from (step 5 below). Once Xcode
+Cloud is in use, an upload by hand needs a number higher than Xcode
+Cloud's latest.
+
+### Creating the workflow, once
+
+It needs the Admin or App Manager role on the team, the app's record in
+App Store Connect (step 1 above), and the branch with `ci_scripts/` merged
+to `main` and pushed.
+
+1. `xcodegen generate`, open `PotluckPlayer.xcodeproj` in Xcode, and choose
+   the `PotluckPlayer` scheme.
+2. Product → Xcode Cloud → **Create Workflow…**. Choose the app, Potluck
+   Player. If Xcode lists the two targets separately, choose
+   `PotluckPlayerRelease`; they are one app with one bundle ID.
+3. Xcode shows a first workflow. Choose **Edit Workflow…** before going on
+   and set it up:
+   - **General**: name it `TestFlight`. Leave "Restrict editing" as it is.
+   - **Environment**: Xcode 27.2 (the version in
+     `.github/workflows/ci.yml`), the latest macOS it offers. Leave "Clean"
+     off. **No environment variables.**
+   - **Start Conditions**: delete "Branch Changes". Add **Tag Changes**,
+     with Custom Tags → "Tags beginning with" `v`. Starting it by hand
+     needs no condition: any workflow can be started from Xcode or App
+     Store Connect.
+   - **Actions**: add **Archive**, platform iOS, scheme `PotluckPlayer`,
+     Deployment Preparation **TestFlight (Internal Testing Only)**. Add a
+     second **Archive**, platform macOS, the same scheme and the same
+     preparation. Delete any other action (Build, Test, Analyze). There is
+     no configuration to choose: the scheme archives in Release.
+   - **Post-Actions**: add **TestFlight Internal Testing** for the iOS
+     archive and choose the group of internal testers; add it again for
+     the macOS archive.
+4. Go on to **Grant Access**: Xcode opens GitHub to install the Xcode Cloud
+   app on `penard-monkey/potluck-player`. Only this repository is needed:
+   every package comes from a public repository or is in this one. Finish
+   with **Complete**. Do not tick "Start a build" if it is offered: the
+   build number comes first.
+5. In App Store Connect → the app → **Xcode Cloud** → Settings → **Build
+   Number** → Edit next to Next Build Number: set it higher than every
+   build uploaded by hand. `10` leaves room.
+6. Start the workflow by hand once, to see it through: in Xcode, the Report
+   navigator → Cloud → the workflow → **Start Build…**, on `main`. The log
+   of the post-clone script is under the build's "Run ci_post_clone.sh
+   script" step.
+
+Things to know:
+
+- The workflow is kept in App Store Connect, not in the repository.
+- A first build takes longer: Xcode Cloud downloads the engines' binaries,
+  VLCKit's among them even though no archive links it, because the package
+  names it.
+- Xcode Cloud signs for distribution itself. Nothing about signing changes
+  in the repository, and no certificate or key is given to anyone.
+- It does not run the tests or the checks under
+  [Before every upload](#before-every-upload). GitHub's CI runs them on
+  every push to `main`, so tag a commit of `main` whose CI run is green.
+- CloudKit's production schema (step 2) must be deployed before a
+  TestFlight build can sync, wherever the build was made.
+
+### Cutting a release
+
+1. If the version people see changes, change `MARKETING_VERSION` in
+   `project.yml` in a pull request, and merge it. The tag does not set the
+   version: it only starts the build.
+2. Tag the commit of `main` to release, and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag v0.1.0        # the version, or v0.1.0-2 for another build of it
+   git push origin v0.1.0
+   ```
+
+3. Xcode Cloud archives both platforms and gives them to the internal
+   testers. App Store Connect → the app → Xcode Cloud shows the build, and
+   TestFlight shows it a few minutes after it finishes.
+
+To build without a tag, start the workflow by hand, as in step 6 above.
+
+### Adding the Apple TV
+
+Not yet: App Store Connect refuses a TV build without its icon (see
+[The Apple TV app](#the-apple-tv-app)). When the rest of that table is
+done:
+
+1. In `project.yml`, give the TV app a release target the way the other
+   app has one: move what `PotluckPlayerTV` has into a template, keep
+   `PotluckPlayerTV` with `PlayerKitVLC` and `POTLUCK_VLC_ENGINE`, add
+   `PotluckPlayerTVRelease` without them and with the same "No VLC in a
+   release" check, and have the `PotluckPlayerTV` scheme archive it.
+2. Add the tvOS platform to the app's record (App Store Connect → the app
+   → Add Platform).
+3. In the workflow, add a third **Archive** action, platform tvOS, scheme
+   `PotluckPlayerTV`, and its TestFlight post-action.
 
 ## Licences
 
@@ -248,7 +409,9 @@ an archive of) `mpvkit/MPVKit` and its build repositories at the tags used,
 and FFmpeg and mpv at theirs, and point the links at those copies. For
 builds that only go to the owner's own devices nothing is needed.
 
-**If VLC is ever built into a release**, the screen lists VLCKit itself
+**If VLC is ever built into a release** (it is not: see
+[Which engines a release has](#which-engines-a-release-has)), the screen
+lists VLCKit itself
 (LGPL 2.1) and where its source is, but not the dozens of libraries inside
 it, each with its own notice. That list would have to be written first.
 

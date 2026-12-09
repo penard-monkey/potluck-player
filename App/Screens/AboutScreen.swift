@@ -35,7 +35,7 @@ struct AboutScreen: View {
 
             if let list {
                 section("Libraries", list.libraries(ofEngine: nil), footer: "Used to talk to your Jellyfin servers and to send feedback.")
-                ForEach(PlayerEngine.available) { engine in
+                ForEach(Engine.available) { engine in
                     section(
                         "Playback: \(engine.displayName)",
                         list.libraries(ofEngine: engine),

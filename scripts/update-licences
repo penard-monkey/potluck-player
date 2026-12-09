@@ -10,6 +10,12 @@
     scripts/update-licences            write App/Resources/Licences again
     scripts/update-licences --check    is the committed list still right?
 
+It also writes ci_scripts/Package.resolved, the packages' pins in one file.
+Xcode Cloud only builds from pins it is given, and the Xcode project's own
+file of them is not in the repository (the project is generated), so
+ci_scripts/ci_post_clone.sh hands it this one. That keeps a build there on
+the versions this list of licences was written from.
+
 The list is made from what the packages resolve to:
 
 - every package pinned in a Package.resolved, with the licence file found
@@ -45,6 +51,8 @@ RESOLVED = {
     "PotluckCore": ROOT / "Packages" / "PotluckCore" / "Package.resolved",
     "PlayerKit": ROOT / "Packages" / "PlayerKit" / "Package.resolved",
 }
+# Every pin in one file, for Xcode Cloud. See ci_scripts/ci_post_clone.sh.
+ALL_PINS = ROOT / "ci_scripts" / "Package.resolved"
 CHECKOUTS = [
     ROOT / ".build" / "xcode" / "SourcePackages" / "checkouts",
     ROOT / ".build" / "xcode-packages" / "checkouts",
@@ -361,6 +369,19 @@ def pins():
     return result
 
 
+def all_pins():
+    """The text of ALL_PINS: what every Package.resolved pins, as one."""
+    merged = {}
+    for path in RESOLVED.values():
+        for pin in json.loads(path.read_text())["pins"]:
+            other = merged.setdefault(pin["identity"], pin)
+            if other["state"] != pin["state"]:
+                fail(f"{pin['identity']} is pinned to two versions. An app can only have one: make the packages agree.")
+    # No originHash: it is Xcode's to work out, and ci_post_clone.sh lets it.
+    result = {"pins": sorted(merged.values(), key=lambda pin: pin["identity"]), "version": 3}
+    return json.dumps(result, indent=2, sort_keys=True) + "\n"
+
+
 def vendored():
     """The revision each copied package was copied from, by its ID."""
     result = {}
@@ -616,6 +637,7 @@ def write():
     for name, text in texts.files.items():
         (folder / name).write_text(text)
     (OUTPUT / "licences.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+    ALL_PINS.write_text(all_pins())
     print(f"{len(components)} libraries and {len(texts.files)} licence texts written to {OUTPUT.relative_to(ROOT)}")
 
 
@@ -629,6 +651,8 @@ def check():
         problems.append("the packages have changed since the list of licences was written")
     if saved.get("vendored") != vendored():
         problems.append("a copied package (VENDORED.md) has changed since the list of licences was written")
+    if not ALL_PINS.exists() or ALL_PINS.read_text() != all_pins():
+        problems.append(f"{ALL_PINS.relative_to(ROOT)} does not hold the packages' pins")
     listed = {component["id"] for component in saved["components"]}
     for identity in VENDORED:
         if identity not in listed:

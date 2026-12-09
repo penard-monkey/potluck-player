@@ -69,7 +69,7 @@ final class EngineBenchmark {
         let films = allFilms.filter { film in
             wantedFilms?.contains { film.name.localizedCaseInsensitiveContains($0) } ?? true
         }
-        let engines = PlayerEngine.available.filter { wantedEngines?.contains($0.rawValue) ?? true }
+        let engines = Engine.available.filter { wantedEngines?.contains($0.rawValue) ?? true }
 
         for film in films {
             for engine in engines {
