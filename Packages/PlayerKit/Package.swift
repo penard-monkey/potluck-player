@@ -22,7 +22,9 @@ let mpv = engines.contains("mpv")
 // app mpv would be handed VLC's FFmpeg and refuse to start. Naming mpv's
 // libraries here puts them ahead of VLCKit on the linker's command line.
 // Only needed while both engines are built in, so it is a setting of the
-// VLC module: whatever links VLC gets it, and nothing else does.
+// VLC module: whatever links VLC gets it, and nothing else does. With VLC
+// in a module of its own the tests and the Mac app also work without it;
+// it is kept because that was not tried on the other platforms (AGENTS.md).
 let mpvFirst: [LinkerSetting] = [
     "Libmpv", "Libavcodec", "Libavdevice", "Libavfilter", "Libavformat", "Libavutil", "Libswresample", "Libswscale",
     "Libass", "Libfreetype", "Libfribidi", "Libharfbuzz", "Libunibreak", "Libplacebo", "Libshaderc_combined",
