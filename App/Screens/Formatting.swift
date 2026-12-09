@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
+import CatalogCache
 import Foundation
 import HealthChecks
 import Merging
@@ -71,14 +72,57 @@ extension LibraryEntry {
     /// can. `serverName` gives the name to show for a remote.
     func unavailableReason(serverName: (RemoteID) -> String) -> String? {
         guard !isPlayable else { return nil }
-        let name = copies.count == 1 ? serverName(copies[0].copy.remoteID) : "All \(copies.count) servers"
-        if copies.contains(where: { $0.health == .needsSignIn }),
-           !copies.contains(where: { if case .offline = $0.health { true } else { false } })
-        {
+        return Unavailable.reason(copies.map { ($0.copy.remoteID, $0.health) }, serverName: serverName)
+    }
+}
+
+extension EpisodeEntry {
+    /// Why the episode cannot be played now, or nil when it can.
+    func unavailableReason(serverName: (RemoteID) -> String) -> String? {
+        guard !isPlayable else { return nil }
+        return Unavailable.reason(copies.map { ($0.copy.remoteID, $0.health) }, serverName: serverName)
+    }
+}
+
+extension ShowEntry {
+    /// Why nothing of the show can be played now, or nil when something can.
+    /// `health` gives a remote's state.
+    func unavailableReason(health: (RemoteID) -> RemoteHealth, serverName: (RemoteID) -> String) -> String? {
+        guard !isPlayable else { return nil }
+        return Unavailable.reason(show.copies.map { ($0.remoteID, health($0.remoteID)) }, serverName: serverName)
+    }
+}
+
+enum Unavailable {
+    /// Why something whose copies are all on remotes in these states cannot
+    /// be played, in a few words.
+    static func reason(_ copies: [(remote: RemoteID, health: RemoteHealth)], serverName: (RemoteID) -> String) -> String {
+        guard let first = copies.first else { return "On no server" }
+        let name = copies.count == 1 ? serverName(first.remote) : "All \(copies.count) servers"
+        let offline = copies.compactMap { copy -> Date?? in
+            if case let .offline(lastSeen) = copy.health { return .some(lastSeen) }
+            return nil
+        }
+        if copies.contains(where: { $0.health == .needsSignIn }), offline.isEmpty {
             return copies.count == 1 ? "\(name) needs sign-in" : "\(name) need sign-in"
         }
         if copies.allSatisfy({ $0.health == .unknown }) { return "Checking \(copies.count == 1 ? name : "servers")…" }
-        guard let lastSeen else { return "\(name) offline" }
+        guard let lastSeen = offline.compactMap({ $0 }).max() else { return "\(name) offline" }
         return "\(name) offline · last seen \(lastSeen.formattedAsAgo)"
+    }
+}
+
+extension EpisodeNumber {
+    /// `S1 E3`.
+    var label: String { "S\(season) E\(episode)" }
+}
+
+extension MergedEpisode {
+    /// `S1 E3`, or the episode's name when it has no number.
+    var shortLabel: String { number?.label ?? title }
+
+    /// `S1 E3 · Name`.
+    var label: String {
+        number.map { "\($0.label) · \(title)" } ?? title
     }
 }

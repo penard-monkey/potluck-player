@@ -18,6 +18,15 @@ import WatchHistory
 /// was opened.
 enum Route: Hashable {
     case title(MovieID)
+    case show(ShowID)
+}
+
+/// The two halves of the catalog, as the grid's switch names them.
+enum LibrarySection: String, CaseIterable, Identifiable {
+    case films = "Films"
+    case shows = "Shows"
+
+    var id: Self { self }
 }
 
 /// How syncing watch history through iCloud is going.
@@ -59,13 +68,18 @@ final class AppModel {
     private(set) var entries: [LibraryEntry] = []
     /// False until the merged catalog has been read once.
     private(set) var hasLoadedLibrary = false
+    private(set) var showEntries: [ShowEntry] = []
     private(set) var watchEntries: [MovieID: WatchEntry] = [:]
+    /// What to carry on with, most recently watched first.
+    var continueWatching: [ContinueItem] = []
     private(set) var syncState: SyncState
     private(set) var isImportingHistory = false
     /// What the last "import again" did, in a sentence.
     private(set) var importResult: String?
 
     var path: [Route] = []
+    /// Which half of the catalog the grid shows.
+    var section: LibrarySection = .films
     var showsServers = false
     /// About & Licences asked for from outside the servers screen: on the
     /// Mac a sheet of its own, from the app menu; elsewhere the servers
@@ -113,6 +127,13 @@ final class AppModel {
                 for await entries in library.updates() {
                     self.entries = entries
                     hasLoadedLibrary = true
+                    refreshContinueWatching()
+                }
+            },
+            Task { [self] in
+                for await shows in library.showUpdates() {
+                    showEntries = shows
+                    refreshContinueWatching()
                 }
             },
             Task { [self] in
@@ -128,6 +149,7 @@ final class AppModel {
             Task { [self] in
                 for await entries in await history.updates() {
                     watchEntries = Dictionary(entries.map { ($0.id, $0) }) { first, _ in first }
+                    refreshContinueWatching()
                 }
             },
             Task { [self] in
@@ -206,7 +228,11 @@ final class AppModel {
 
     /// What the app remembers about a title, under any of its IDs.
     func watchEntry(for movie: MergedMovie) -> WatchEntry? {
-        movie.allIDs.compactMap { watchEntries[$0] }.reduce(nil) { best, entry in
+        watchEntry(for: movie.allIDs)
+    }
+
+    func watchEntry(for ids: [MovieID]) -> WatchEntry? {
+        ids.compactMap { watchEntries[$0] }.reduce(nil) { best, entry in
             best.map { WatchEntry.winner($0, entry) } ?? entry
         }
     }
@@ -285,11 +311,33 @@ final class AppModel {
     func play(_ entry: LibraryEntry, fromBeginning: Bool = false) {
         guard playback == nil, entry.isPlayable else { return }
         let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
+        begin(.film(entry), at: position)
+    }
+
+    /// `startAt` gives the second to start from, in place of the saved
+    /// position.
+    func play(_ episode: EpisodeEntry, of show: ShowEntry, fromBeginning: Bool = false, startAt: TimeInterval? = nil) {
+        guard playback == nil, episode.isPlayable else { return }
+        let position = startAt ?? (fromBeginning ? 0 : resumePosition(for: episode.episode))
+        begin(.episode(episode, of: show), at: position)
+    }
+
+    /// Ends the playback of one episode and starts the next in the same
+    /// player screen.
+    func playOn(from model: PlaybackModel, with episode: EpisodeEntry, of show: ShowEntry) async {
+        guard playback === model, episode.isPlayable else { return }
+        await model.finish()
+        guard playback === model else { return }
+        playback = nil
+        play(episode, of: show)
+    }
+
+    private func begin(_ item: PlaybackModel.Item, at position: TimeInterval) {
         guard let player = Engine.makePlayer() else {
             Log.playback("No playback engine was built into this copy of the app")
             return
         }
-        let model = PlaybackModel(entry: entry, startAt: .seconds(position), player: player, app: self)
+        let model = PlaybackModel(item: item, startAt: .seconds(position), player: player, app: self)
         playback = model
         model.begin()
     }

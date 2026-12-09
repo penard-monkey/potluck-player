@@ -13,11 +13,37 @@ extension MovieCopy {
     /// remote. A Jellyfin server hands out images without a token, so the
     /// address carries none.
     public func posterURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
-        guard remote.id == remoteID, let posterTag, let base = remote.address.url else { return nil }
+        guard remote.id == remoteID else { return nil }
+        return remote.imageURL(itemID: itemID, tag: posterTag, maxHeight: maxHeight)
+    }
+}
+
+extension ShowCopy {
+    /// The address of the show's poster on the remote that holds this copy,
+    /// under the same conditions as a film's.
+    public func posterURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+        guard remote.id == remoteID else { return nil }
+        return remote.imageURL(itemID: itemID, tag: posterTag, maxHeight: maxHeight)
+    }
+}
+
+extension EpisodeCopy {
+    /// The address of the episode's still image on the remote that holds
+    /// this file, under the same conditions as a film's poster.
+    public func imageURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+        guard remote.id == remoteID else { return nil }
+        return remote.imageURL(itemID: itemID, tag: imageTag, maxHeight: maxHeight)
+    }
+}
+
+extension Remote {
+    /// The address of an item's main image, or nil when it has none.
+    fileprivate func imageURL(itemID: String, tag: String?, maxHeight: Int?) -> URL? {
+        guard let tag, let base = address.url else { return nil }
         var components = URLComponents(
             url: base.appending(path: "Items/\(itemID)/Images/Primary"), resolvingAgainstBaseURL: false
         )
-        var query = [URLQueryItem(name: "tag", value: posterTag), URLQueryItem(name: "quality", value: "90")]
+        var query = [URLQueryItem(name: "tag", value: tag), URLQueryItem(name: "quality", value: "90")]
         if let maxHeight { query.append(URLQueryItem(name: "maxHeight", value: String(maxHeight))) }
         components?.queryItems = query
         return components?.url
