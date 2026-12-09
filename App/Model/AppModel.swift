@@ -85,6 +85,11 @@ final class AppModel {
     /// Mac a sheet of its own, from the app menu; elsewhere the servers
     /// screen opens showing it.
     var showsAbout = false
+    #if DEBUG
+    /// Send Feedback asked for by a launch request: the servers screen opens
+    /// showing it.
+    var showsFeedback = false
+    #endif
     /// What is playing, if anything. The player covers the whole window.
     private(set) var playback: PlaybackModel?
 
@@ -181,6 +186,7 @@ final class AppModel {
 
     /// The app came to the front: look for what other devices changed.
     func becameActive() {
+        Feedback.sendWaiting()
         Task {
             await reloadLogins()
             await health.checkAll()
@@ -206,7 +212,7 @@ final class AppModel {
     /// the same account on the same server.
     func signIn(host: String, port: Int, username: String, password: String) async throws {
         let remote = try await store.signIn(host: host, port: port, username: username, password: password)
-        Log.app("Signed in to \(remote.serverName) at \(remote.address) as \(remote.username).")
+        Log.app("Signed in to \(remote.serverName) at \(remote.address).")
         healthSnapshot = await health.checkAll()
     }
 

@@ -20,7 +20,15 @@ import WatchHistory
 ///   `host:port:name:password` joined by `;`. For the dev servers' throwaway
 ///   accounts; a real password does not belong in a shell history.
 /// - `POTLUCK_SCREEN=servers`: open the servers screen. `=about` opens About &
-///   Licences (on the Mac, the sheet the app menu opens).
+///   Licences (on the Mac, the sheet the app menu opens). `=feedback` opens
+///   Send Feedback, when the two variables below are set.
+/// - `POTLUCK_ORFIS_URL` and `POTLUCK_ORFIS_KEY`: the address and a product
+///   key of a laptop's Orfis (`http://localhost:4100`), read in
+///   `Feedback.swift`. Send Feedback is only offered in a debug build when
+///   both are set: a debug build never sends to the real Orfis.
+/// - `POTLUCK_FEEDBACK_SEND='bug:<message>'` (or `feedback:<message>`): send
+///   that report to the laptop's Orfis without the form, and log what became
+///   of it. For a simulator, whose form a terminal cannot type into.
 /// - `POTLUCK_IMPORT=1`: import watch history again from every remote.
 /// - `POTLUCK_OPEN`: open the first title whose name contains this.
 /// - `POTLUCK_AUTOPLAY=1`: with `POTLUCK_OPEN`, play it once it is playable.
@@ -68,6 +76,19 @@ extension AppModel {
             #if !os(macOS)
             showsServers = true
             #endif
+        }
+        if environment["POTLUCK_SCREEN"] == "feedback", Feedback.isAvailable {
+            showsServers = true
+            showsFeedback = true
+        }
+        if let request = environment["POTLUCK_FEEDBACK_SEND"] {
+            let parts = request.split(separator: ":", maxSplits: 1).map(String.init)
+            if parts.count == 2, ["bug", "feedback"].contains(parts[0]) {
+                let outcome = await Feedback.send(bug: parts[0] == "bug", message: parts[1])
+                Log.app("POTLUCK_FEEDBACK_SEND: \(outcome)")
+            } else {
+                Log.app("POTLUCK_FEEDBACK_SEND: cannot read it (want bug:<message> or feedback:<message>)")
+            }
         }
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
         if let wanted = environment["POTLUCK_SECTION"], let section = LibrarySection(rawValue: wanted.capitalized) {

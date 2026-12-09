@@ -60,6 +60,11 @@
       }
     ]
   },
+  "vendored": {
+    "orfiskit": {
+      "revision": "ecd5c2048be06cc5c27fbd7497d7580da554aa20"
+    }
+  },
   "app": {
     "licence": "MPL-2.0",
     "source": "https://github.com/penard-monkey/potluck-player",
@@ -237,7 +242,7 @@
           "file": "GPL-3.0-605e9047.txt"
         }
       ],
-      "note": "libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample and libswscale, built with --enable-version3 and without FFmpeg's GPL and non-free parts."
+      "note": "libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample and libswscale, built with --enable-version3 and without FFmpeg's GPL parts."
     },
     {
       "id": "mpv-libass",
@@ -583,6 +588,21 @@
       "engine": "vlc",
       "note": "VideoLAN's VLCKit binaries, repackaged for Swift Package Manager by github.com/tylerjonesio/vlckit-spm. VLCKit contains libVLC and the libraries libVLC is built with; their own licences are in VLC's source, under contrib.",
       "licence": "LGPL-2.1-or-later"
+    },
+    {
+      "id": "orfiskit",
+      "name": "OrfisKit",
+      "version": "ecd5c2048be0",
+      "licence": "MIT",
+      "homepage": "https://github.com/penard-monkey/potluck-player/tree/main/Packages/OrfisKit",
+      "source": "https://github.com/penard-monkey/potluck-player/tree/main/Packages/OrfisKit",
+      "note": "The Send Feedback form and what sends it, from Orfis. A copy is kept in Potluck Player's own source code, where its version is recorded.",
+      "texts": [
+        {
+          "title": "MIT licence",
+          "file": "MIT-d0966a7b.txt"
+        }
+      ]
     }
   ]
 }

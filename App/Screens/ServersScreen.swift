@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import HealthChecks
+import OrfisKit
 import PlayerKit
 import Remotes
 import SwiftUI
@@ -97,6 +98,16 @@ struct ServersScreen: View {
 
                 Section {
                     NavigationLink("About & Licences") { AboutScreen() }
+                    // Hidden when there is nothing to send with: a debug
+                    // build not pointed at a laptop's Orfis, or a release
+                    // build before its keys exist (Feedback.swift).
+                    if Feedback.isAvailable {
+                        NavigationLink("Send Feedback") { FeedbackScreen() }
+                    }
+                } footer: {
+                    if Feedback.isAvailable {
+                        Text("Goes to the people who make Potluck Player: your message, the app version and your device type. A bug report can also include the app's recent log, which you can read or leave out before sending.")
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -115,6 +126,9 @@ struct ServersScreen: View {
             #if !os(macOS)
                 // Opened straight away when asked for (a launch request).
                 .navigationDestination(isPresented: $app.showsAbout) { AboutScreen() }
+            #endif
+            #if DEBUG
+                .navigationDestination(isPresented: $app.showsFeedback) { FeedbackScreen() }
             #endif
                 .confirmationDialog(
                     "Remove \(removing?.serverName ?? "this server")?",
@@ -150,6 +164,13 @@ struct ServersScreen: View {
         case let .synced(date): "Synced \(date.formattedAsAgo)"
         case let .failed(reason): "Failed: \(reason)"
         }
+    }
+}
+
+/// Orfis's own form: its Cancel and Close go back to the servers screen.
+private struct FeedbackScreen: View {
+    var body: some View {
+        OrfisFeedbackView(title: "Send feedback about Potluck Player")
     }
 }
 

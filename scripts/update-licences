@@ -17,13 +17,17 @@ The list is made from what the packages resolve to:
 - every library inside MPVKit's prebuilt binaries, read from the `MPVKit`
   product in MPVKit's own Package.swift. Those binaries carry no licence
   files, so each library's licence, version and source are in LIBRARIES
-  below, and its licence text is downloaded from the project that wrote it.
+  below, and its licence text is downloaded from the project that wrote it;
+- every package copied into this repository (VENDORED below), which is in
+  no Package.resolved: its licence file is in its folder, and its version is
+  the revision its VENDORED.md names.
 
 Writing the list needs the package checkouts (build the app once, or run
 `swift package resolve` in each package) and the network. `--check` needs
 neither: it compares the pins the list was made from with the
-Package.resolved files, and CI runs it, so a changed dependency fails until
-the list is written again. A library this script has not been told about
+Package.resolved files, and the revisions of the copied packages with their
+VENDORED.md, and CI runs it, so a changed dependency fails until the list is
+written again. A library this script has not been told about
 stops it with a message, and so does one whose release has changed.
 """
 
@@ -49,6 +53,19 @@ CHECKOUTS = [
 ]
 
 APP_SOURCE = "https://github.com/penard-monkey/potluck-player"
+
+# Packages copied into this repository, by the ID the list gives them. Each
+# folder has a LICENSE and a VENDORED.md with a line "Revision: `<40 hex>`".
+# The package's own repository is private, so its source is the copy here.
+VENDORED = {
+    "orfiskit": {
+        "name": "OrfisKit",
+        "folder": "Packages/OrfisKit",
+        "licence": "MIT",
+        "note": "The Send Feedback form and what sends it, from Orfis. A copy is kept in "
+        "Potluck Player's own source code, where its version is recorded.",
+    },
+}
 
 GPL3 = "https://www.gnu.org/licenses/gpl-3.0.txt"
 LGPL3 = "https://www.gnu.org/licenses/lgpl-3.0.txt"
@@ -342,6 +359,39 @@ def pins():
     return result
 
 
+def vendored():
+    """The revision each copied package was copied from, by its ID."""
+    result = {}
+    for identity, entry in VENDORED.items():
+        path = ROOT / entry["folder"] / "VENDORED.md"
+        found = re.search(r"^Revision: `([0-9a-f]{40})`$", path.read_text(), re.M) if path.is_file() else None
+        if not found:
+            fail(f"{path.relative_to(ROOT)} must have a line \"Revision: `<the full revision>`\"")
+        result[identity] = {"revision": found.group(1)}
+    return result
+
+
+def vendored_component(identity, texts):
+    entry = VENDORED[identity]
+    revision = vendored()[identity]["revision"]
+    text = (ROOT / entry["folder"] / "LICENSE").read_text()
+    licence, title = licence_named_by(text)
+    if licence != entry["licence"]:
+        fail(f"{entry['folder']}/LICENSE is no longer the {entry['licence']} licence; look at VENDORED again")
+    # The copy in this repository, as it was when the list was written.
+    source = f"{APP_SOURCE}/tree/main/{entry['folder']}"
+    return {
+        "id": identity,
+        "name": entry["name"],
+        "version": revision[:12],
+        "licence": licence,
+        "homepage": source,
+        "source": source,
+        "note": entry["note"],
+        "texts": [{"title": title, "file": texts.add(licence, text)}],
+    }
+
+
 def checkout(pin):
     name = pin["location"].rstrip("/").removesuffix(".git").rsplit("/", 1)[-1].lower()
     for folder in CHECKOUTS:
@@ -535,6 +585,7 @@ def write():
             components.append(package_component(pin, texts))
             if pin["identity"] == "mpvkit":
                 components += mpvkit_libraries(pin, texts)
+    components += [vendored_component(identity, texts) for identity in VENDORED]
 
     app_text = (ROOT / "LICENSE").read_text()
     licence, title = licence_named_by(app_text)
@@ -543,6 +594,7 @@ def write():
     result = {
         "comment": "Written by scripts/update-licences. Do not edit by hand.",
         "pins": pins(),
+        "vendored": vendored(),
         "app": {
             "licence": licence,
             "source": APP_SOURCE,
@@ -570,7 +622,12 @@ def check():
     problems = []
     if saved.get("pins") != pins():
         problems.append("the packages have changed since the list of licences was written")
+    if saved.get("vendored") != vendored():
+        problems.append("a copied package (VENDORED.md) has changed since the list of licences was written")
     listed = {component["id"] for component in saved["components"]}
+    for identity in VENDORED:
+        if identity not in listed:
+            problems.append(f"{identity} is not in the list")
     for package in pins().values():
         for pin in package:
             if pin["identity"] not in listed:

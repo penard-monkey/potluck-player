@@ -10,8 +10,10 @@ import os
 /// The app's log. Read it with
 /// `log stream --predicate 'subsystem == "com.penard.potluckplayer"'`.
 ///
-/// Messages are public in the log, so they must never hold a token, a
-/// password or a stream address (which carries the token).
+/// Messages are public in the log, and the developers read them when a
+/// person sends a bug report (`Feedback.swift`), so they must never hold a
+/// token, a password, a stream address (which carries the token) or a
+/// username.
 enum Log {
     private static let appLog = Logger(subsystem: "com.penard.potluckplayer", category: "app")
     private static let playbackLog = Logger(subsystem: "com.penard.potluckplayer", category: "playback")
