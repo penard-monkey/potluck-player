@@ -27,6 +27,9 @@ final class MPVMetalLayer: CAMetalLayer {
         }
     }
 
+    // tvOS has no such switch on a layer: the Apple TV chooses the screen's
+    // mode itself.
+    #if !os(tvOS)
     // mpv turns HDR output on from its video thread, and the screen only
     // switches when this is set on the main thread. The video thread must
     // not wait for it: the main thread may itself be waiting for mpv, and
@@ -46,6 +49,7 @@ final class MPVMetalLayer: CAMetalLayer {
     private func setExtendedRange(_ wanted: Bool) {
         super.wantsExtendedDynamicRangeContent = wanted
     }
+    #endif
 }
 
 #if os(macOS)

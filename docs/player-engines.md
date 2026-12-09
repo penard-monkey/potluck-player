@@ -123,6 +123,25 @@ simulator has no hardware video decoding for most films.
 - **No real iPad or iPhone was used.** Battery use on a device is not
   measured at all.
 
+## On the Apple TV
+
+Tried on 2026-12-09 in an Apple TV 4K (4th generation) simulator, tvOS 27.2.
+No real Apple TV was used.
+
+- **Both packages have builds for tvOS**, for the device and the simulator:
+  every framework in MPVKit 1.1.0, and VLCKit 3.6.0 in the repackaging used
+  here. Neither needed another version.
+- **One change was needed:** tvOS has no switch for HDR on a layer, so the
+  mpv engine leaves that guard out there (`MPVSurfaceView.swift`).
+- **Both engines play in one app**, with the same `mpvFirst` linker setting:
+  mpv played MP4 and MKV with DTS, a film of several gigabytes with seeks
+  far into it, and films from the servers on the virtual machine; VLC played
+  the one film it was given. The comparison above was not repeated on the
+  TV: the simulator's figures say little about an Apple TV's.
+- **Not known without a device:** hardware decoding, 4K and HDR output,
+  surround sound and Dolby formats through a receiver, and memory. An Apple
+  TV has little memory to spare, and mpv uses the most.
+
 ## App size
 
 Release builds for an iPad, unsigned, with `POTLUCK_ENGINES` choosing what is

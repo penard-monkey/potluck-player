@@ -14,12 +14,12 @@ are empty.
 | Path | What it is |
 | --- | --- |
 | `project.yml` | The Xcode project definition, and the source of truth for it. `PotluckPlayer.xcodeproj` is generated from it and is not committed. |
-| `App/` | The SwiftUI app for macOS, iPadOS and iOS. |
+| `App/` | The SwiftUI app for macOS, iPadOS and iOS. `App/TV/` has the screens of a first Apple TV version, a target of its own (`PotluckPlayerTV`). |
 | `Packages/PotluckCore/` | Swift package with no interface code: `Remotes`, `HealthChecks`, `CatalogCache`, `Merging`, `WatchHistory`. Uses [jellyfin-sdk-swift](https://github.com/jellyfin/jellyfin-sdk-swift). |
 | `Packages/PlayerKit/` | Swift package with the small `Player` interface and the two playback engines behind it, VLC and mpv. See [docs/player-engines.md](docs/player-engines.md). |
 | `Packages/OrfisKit/` | The Send Feedback form, a copy of the MIT-licensed Swift package of Orfis, the service feedback is sent through. Not edited here: see `Packages/OrfisKit/VENDORED.md`. |
 | `dev/` | Two Jellyfin servers in Docker with free sample films. See [dev/README.md](dev/README.md). |
-| `scripts/` | Repository checks; `update-licences`, which writes the licences the app shows; `make-placeholder-icon`; and `compare-engines`, which plays the dev servers' films on each engine. |
+| `scripts/` | Repository checks; `update-licences`, which writes the licences the app shows; `make-placeholder-icon`; `compare-engines`, which plays the dev servers' films on each engine; and `tv-remote`, which presses the remote's buttons in an Apple TV simulator. |
 | `docs/` | Write-ups: the comparison of the playback engines, and [releasing to TestFlight](docs/release.md). |
 
 ## Requirements
@@ -43,6 +43,10 @@ From the command line:
 # iPad simulator
 xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
   -destination 'platform=iOS Simulator,name=iPad (A16)' build
+
+# Apple TV simulator
+xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayerTV \
+  -destination 'platform=tvOS Simulator,name=Apple TV 4K (4th generation)' build
 
 # Mac, signed by the project's team (needs that team's account in Xcode → Settings → Accounts,
 # and this Mac registered on the team; -allowProvisioningDeviceRegistration registers it)

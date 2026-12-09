@@ -1,7 +1,8 @@
 # Potluck Player: instructions for agents
 
-Potluck Player is a SwiftUI app for Mac, iPad and iPhone that merges several
-stock Jellyfin servers into one catalog. All merging and all state live in the
+Potluck Player is a SwiftUI app for Mac, iPad and iPhone, with a first
+version for the Apple TV, that merges several stock Jellyfin servers into one
+catalog. All merging and all state live in the
 app; servers are only a library. README.md has the overview.
 
 ## Rules
@@ -109,6 +110,8 @@ playback engines make this a condition of giving the app to anyone.
   - `App/Assets.xcassets`: the app icon, a placeholder drawn by
     `scripts/make-placeholder-icon`. `App/PrivacyInfo.xcprivacy`: the privacy
     manifest App Store Connect asks for.
+- `App/TV/`: the Apple TV app's own screens and entry point, built by the
+  `PotluckPlayerTV` target. See "Apple TV" below.
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
   `Merging`, `WatchHistory`, each building on the ones before it; one test
   target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
@@ -128,7 +131,8 @@ playback engines make this a condition of giving the app to anyone.
   the Apple account's owner. The version and build number are in
   `project.yml` only.
 - `dev/`: `dev/servers` and its Docker Compose file, and `dev/vm-servers`
-  with its example config. See dev/README.md.
+  with its example config. See dev/README.md. `dev/tv/` is the code behind
+  `scripts/tv-remote`.
 
 ## Build, test and run
 
@@ -165,6 +169,10 @@ xcrun simctl io booted screenshot ipad.png
 # App on the Mac
 xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
   -destination 'platform=macOS' -derivedDataPath .build/xcode -allowProvisioningUpdates build
+
+# App on an Apple TV simulator (its own scheme; see "Apple TV")
+xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayerTV \
+  -destination 'platform=tvOS Simulator,name=Apple TV 4K (4th generation)' -derivedDataPath .build/xcode build
 ```
 
 The signed Mac build needs the team's Apple account in Xcode → Settings →
@@ -256,6 +264,86 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   is only reachable after the person allows "Potluck Player" under System
   Settings → Privacy & Security → Local Network. Until then requests fail
   with "The Internet connection appears to be offline".
+
+## Apple TV
+
+The Apple TV app is the target `PotluckPlayerTV` (scheme of the same name),
+with the same bundle ID as the app for the other platforms. The first
+TestFlight is for the iPad, iPhone and Mac only: **nothing done for the TV
+may change how the other app builds or behaves.**
+
+- **It shares everything but the screens.** `AppModel`, `PlaybackModel`,
+  the core and `PlayerKit` are the same code. `project.yml` lists the files
+  of `App/` the TV target leaves out (the other platforms' entry point,
+  screens and debug screens); the other target leaves out `App/TV`. A view
+  both need goes in a file both build (`App/Screens/Posters.swift`,
+  `Formatting.swift`, `SignInProblem.swift`).
+- **Everything is reached by moving the focus with the remote.** Something
+  that cannot take the focus cannot be scrolled to or pressed: text that
+  must be read in full is made focusable (the licence texts), and a row
+  narrower than the screen gets `.focusSection()` on a full-width frame, or
+  moving down from the far right misses it. A disabled button cannot take
+  the focus, so an episode that cannot be played stays enabled and does
+  nothing when pressed; holding it still offers "Mark as Watched".
+- **The player has one thing in focus, the picture** (`TVPlayerScreen`):
+  press to pause, left and right to skip 10 seconds back and 30 forward
+  (five minutes each way while paused), down for subtitles, the back button
+  to hide what is over the picture and then to close. A message with
+  buttons (a server that stopped, the next episode) takes the focus while
+  it is up. It is a full-screen cover so that the remote's back button
+  belongs to it.
+- **An Apple TV app may only keep files in its caches**, which the system
+  may empty while the app is not running. `AppModel.dataDirectory` uses the
+  caches there. Nothing is lost for good: logins are in the Keychain, watch
+  history comes back from iCloud, catalogs from the servers.
+- **Servers arrive by themselves.** Remotes added on the person's other
+  devices come through iCloud Keychain, which is what the empty library and
+  the Servers tab say first. The Servers tab can also add one; an address
+  and a password typed with the remote are slow, and the TV offers a nearby
+  iPhone's keyboard for them.
+- **No browser.** About & Licences shows addresses as text.
+- **No Send Feedback.** OrfisKit is not built for tvOS. The TV target
+  leaves out `App/Model/Feedback.swift` and `App/TV/TVFeedback.swift`
+  stands in for it, sending nothing; the licence list leaves OrfisKit out
+  on the TV (`platforms` in `scripts/update-licences`).
+- **When the app goes to the background** (the TV button), playback is
+  closed and the place saved.
+- **Both engines are built in, as on the other platforms**, and both play
+  in the simulator; mpv is the default. docs/player-engines.md has what was
+  tried.
+- **No app icon yet.** A TV icon is a set of layered images, which
+  `scripts/make-placeholder-icon` does not draw. docs/release.md lists it
+  with the rest of what the TV needs before an upload.
+
+**Pressing the remote from a terminal.** `scripts/tv-remote` starts the app
+in a booted Apple TV simulator, presses the buttons it is given and saves
+pictures. It is the way to check focus, which launch requests cannot show.
+The launch requests work too, through `xcrun simctl launch` or as
+`NAME=value` after the script's other arguments.
+
+```sh
+xcrun simctl boot 'Apple TV 4K (4th generation)'
+worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
+  wait:8,shot:films,down,down,select,wait:2,shot:title,select,wait:8,shot:playing,select,right,wait:2,shot:paused \
+  .worktrees-attachments/agent \
+  POTLUCK_REMOTES='127.0.0.1:8196:viewer:potluck-dev;127.0.0.1:8296:viewer:potluck-dev'
+```
+
+- At the top of the first screen, `menu` leaves the app for the TV's home
+  screen. Reach the tabs with `up`.
+- Logins are in the simulator's Keychain, not in `POTLUCK_DATA_DIR`: a new
+  data folder still has the remotes of earlier runs. `xcrun simctl keychain
+  <simulator> reset` removes them (only on a simulator you booted).
+- The simulator reaches the servers on the virtual machine at their own
+  address, without the tunnel. Use that to show failover: through the
+  tunnel a stopped server still accepts connections, and the engine does
+  not see it go.
+- The dev servers' Big Buck Bunny files are small enough for an engine to
+  hold whole, so stopping their server changes nothing. Use the "Large
+  File" film (server a only) for a server that stops and comes back.
+- A machine may have the tvOS SDK without a simulator for it:
+  `xcodebuild -downloadPlatform tvOS` installs one.
+
 ## Playback engines
 
 - **Both engines in one app need the linker setting in
@@ -287,8 +375,10 @@ push to `main`, in three kinds of job:
   `scripts/update-licences --check` for the list of licences the app shows.
 - **Tests:** `swift test` for `PotluckCore`, for `PlayerKit` and for
   `OrfisKit`, with `POTLUCK_DEV_SERVERS` and `ORFIS_TEST_API` unset.
-- **App:** `xcodegen generate`, then `xcodebuild` for the Mac and for an iPad
-  simulator with `CODE_SIGNING_ALLOWED=NO`.
+- **App:** `xcodegen generate`, then `xcodebuild` with
+  `CODE_SIGNING_ALLOWED=NO` for the Mac, for an iPad simulator, and for an
+  Apple TV simulator (the `PotluckPlayerTV` scheme, `generic/platform=tvOS
+  Simulator`, which needs the SDK only).
 
 The tests against the dev servers and the signed builds stay local: CI has no
 Jellyfin servers, no team and no certificates. A green run does not show that

@@ -22,6 +22,23 @@ Checked on 2026-12-08: the Release configuration builds unsigned for an iPad
 or iPhone (`generic/platform=iOS`) and for the Mac, and the team-signed debug
 build for the Mac carries the entitlements above.
 
+## The Apple TV app
+
+The first TestFlight is for the iPad, iPhone and Mac. The Apple TV app
+(`PotluckPlayerTV` in `project.yml`, scheme of the same name) builds and
+runs in the simulator and is not ready to upload. It has the same bundle ID,
+so the same App Store Connect record can hold it. What it still needs:
+
+| Thing | State |
+| --- | --- |
+| App icon and Top Shelf image | Missing. A TV icon is layered images in a brand asset (`App Icon & Top Shelf Image`), which `scripts/make-placeholder-icon` does not draw. App Store Connect refuses a TV build without it. |
+| Entitlements | `App/TV/PotluckPlayerTV.entitlements`: iCloud (CloudKit, the same container) and Keychain sharing (the same group). No sandbox entry: that is the Mac's. In the simulator the app finds its Keychain group and opens the iCloud container. |
+| A signed build | Not tried. Needs an Apple TV registered on the team, or an archive for TestFlight. |
+| iCloud Keychain on a real Apple TV | Not tried. The servers are meant to arrive from the person's other devices this way; if they do not on a device, adding one in the Servers tab still works. |
+| Local network | The same `NSLocalNetworkUsageDescription` and plain-http settings as the other app. The question appears the first time a server on the local network is reached. |
+| The platform in App Store Connect | For the account's owner: the app's page → **Add Platform** → tvOS, once there is a build to upload. |
+| Engines | Both are built in, as elsewhere. Build with `POTLUCK_ENGINES=mpv` for an upload, for the reasons in [Licences](#licences). |
+
 ## Before every upload
 
 ```sh

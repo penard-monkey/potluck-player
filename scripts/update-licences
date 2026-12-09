@@ -62,6 +62,8 @@ VENDORED = {
         "name": "OrfisKit",
         "folder": "Packages/OrfisKit",
         "licence": "MIT",
+        # Not in the Apple TV app, which has no Send Feedback.
+        "platforms": ["macOS", "iOS"],
         "note": "The Send Feedback form and what sends it, from Orfis. A copy is kept in "
         "Potluck Player's own source code, where its version is recorded.",
     },
@@ -380,7 +382,7 @@ def vendored_component(identity, texts):
         fail(f"{entry['folder']}/LICENSE is no longer the {entry['licence']} licence; look at VENDORED again")
     # The copy in this repository, as it was when the list was written.
     source = f"{APP_SOURCE}/tree/main/{entry['folder']}"
-    return {
+    component = {
         "id": identity,
         "name": entry["name"],
         "version": revision[:12],
@@ -390,6 +392,9 @@ def vendored_component(identity, texts):
         "note": entry["note"],
         "texts": [{"title": title, "file": texts.add(licence, text)}],
     }
+    if "platforms" in entry:
+        component["platforms"] = entry["platforms"]
+    return component
 
 
 def checkout(pin):

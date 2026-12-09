@@ -10,6 +10,7 @@ xcuserdata/
 # Generated from project.yml by xcodegen
 *.xcodeproj/
 App/Info.plist
+App/TV/Info.plist
 
 # Dev servers: downloaded films and server state are never committed
 dev/media/

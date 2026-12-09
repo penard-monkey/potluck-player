@@ -1,0 +1,59 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Starts the Apple TV app in a simulator and presses the remote's buttons,
+# to walk through its screens and take pictures from a terminal.
+#
+#     scripts/tv-remote <simulator> <steps> [folder for pictures] [NAME=value ...]
+#
+# <simulator> is the name or ID of a booted Apple TV simulator. <steps> are
+# joined by commas:
+#     up down left right select menu playpause    one press
+#     hold:select                                 a long press
+#     wait:3                                      three seconds
+#     type:abc                                    typed into the field in focus
+#     shot:name                                   a picture, <folder>/name.png
+# NAME=value pairs are the app's launch requests (AGENTS.md), such as
+# POTLUCK_REMOTES and POTLUCK_DATA_DIR; POTLUCK_TV_ARGUMENTS holds launch
+# arguments, such as "-playerEngine mpv".
+#
+#     scripts/tv-remote 'Apple TV 4K (4th generation)' \
+#       wait:8,shot:films,right,wait:1,shot:shows .worktrees-attachments/agent \
+#       POTLUCK_REMOTES='127.0.0.1:8196:viewer:potluck-dev;127.0.0.1:8296:viewer:potluck-dev'
+#
+# It builds the app and the remote the first time, so run it through the
+# gate slot on a shared machine.
+
+set -eu
+cd "$(dirname "$0")/.."
+
+simulator=$1
+steps=$2
+shots=${3:-}
+[ $# -ge 3 ] && shift 3 || shift 2
+
+case $simulator in
+    *-*-*-*-*) destination="platform=tvOS Simulator,id=$simulator" ;;
+    *) destination="platform=tvOS Simulator,name=$simulator" ;;
+esac
+if [ -n "$shots" ]; then
+    mkdir -p "$shots"
+    shots=$(cd "$shots" && pwd)
+fi
+
+# xcodebuild hands the test what is named TEST_RUNNER_ in its environment.
+for pair in "$@"; do
+    export "TEST_RUNNER_$pair"
+done
+export TEST_RUNNER_POTLUCK_TV_PRESSES="$steps"
+export TEST_RUNNER_POTLUCK_TV_SHOTS="$shots"
+
+[ -d PotluckPlayer.xcodeproj ] || xcodegen generate
+exec xcodebuild test -project PotluckPlayer.xcodeproj -scheme PotluckPlayerTV \
+    -destination "$destination" -derivedDataPath .build/xcode \
+    ${POTLUCK_PACKAGES_DIR:+-clonedSourcePackagesDirPath "$POTLUCK_PACKAGES_DIR"} \
+    -quiet

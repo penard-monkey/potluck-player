@@ -11,9 +11,10 @@ import QuartzCore
 
 /// What mpv tells the player, already taken out of mpv's own structures.
 enum MPVSignal: Sendable {
-    /// The stream is open. Its subtitle tracks come with the signal, read on
-    /// mpv's event queue so that the main thread never waits for mpv.
-    case fileLoaded(subtitles: [PlayerTrack])
+    /// The stream is open. Its subtitle tracks and its length in seconds
+    /// come with the signal, read on mpv's event queue so that the main
+    /// thread never waits for mpv.
+    case fileLoaded(subtitles: [PlayerTrack], duration: Double?)
     /// The first frame after a load or a seek is on screen.
     case playbackRestart
     case time(Double)
@@ -155,7 +156,9 @@ private final class EventPump: @unchecked Sendable {
         while !isDestroyed, let event = mpv_wait_event(handle, 0)?.pointee, event.event_id != MPV_EVENT_NONE {
             switch event.event_id {
             case MPV_EVENT_FILE_LOADED:
-                onSignal(.fileLoaded(subtitles: subtitleTracks()))
+                var duration = 0.0
+                let hasDuration = mpv_get_property(handle, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0
+                onSignal(.fileLoaded(subtitles: subtitleTracks(), duration: hasDuration ? duration : nil))
             case MPV_EVENT_PLAYBACK_RESTART:
                 onSignal(.playbackRestart)
             case MPV_EVENT_PROPERTY_CHANGE:

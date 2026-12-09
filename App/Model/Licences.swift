@@ -72,6 +72,8 @@ struct LicenceList: Decodable {
     func libraries(ofEngine engine: PlayerEngine?) -> [Library] {
         #if os(macOS)
         let platform = "macOS"
+        #elseif os(tvOS)
+        let platform = "tvOS"
         #else
         let platform = "iOS"
         #endif

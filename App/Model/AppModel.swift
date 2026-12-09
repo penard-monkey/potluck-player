@@ -365,7 +365,15 @@ final class AppModel {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
         #endif
+        #if os(tvOS)
+        // An Apple TV app may only keep files in its caches, which the
+        // system may empty while the app is not running. Nothing is lost
+        // for good: logins are in the Keychain, watch history comes back
+        // from iCloud and the catalogs from the servers.
+        return URL.cachesDirectory.appending(path: "PotluckPlayer/Data", directoryHint: .isDirectory)
+        #else
         return URL.applicationSupportDirectory.appending(path: "PotluckPlayer", directoryHint: .isDirectory)
+        #endif
     }
 
     private static func identity() -> ClientIdentity {

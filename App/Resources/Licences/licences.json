@@ -602,6 +602,10 @@
           "title": "MIT licence",
           "file": "MIT-d0966a7b.txt"
         }
+      ],
+      "platforms": [
+        "macOS",
+        "iOS"
       ]
     }
   ]
