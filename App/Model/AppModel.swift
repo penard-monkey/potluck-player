@@ -67,6 +67,10 @@ final class AppModel {
 
     var path: [Route] = []
     var showsServers = false
+    /// About & Licences asked for from outside the servers screen: on the
+    /// Mac a sheet of its own, from the app menu; elsewhere the servers
+    /// screen opens showing it.
+    var showsAbout = false
     /// What is playing, if anything. The player covers the whole window.
     private(set) var playback: PlaybackModel?
 
@@ -259,6 +263,22 @@ final class AppModel {
         Log.sync("Import again: \(result)")
         await syncHistory()
     }
+
+    #if os(macOS)
+    /// Opens About & Licences from the app menu. A sheet cannot go up while
+    /// another is on its way down, so the servers screen is closed first.
+    func showAbout() {
+        guard showsServers else {
+            showsAbout = true
+            return
+        }
+        showsServers = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            showsAbout = true
+        }
+    }
+    #endif
 
     // MARK: Playback
 

@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+"""Writes the list of licences the app shows in "About & Licences".
+
+    scripts/update-licences            write App/Resources/Licences again
+    scripts/update-licences --check    is the committed list still right?
+
+The list is made from what the packages resolve to:
+
+- every package pinned in a Package.resolved, with the licence file found
+  in its checkout;
+- every library inside MPVKit's prebuilt binaries, read from the `MPVKit`
+  product in MPVKit's own Package.swift. Those binaries carry no licence
+  files, so each library's licence, version and source are in LIBRARIES
+  below, and its licence text is downloaded from the project that wrote it.
+
+Writing the list needs the package checkouts (build the app once, or run
+`swift package resolve` in each package) and the network. `--check` needs
+neither: it compares the pins the list was made from with the
+Package.resolved files, and CI runs it, so a changed dependency fails until
+the list is written again. A library this script has not been told about
+stops it with a message, and so does one whose release has changed.
+"""
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / "App" / "Resources" / "Licences"
+RESOLVED = {
+    "PotluckCore": ROOT / "Packages" / "PotluckCore" / "Package.resolved",
+    "PlayerKit": ROOT / "Packages" / "PlayerKit" / "Package.resolved",
+}
+CHECKOUTS = [
+    ROOT / ".build" / "xcode" / "SourcePackages" / "checkouts",
+    ROOT / ".build" / "xcode-packages" / "checkouts",
+    ROOT / "Packages" / "PlayerKit" / ".build" / "checkouts",
+    ROOT / "Packages" / "PotluckCore" / ".build" / "checkouts",
+]
+
+APP_SOURCE = "https://github.com/penard-monkey/potluck-player"
+
+GPL3 = "https://www.gnu.org/licenses/gpl-3.0.txt"
+LGPL3 = "https://www.gnu.org/licenses/lgpl-3.0.txt"
+LGPL21 = "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt"
+# What the file of a standard text is named after. Other texts are named
+# after the library they came with.
+STANDARD = {GPL3: "GPL-3.0", LGPL3: "LGPL-3.0", LGPL21: "LGPL-2.1"}
+
+# Packages that are an engine's, by their identity in Package.resolved. The
+# app only lists an engine's libraries when that engine is built in.
+ENGINE_PACKAGES = {"mpvkit": "mpv", "vlckit-spm": "vlc"}
+
+# What the app says about a package beyond what its checkout tells.
+PACKAGE_NOTES = {
+    "mpvkit": {
+        "name": "MPVKit",
+        "licence": "LGPL-3.0-or-later",
+        "note": "The build scripts and prebuilt binaries of mpv and the libraries below. "
+        "Potluck Player uses the LGPL product, never MPVKit-GPL.",
+        "texts": [("GNU Lesser General Public License 3.0", LGPL3), ("GNU General Public License 3.0", GPL3)],
+    },
+    "vlckit-spm": {
+        "name": "VLCKit",
+        "licence": "LGPL-2.1-or-later",
+        "homepage": "https://code.videolan.org/videolan/VLCKit",
+        "source": "https://code.videolan.org/videolan/VLCKit/-/tree/{version}",
+        "note": "VideoLAN's VLCKit binaries, repackaged for Swift Package Manager by "
+        "github.com/tylerjonesio/vlckit-spm. VLCKit contains libVLC and the libraries libVLC is built "
+        "with; their own licences are in VLC's source, under contrib.",
+        "texts": [("GNU Lesser General Public License 2.1", LGPL21)],
+    },
+    "jellyfin-sdk-swift": {"name": "Jellyfin SDK for Swift"},
+    "get": {"name": "Get"},
+}
+
+# The libraries inside MPVKit's binaries, by the name of the binary target
+# in MPVKit's Package.swift. `release` is the part of the download address
+# that names the build (repository and tag): when MPVKit moves to another
+# build, the entry here must be looked at again, since `version` (what the
+# build was made from, read from that build repository's own scripts) and
+# the licence may have changed with it.
+LIBRARIES = {
+    "Libmpv": {
+        "name": "mpv",
+        "release": "MPVKit/1.1.0-n9.0.2",
+        "version": "0.41.0",
+        "licence": "LGPL-2.1-or-later",
+        "homepage": "https://mpv.io",
+        "source": "https://github.com/mpv-player/mpv/tree/v0.41.0",
+        "note": "Built without mpv's GPL parts.",
+        "texts": [
+            ("mpv's notes on its copyright", "https://raw.githubusercontent.com/mpv-player/mpv/v0.41.0/Copyright"),
+            ("GNU Lesser General Public License 2.1", "https://raw.githubusercontent.com/mpv-player/mpv/v0.41.0/LICENSE.LGPL"),
+        ],
+    },
+    "FFmpeg": {
+        "name": "FFmpeg",
+        "release": "MPVKit/1.1.0-n9.0.2",
+        "version": "9.0.2",
+        "licence": "LGPL-3.0-or-later",
+        "homepage": "https://ffmpeg.org",
+        "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.0.2",
+        "note": "libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample and libswscale, "
+        "built with --enable-version3 and without FFmpeg's GPL parts.",
+        "texts": [
+            ("FFmpeg's licence notes", "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/LICENSE.md"),
+            ("GNU Lesser General Public License 3.0", "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/COPYING.LGPLv3"),
+            ("GNU General Public License 3.0", GPL3),
+        ],
+    },
+    "Libass": {
+        "name": "libass",
+        "release": "libass-build/0.17.5",
+        "version": "0.17.5",
+        "licence": "ISC",
+        "homepage": "https://github.com/libass/libass",
+        "source": "https://github.com/libass/libass/tree/0.17.5",
+        "texts": [("ISC licence", "https://raw.githubusercontent.com/libass/libass/0.17.5/COPYING")],
+    },
+    "Libfreetype": {
+        "name": "FreeType",
+        "release": "libass-build/0.17.5",
+        "version": "2.14.3",
+        "licence": "FTL",
+        "homepage": "https://freetype.org",
+        "source": "https://github.com/freetype/freetype/tree/VER-2-14-3",
+        "note": "Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.",
+        "texts": [
+            ("FreeType's licence notes", "https://raw.githubusercontent.com/freetype/freetype/VER-2-14-3/LICENSE.TXT"),
+            ("The FreeType Project Licence", "https://raw.githubusercontent.com/freetype/freetype/VER-2-14-3/docs/FTL.TXT"),
+        ],
+    },
+    "Libfribidi": {
+        "name": "GNU FriBidi",
+        "release": "libass-build/0.17.5",
+        "version": "1.0.16",
+        "licence": "LGPL-2.1-or-later",
+        "homepage": "https://github.com/fribidi/fribidi",
+        "source": "https://github.com/fribidi/fribidi/tree/v1.0.16",
+        "texts": [("GNU Lesser General Public License 2.1", "https://raw.githubusercontent.com/fribidi/fribidi/v1.0.16/COPYING")],
+    },
+    "Libharfbuzz": {
+        "name": "HarfBuzz",
+        "release": "libass-build/0.17.5",
+        "version": "14.2.0",
+        "licence": "MIT-Modern-Variant",
+        "homepage": "https://harfbuzz.github.io",
+        "source": "https://github.com/harfbuzz/harfbuzz/tree/14.2.0",
+        "texts": [("HarfBuzz's licence", "https://raw.githubusercontent.com/harfbuzz/harfbuzz/14.2.0/COPYING")],
+    },
+    "Libunibreak": {
+        "name": "libunibreak",
+        "release": "libass-build/0.17.5",
+        "version": "6.1",
+        "licence": "Zlib",
+        "homepage": "https://github.com/adah1972/libunibreak",
+        "source": "https://github.com/adah1972/libunibreak/tree/libunibreak_6_1",
+        "texts": [("zlib licence", "https://raw.githubusercontent.com/adah1972/libunibreak/libunibreak_6_1/LICENCE")],
+    },
+    "Libplacebo": {
+        "name": "libplacebo",
+        "release": "libplacebo-build/7.360.1",
+        "version": "7.360.1",
+        "licence": "LGPL-2.1-or-later",
+        "homepage": "https://code.videolan.org/videolan/libplacebo",
+        "source": "https://code.videolan.org/videolan/libplacebo/-/tree/v7.360.1",
+        "texts": [("GNU Lesser General Public License 2.1", "https://code.videolan.org/videolan/libplacebo/-/raw/v7.360.1/LICENSE")],
+    },
+    "Libshaderc_combined": {
+        "name": "Shaderc",
+        "release": "libshaderc-build/2025.5.0",
+        "version": "2025.5",
+        "licence": "Apache-2.0",
+        "homepage": "https://github.com/google/shaderc",
+        "source": "https://github.com/google/shaderc/tree/v2025.5",
+        "note": "Contains glslang and SPIRV-Tools, the versions named in Shaderc's DEPS file.",
+        "texts": [
+            ("Apache License 2.0 (Shaderc, SPIRV-Tools)", "https://raw.githubusercontent.com/google/shaderc/v2025.5/LICENSE"),
+            ("glslang's licences", "https://raw.githubusercontent.com/KhronosGroup/glslang/main/LICENSE.txt"),
+        ],
+    },
+    "MoltenVK": {
+        "name": "MoltenVK",
+        "release": "moltenvk-build/1.4.2",
+        "version": "1.4.2",
+        "licence": "Apache-2.0",
+        "homepage": "https://github.com/KhronosGroup/MoltenVK",
+        "source": "https://github.com/KhronosGroup/MoltenVK/tree/v1.4.2",
+        "note": "Contains SPIRV-Cross and the Vulkan headers, also under the Apache License 2.0.",
+        "texts": [("Apache License 2.0", "https://raw.githubusercontent.com/KhronosGroup/MoltenVK/v1.4.2/LICENSE")],
+    },
+    "Libdovi": {
+        "name": "libdovi",
+        "release": "libdovi-build/3.3.2",
+        "version": "3.3.2",
+        "licence": "MIT",
+        "homepage": "https://github.com/quietvoid/dovi_tool",
+        "source": "https://github.com/quietvoid/dovi_tool/tree/libdovi-3.3.2",
+        "texts": [("MIT licence", "https://raw.githubusercontent.com/quietvoid/dovi_tool/libdovi-3.3.2/LICENSE")],
+    },
+    "lcms2": {
+        "name": "Little CMS",
+        "release": "lcms2-build/2.17.0",
+        "version": "2.17",
+        "licence": "MIT",
+        "homepage": "https://www.littlecms.com",
+        "source": "https://github.com/mm2/Little-CMS/tree/lcms2.17",
+        "texts": [("MIT licence", "https://raw.githubusercontent.com/mm2/Little-CMS/lcms2.17/LICENSE")],
+    },
+    "Libdav1d": {
+        "name": "dav1d",
+        "release": "libdav1d-build/1.5.3",
+        "version": "1.5.3",
+        "licence": "BSD-2-Clause",
+        "homepage": "https://code.videolan.org/videolan/dav1d",
+        "source": "https://code.videolan.org/videolan/dav1d/-/tree/1.5.3",
+        "texts": [("BSD 2-clause licence", "https://code.videolan.org/videolan/dav1d/-/raw/1.5.3/COPYING")],
+    },
+    "Libuavs3d": {
+        "name": "uavs3d",
+        "release": "libuavs3d-build/1.2.1-fix",
+        "version": "1.2",
+        "licence": "BSD-3-Clause",
+        "homepage": "https://github.com/uavs3/uavs3d",
+        "source": "https://github.com/uavs3/uavs3d",
+        "note": "Built from the project's master branch as it was when the build was made.",
+        "texts": [("BSD 3-clause licence", "https://raw.githubusercontent.com/uavs3/uavs3d/master/COPYING")],
+    },
+    "Libbluray": {
+        "name": "libbluray",
+        "release": "libbluray-build/1.4.0",
+        "version": "1.4.0",
+        "licence": "LGPL-2.1-or-later",
+        "homepage": "https://code.videolan.org/videolan/libbluray",
+        "source": "https://code.videolan.org/videolan/libbluray/-/tree/1.4.0",
+        "texts": [("GNU Lesser General Public License 2.1", "https://code.videolan.org/videolan/libbluray/-/raw/1.4.0/COPYING")],
+    },
+    "Libuchardet": {
+        "name": "uchardet",
+        "release": "libuchardet-build/0.0.8",
+        "version": "0.0.8",
+        "licence": "MPL-1.1 OR GPL-2.0-or-later OR LGPL-2.1-or-later",
+        "homepage": "https://www.freedesktop.org/wiki/Software/uchardet/",
+        "source": "https://gitlab.freedesktop.org/uchardet/uchardet/-/tree/v0.0.8",
+        "texts": [("Mozilla Public License 1.1", "https://gitlab.freedesktop.org/uchardet/uchardet/-/raw/v0.0.8/COPYING")],
+    },
+    "Libluajit": {
+        "name": "LuaJIT",
+        "release": "libluajit-build/2.1.0-fix",
+        "version": "2.1",
+        "licence": "MIT",
+        "platforms": ["macOS"],
+        "homepage": "https://luajit.org",
+        "source": "https://github.com/LuaJIT/LuaJIT/tree/v2.1",
+        "texts": [("LuaJIT's licence", "https://raw.githubusercontent.com/LuaJIT/LuaJIT/v2.1/COPYRIGHT")],
+    },
+    "OpenSSL": {
+        "name": "OpenSSL",
+        "release": "openssl-build/3.3.5",
+        "version": "3.3.5",
+        "licence": "Apache-2.0",
+        "homepage": "https://www.openssl.org",
+        "source": "https://github.com/openssl/openssl/tree/openssl-3.3.5",
+        "texts": [("Apache License 2.0", "https://raw.githubusercontent.com/openssl/openssl/openssl-3.3.5/LICENSE.txt")],
+    },
+    "gnutls": {
+        "name": "GnuTLS",
+        "release": "gnutls-build/3.8.11",
+        "version": "3.8.11",
+        "licence": "LGPL-2.1-or-later",
+        "homepage": "https://www.gnutls.org",
+        "source": "https://gitlab.com/gnutls/gnutls/-/tree/3.8.11",
+        "texts": [("GNU Lesser General Public License 2.1", "https://gitlab.com/gnutls/gnutls/-/raw/3.8.11/COPYING.LESSERv2")],
+    },
+    "Nettle": {
+        "name": "Nettle",
+        "release": "gnutls-build/3.8.11",
+        "version": "3.10",
+        "licence": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+        "homepage": "https://www.lysator.liu.se/~nisse/nettle/",
+        "source": "https://git.lysator.liu.se/nettle/nettle/-/tree/nettle_3.10_release_20240616",
+        "note": "libnettle and libhogweed, used here under the LGPL.",
+        "texts": [("GNU Lesser General Public License 3.0", LGPL3), ("GNU General Public License 3.0", GPL3)],
+    },
+    "gmp": {
+        "name": "GMP",
+        "release": "gnutls-build/3.8.11",
+        "version": "6.2.1",
+        "licence": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+        "homepage": "https://gmplib.org",
+        "source": "https://gmplib.org/download/gmp/gmp-6.2.1.tar.xz",
+        "note": "Used here under the LGPL.",
+        "texts": [("GNU Lesser General Public License 3.0", LGPL3), ("GNU General Public License 3.0", GPL3)],
+    },
+}
+
+# Binary targets that are one library in several pieces.
+SAME_LIBRARY = {
+    "Libavcodec": "FFmpeg", "Libavdevice": "FFmpeg", "Libavfilter": "FFmpeg", "Libavformat": "FFmpeg",
+    "Libavutil": "FFmpeg", "Libswresample": "FFmpeg", "Libswscale": "FFmpeg",
+    "Libssl": "OpenSSL", "Libcrypto": "OpenSSL",
+    "nettle": "Nettle", "hogweed": "Nettle",
+}
+
+# The order the app lists mpv's libraries in: the ones a person has heard of
+# first. Anything not named here follows, by name.
+ORDER = ["Libmpv", "FFmpeg", "Libass"]
+
+
+def fail(message):
+    sys.exit(f"update-licences: {message}")
+
+
+def pins():
+    """The pins of every Package.resolved, by package."""
+    result = {}
+    for package, path in RESOLVED.items():
+        found = json.loads(path.read_text())["pins"]
+        result[package] = sorted(
+            (
+                {
+                    "identity": pin["identity"],
+                    "location": pin["location"],
+                    "version": pin["state"].get("version") or pin["state"]["revision"][:12],
+                    "revision": pin["state"]["revision"],
+                }
+                for pin in found
+            ),
+            key=lambda pin: pin["identity"],
+        )
+    return result
+
+
+def checkout(pin):
+    name = pin["location"].rstrip("/").removesuffix(".git").rsplit("/", 1)[-1].lower()
+    for folder in CHECKOUTS:
+        if folder.is_dir():
+            for candidate in folder.iterdir():
+                if candidate.name.lower() == name:
+                    return candidate
+    fail(
+        f"no checkout of {pin['identity']}. Build the app once (AGENTS.md), or run "
+        "`swift package resolve` in each package, and try again."
+    )
+
+
+def licence_named_by(text):
+    """The licence a licence file holds, from its opening lines."""
+    start = " ".join(text[:1500].split()).lower()
+    if "mozilla public license version 2.0" in start:
+        return "MPL-2.0", "Mozilla Public License 2.0"
+    if "apache license" in start and "version 2.0" in start:
+        return "Apache-2.0", "Apache License 2.0"
+    if "gnu lesser general public license" in start and "version 3" in start:
+        return "LGPL-3.0-or-later", "GNU Lesser General Public License 3.0"
+    if "gnu lesser general public license" in start and "version 2.1" in start:
+        return "LGPL-2.1-or-later", "GNU Lesser General Public License 2.1"
+    if "permission is hereby granted, free of charge" in start:
+        return "MIT", "MIT licence"
+    return None, None
+
+
+def download(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "update-licences"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            text = response.read().decode("utf-8", errors="replace")
+    except Exception as error:  # noqa: BLE001
+        fail(f"could not download {url}: {error}")
+    if "<html" in text[:500].lower():
+        fail(f"{url} is a web page, not a licence text")
+    return text
+
+
+class Texts:
+    """The licence texts, each written once however many libraries share it."""
+
+    def __init__(self):
+        self.files = {}
+        self.downloads = {}
+
+    def add(self, label, text, title=""):
+        text = text.replace("\r\n", "\n").replace("\f", "\n").strip() + "\n"
+        digest = hashlib.sha256(text.encode()).hexdigest()[:8]
+        # A text that is plainly a well-known licence is named after it, so
+        # that libraries with the very same text share one file.
+        # A project's notes about its licences are not such a text.
+        if "notes" not in title and "Notices" not in title:
+            label = licence_named_by(text)[0] or label
+        label = label.removesuffix("-or-later")
+        name = re.sub(r"[^A-Za-z0-9.]+", "-", label).strip("-") + f"-{digest}.txt"
+        self.files[name] = text
+        return name
+
+    def add_from(self, label, url, title=""):
+        if url not in self.downloads:
+            self.downloads[url] = download(url)
+        return self.add(label, self.downloads[url], title)
+
+
+def package_component(pin, texts):
+    identity = pin["identity"]
+    notes = PACKAGE_NOTES.get(identity, {})
+    folder = checkout(pin)
+    homepage = pin["location"].removesuffix(".git")
+    component = {
+        "id": identity,
+        "name": notes.get("name", folder.name),
+        "version": pin["version"],
+        "homepage": notes.get("homepage", homepage),
+        "source": notes.get("source", homepage + "/tree/{revision}").format(**pin),
+        "texts": [],
+    }
+    if identity in ENGINE_PACKAGES:
+        component["engine"] = ENGINE_PACKAGES[identity]
+    if "note" in notes:
+        component["note"] = notes["note"]
+
+    licence_files = sorted(
+        path for path in folder.iterdir()
+        if path.is_file() and re.match(r"(?i)^(licen[cs]e|copying)(\.|$)", path.name)
+    )
+    if not licence_files:
+        fail(f"{identity} has no licence file in {folder}")
+    found = None
+    for path in licence_files:
+        text = path.read_text(errors="replace")
+        licence, title = licence_named_by(text)
+        if licence is None:
+            fail(f"cannot tell which licence {path} is; teach licence_named_by() about it")
+        found = found or licence
+        if "texts" not in notes:
+            component["texts"].append({"title": title, "file": texts.add(licence, text)})
+    component["licence"] = notes.get("licence", found)
+    for title, url in notes.get("texts", []):
+        component["texts"].append({"title": title, "file": texts.add_from(STANDARD.get(url, identity), url, title)})
+    for path in sorted(folder.glob("NOTICE*")):
+        component["texts"].append(
+            {"title": "Notices", "file": texts.add(f"{identity}-notice", path.read_text(errors="replace"), "Notices")}
+        )
+    return component
+
+
+def mpvkit_libraries(pin, texts):
+    """The libraries in the binaries that MPVKit's `MPVKit` product links."""
+    manifest = (checkout(pin) / "Package.swift").read_text()
+
+    def dependencies(target):
+        body = re.search(r'\.target\(\s*name: "' + re.escape(target) + r'",\s*dependencies: \[(.*?)\],\s*path:', manifest, re.S)
+        if not body:
+            fail(f"cannot find the target {target} in MPVKit's Package.swift")
+        return re.findall(r'"([^"]+)"', re.sub(r"\.when\([^)]*\)", "", body.group(1)))
+
+    product = re.search(r'\.library\(\s*name: "MPVKit",\s*targets: \["([^"]+)"\]', manifest)
+    if not product:
+        fail("cannot find the MPVKit product in MPVKit's Package.swift")
+    binaries, queue = [], [product.group(1)]
+    while queue:
+        for name in dependencies(queue.pop(0)):
+            if name.startswith("_"):
+                queue.append(name)
+            elif name not in binaries:
+                binaries.append(name)
+
+    releases = {
+        name: f"{repository}/{tag}"
+        for name, repository, tag in re.findall(
+            r'\.binaryTarget\(\s*name: "([^"]+)",\s*url: "https://github\.com/mpvkit/([^"]+?)/releases/download/([^"/]+)/',
+            manifest,
+        )
+    }
+
+    keys = []
+    for binary in binaries:
+        key = SAME_LIBRARY.get(binary, binary)
+        if key not in LIBRARIES:
+            fail(
+                f"MPVKit now links {binary}, which this script knows nothing about. Add it to LIBRARIES "
+                "(or SAME_LIBRARY) with its licence, version and source."
+            )
+        release = releases.get(binary)
+        if release != LIBRARIES[key]["release"]:
+            fail(
+                f"{binary} now comes from the build {release}, and LIBRARIES describes {LIBRARIES[key]['release']}. "
+                f"Look up what that build is made from, then update the entry for {key}."
+            )
+        if key not in keys:
+            keys.append(key)
+    keys.sort(key=lambda key: (ORDER.index(key) if key in ORDER else len(ORDER), LIBRARIES[key]["name"].lower()))
+
+    components = []
+    for key in keys:
+        entry = LIBRARIES[key]
+        repository, tag = entry["release"].split("/", 1)
+        component = {
+            "id": "mpv-" + key.lower(),
+            "name": entry["name"],
+            "version": entry["version"],
+            "licence": entry["licence"],
+            "engine": "mpv",
+            "homepage": entry["homepage"],
+            "source": entry["source"],
+            "build": f"https://github.com/mpvkit/{repository}/tree/{tag}",
+            "texts": [
+                {"title": title, "file": texts.add_from(STANDARD.get(url, key), url, title)} for title, url in entry["texts"]
+            ],
+        }
+        for optional in ("note", "platforms"):
+            if optional in entry:
+                component[optional] = entry[optional]
+        components.append(component)
+    return components
+
+
+def write():
+    texts = Texts()
+    components = []
+    seen = set()
+    for package in ("PotluckCore", "PlayerKit"):
+        for pin in pins()[package]:
+            if pin["identity"] in seen:
+                continue
+            seen.add(pin["identity"])
+            components.append(package_component(pin, texts))
+            if pin["identity"] == "mpvkit":
+                components += mpvkit_libraries(pin, texts)
+
+    app_text = (ROOT / "LICENSE").read_text()
+    licence, title = licence_named_by(app_text)
+    if licence != "MPL-2.0":
+        fail("LICENSE at the top of the repository is no longer the MPL 2.0")
+    result = {
+        "comment": "Written by scripts/update-licences. Do not edit by hand.",
+        "pins": pins(),
+        "app": {
+            "licence": licence,
+            "source": APP_SOURCE,
+            "texts": [{"title": title, "file": texts.add(licence, app_text)}],
+        },
+        "components": components,
+    }
+
+    folder = OUTPUT / "texts"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("*.txt"):
+        if old.name not in texts.files:
+            old.unlink()
+    for name, text in texts.files.items():
+        (folder / name).write_text(text)
+    (OUTPUT / "licences.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+    print(f"{len(components)} libraries and {len(texts.files)} licence texts written to {OUTPUT.relative_to(ROOT)}")
+
+
+def check():
+    path = OUTPUT / "licences.json"
+    if not path.exists():
+        fail(f"{path.relative_to(ROOT)} is missing. Run scripts/update-licences.")
+    saved = json.loads(path.read_text())
+    problems = []
+    if saved.get("pins") != pins():
+        problems.append("the packages have changed since the list of licences was written")
+    listed = {component["id"] for component in saved["components"]}
+    for package in pins().values():
+        for pin in package:
+            if pin["identity"] not in listed:
+                problems.append(f"{pin['identity']} is not in the list")
+    for component in [saved["app"], *saved["components"]]:
+        if not component["texts"]:
+            problems.append(f"{component.get('id', 'the app')} has no licence text")
+        for text in component["texts"]:
+            if not (OUTPUT / "texts" / text["file"]).is_file():
+                problems.append(f"the licence text {text['file']} is missing")
+    if problems:
+        fail("; ".join(problems) + ". Run scripts/update-licences and commit what it writes.")
+    print(f"The list of licences matches the packages ({len(saved['components'])} libraries).")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Writes or checks the list of licences the app shows.")
+    parser.add_argument("--check", action="store_true", help="only check that the committed list matches the packages")
+    arguments = parser.parse_args()
+    check() if arguments.check else write()

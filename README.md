@@ -18,8 +18,8 @@ are empty.
 | `Packages/PotluckCore/` | Swift package with no interface code: `Remotes`, `HealthChecks`, `CatalogCache`, `Merging`, `WatchHistory`. Uses [jellyfin-sdk-swift](https://github.com/jellyfin/jellyfin-sdk-swift). |
 | `Packages/PlayerKit/` | Swift package with the small `Player` interface and the two playback engines behind it, VLC and mpv. See [docs/player-engines.md](docs/player-engines.md). |
 | `dev/` | Two Jellyfin servers in Docker with free sample films. See [dev/README.md](dev/README.md). |
-| `scripts/` | Repository checks, and `compare-engines`, which plays the dev servers' films on each engine. |
-| `docs/` | Write-ups: the comparison of the playback engines. |
+| `scripts/` | Repository checks; `update-licences`, which writes the licences the app shows; `make-placeholder-icon`; and `compare-engines`, which plays the dev servers' films on each engine. |
+| `docs/` | Write-ups: the comparison of the playback engines, and [releasing to TestFlight](docs/release.md). |
 
 ## Requirements
 

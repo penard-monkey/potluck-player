@@ -17,7 +17,8 @@ import Merging
 /// - `POTLUCK_REMOTES`: remotes to sign in to when missing, as
 ///   `host:port:name:password` joined by `;`. For the dev servers' throwaway
 ///   accounts; a real password does not belong in a shell history.
-/// - `POTLUCK_SCREEN=servers`: open the servers screen.
+/// - `POTLUCK_SCREEN=servers`: open the servers screen. `=about` opens About &
+///   Licences (on the Mac, the sheet the app menu opens).
 /// - `POTLUCK_IMPORT=1`: import watch history again from every remote.
 /// - `POTLUCK_OPEN`: open the first title whose name contains this.
 /// - `POTLUCK_AUTOPLAY=1`: with `POTLUCK_OPEN`, play it once it is playable.
@@ -50,6 +51,12 @@ extension AppModel {
         }
 
         if environment["POTLUCK_SCREEN"] == "servers" { showsServers = true }
+        if environment["POTLUCK_SCREEN"] == "about" {
+            showsAbout = true
+            #if !os(macOS)
+            showsServers = true
+            #endif
+        }
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
 
         guard let wanted = environment["POTLUCK_OPEN"] else { return }

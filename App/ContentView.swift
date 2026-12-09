@@ -25,6 +25,9 @@ struct ContentView: View {
                     }
             }
             .sheet(isPresented: $app.showsServers) { ServersScreen() }
+            #if os(macOS)
+            .sheet(isPresented: $app.showsAbout) { AboutSheet() }
+            #endif
 
             if let playback = app.playback {
                 PlayerScreen(playback: playback)
