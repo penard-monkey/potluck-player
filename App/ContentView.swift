@@ -21,6 +21,8 @@ struct ContentView: View {
                         switch route {
                         case let .title(id):
                             TitleDetailScreen(id: id)
+                        case let .show(id):
+                            ShowDetailScreen(id: id)
                                     }
                     }
             }

@@ -336,6 +336,34 @@ extension Fixtures {
         #expect(entry.episode(after: number(0, 1)) == nil)
         #expect(entry.regularEpisodes.allSatisfy { !$0.episode.isSpecial })
     }
+
+    @Test func playingOnStepsOverEpisodesWithNoCopyOnline() throws {
+        // Episode 1 is on a; 2 on a and b; 3 and season 2 on b only.
+        let all = F.entry(catalogs, health: [F.a: F.online(20), F.b: F.online(30)])
+        #expect(all.playableEpisode(after: number(1, 1)).next?.episode.number == number(1, 2))
+        #expect(all.playableEpisode(after: number(1, 1)).skipped.isEmpty)
+
+        // With a away, episode 1 is gone and nothing else changes.
+        let more = [
+            F.catalog(F.a, shows: [F.show(F.a, "a1", tmdb: "1001", episodes: [1, 2, 3, 5])]),
+            F.catalog(F.b, shows: [F.show(F.b, "b1", tmdb: "1001", episodes: [1, 4, 6])]),
+        ]
+        let withoutB = F.entry(more, health: [F.a: F.online(20), F.b: .offline(lastSeen: nil)])
+        let afterThree = withoutB.playableEpisode(after: number(1, 3))
+        #expect(afterThree.next?.episode.number == number(1, 5))
+        #expect(afterThree.skipped.map(\.episode.number) == [number(1, 4)])
+
+        // Nothing online follows: everything after is named, and none is next.
+        let afterFive = withoutB.playableEpisode(after: number(1, 5))
+        #expect(afterFive.next == nil)
+        #expect(afterFive.skipped.map(\.episode.number) == [number(1, 6)])
+
+        // After the last episode and after a special there is nothing at all.
+        #expect(withoutB.playableEpisode(after: number(1, 6)).next == nil)
+        #expect(withoutB.playableEpisode(after: number(1, 6)).skipped.isEmpty)
+        #expect(all.playableEpisode(after: number(0, 1)).next == nil)
+        #expect(all.playableEpisode(after: number(0, 1)).skipped.isEmpty)
+    }
 }
 
 @Suite struct ShowCatalogTests {

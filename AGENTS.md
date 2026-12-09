@@ -84,13 +84,15 @@ playback engines make this a condition of giving the app to anyone.
   `com.penard.potluckplayer`; iCloud (CloudKit) and Keychain sharing are on in
   `App/PotluckPlayer.entitlements`.
   - `App/Model/`: `AppModel` wires the core together and holds what the
-    screens show; `LoginStorage` picks the Keychain or, in a debug build
+    screens show (`Shows.swift` has its part for shows and the "Continue
+    Watching" row); `LoginStorage` picks the Keychain or, in a debug build
     without entitlements, a file; `PosterLoader` keeps posters on the device.
   - `App/Playback/`: `PlaybackModel` plays the nearest copy and carries on
     from another when it fails; `Engine.swift` is where the app's screens get
     a player and its picture, on the engine chosen in the servers screen
     (`EngineSetting`, mpv unless changed).
-  - `App/Screens/`: the grid, a title's page, the servers screen, the player,
+  - `App/Screens/`: the grid of films or shows, a film's page, a show's page
+    with its seasons and episodes, the servers screen, the player,
     About & Licences. Screens say "server" where the code says "remote".
   - `App/Assets.xcassets`: the app icon, a placeholder drawn by
     `scripts/make-placeholder-icon`. `App/PrivacyInfo.xcprivacy`: the privacy
@@ -202,6 +204,13 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   --stdout /tmp/potluck.log '.build/xcode/Build/Products/Debug/Potluck Player.app'
 ```
 
+- `POTLUCK_SECTION=shows` shows the grid of shows. `POTLUCK_OPEN_SHOW='<part
+  of a show's name>'` opens its page; with `POTLUCK_AUTOPLAY=1` and
+  `POTLUCK_EPISODE=s1e3` it plays that episode. `POTLUCK_START=-20` starts 20
+  seconds before the end, which reaches the countdown into the next episode.
+  Servers a and b have no shows: use the servers on the virtual machine,
+  through `dev/vm-servers tunnel`, and keep their titles out of the
+  repository.
 - `POTLUCK_SCREEN=about` opens About & Licences, and `=servers` the servers
   screen.
 - The app's log goes to standard output in a debug build, and always to the
@@ -325,7 +334,9 @@ Keep to it when changing history:
 
 ## Shows
 
-The core knows shows as well as films; the app's screens for them come later.
+The core knows shows as well as films, and the app shows them beside films:
+the grid's Films / Shows switch, a show's page (`ShowDetailScreen`), and the
+same player.
 Films' types and behaviour are unchanged, and shows sit beside them:
 `RemoteCatalog.shows`, `ShowMerger`, `MergedLibrary.shows()`, and history
 under the same `WatchEntry` and `WatchHistoryStore`.
@@ -356,6 +367,23 @@ under the same `WatchEntry` and `WatchHistoryStore`.
 - **Importing** covers episodes too. A remote's films and episodes are noted
   apart (`import:<remote>` and `import:shows:<remote>`), so a remote imported
   before the app knew shows gets its episodes imported once.
+
+In the app:
+
+- **One `PlaybackModel` plays a film or an episode** (`PlaybackModel.Item`),
+  with the same failover. Do not add a second player for episodes.
+- **When an episode ends, the next one starts after a countdown**
+  (`PlaybackModel.Ending`, ten seconds, can be cancelled). The next one is
+  `ShowEntry.playableEpisode(after:)`: an episode with no copy online is
+  stepped over and the card says so; when none that follows can be played,
+  the player says that and stops. After a file of several episodes, the next
+  is the one after the last in the file.
+- **"Continue Watching"** (`AppModel.continueWatching`) is the next episode
+  of every started show (`NextEpisode`, from the app's history) and films
+  stopped partway through, most recently watched first.
+- A season with nothing online and an episode with no copy online are greyed
+  out with the reason; marking watched works on an episode, a season or the
+  whole show, and never writes to a server.
 
 ## Dev servers
 

@@ -38,6 +38,10 @@ struct PlayerScreen: View {
                 controls.transition(.opacity)
             }
 
+            if let ending = playback.ending {
+                endingCard(ending)
+            }
+
             if let notice = playback.notice {
                 VStack {
                     Label(notice, systemImage: "arrow.triangle.swap")
@@ -106,6 +110,56 @@ struct PlayerScreen: View {
         .padding()
     }
 
+    // MARK: When an episode ends
+
+    @ViewBuilder
+    private func endingCard(_ ending: PlaybackModel.Ending) -> some View {
+        switch ending {
+        case let .next(episode, note, secondsLeft):
+            VStack(spacing: 12) {
+                Text("Up Next")
+                    .font(.caption.weight(.semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.secondary)
+                PosterImage(
+                    title: episode.episode.title, systemImage: "tv", aspectRatio: 16 / 9,
+                    sources: app.imageSources(for: episode)
+                )
+                .frame(width: 240)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Text(episode.episode.label)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                if let note {
+                    Label(note, systemImage: "wifi.slash")
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                }
+                Text(secondsLeft == 1 ? "Starts in 1 second" : "Starts in \(secondsLeft) seconds")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button("Cancel") { app.closePlayback() }
+                        .buttonStyle(.bordered)
+                    Button("Play Now") { playback.playNext() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+                .controlSize(.large)
+            }
+            .foregroundStyle(.white)
+            .padding(24)
+            .frame(maxWidth: 420)
+            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+            .padding()
+        case let .unavailable(text):
+            message(text, systemImage: "wifi.slash") {
+                Button("Close") { app.closePlayback() }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
     // MARK: Controls
 
     private var controls: some View {
@@ -123,10 +177,15 @@ struct PlayerScreen: View {
                 .accessibilityLabel("Close")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(playback.movie.title)
+                    Text(playback.title)
                         .font(.headline)
                         .lineLimit(1)
-                    if !playback.serverName.isEmpty {
+                    if let detail = playback.detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                    }
+                    if !playback.serverName.isEmpty, playback.ending == nil {
                         Text("From \(playback.serverName)")
                             .font(.caption)
                             .foregroundStyle(.secondary)

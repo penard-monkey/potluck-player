@@ -127,6 +127,18 @@ public struct ShowEntry: Identifiable, Sendable, Equatable {
         return regularEpisodes.first { ($0.episode.number ?? number) > number }
     }
 
+    /// The episode to play on with when `number` ends: the first one after
+    /// it with a copy online. `skipped` holds the episodes stepped over on
+    /// the way because none of their remotes is online, in order; with no
+    /// `next`, they are everything that follows and none can be played.
+    /// Both are empty after the last episode and after a special.
+    public func playableEpisode(after number: EpisodeNumber) -> (next: EpisodeEntry?, skipped: [EpisodeEntry]) {
+        guard !number.isSpecial else { return (nil, []) }
+        let following = regularEpisodes.filter { ($0.episode.number ?? number) > number }
+        guard let index = following.firstIndex(where: \.isPlayable) else { return (nil, following) }
+        return (following[index], Array(following[..<index]))
+    }
+
     public init(show: MergedShow, health: HealthSnapshot) {
         self.show = show
         self.seasons = show.seasons.map { season in

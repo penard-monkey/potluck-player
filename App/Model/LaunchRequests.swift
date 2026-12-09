@@ -5,8 +5,10 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 #if DEBUG
+import CatalogCache
 import Foundation
 import Merging
+import WatchHistory
 
 /// Things a debug build does at launch when asked through its environment,
 /// so the app can be driven from a terminal for pictures and checks. With
@@ -25,6 +27,16 @@ import Merging
 ///   `POTLUCK_START` gives the second to start from, in place of the saved
 ///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
 ///   seconds, to reach past what the engine has buffered.
+/// - `POTLUCK_SECTION=shows`: show the grid of shows (`=films` for films).
+/// - `POTLUCK_OPEN_SHOW`: open the first show whose name contains this.
+///   `POTLUCK_EPISODE=s1e3` names an episode of it, and with
+///   `POTLUCK_AUTOPLAY=1` that episode is played once it is playable (with no
+///   `POTLUCK_EPISODE`, the one the show's page would play). `POTLUCK_START`
+///   and `POTLUCK_SEEK` work as for a film; a negative `POTLUCK_START` counts
+///   back from the end (`-20` starts 20 seconds before it), to reach the
+///   countdown into the next episode quickly.
+/// - `POTLUCK_WATCHED=s1e1,s1e2`: with `POTLUCK_OPEN_SHOW`, mark these
+///   episodes of it watched first, for pictures of a show partly watched.
 extension AppModel {
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
@@ -58,6 +70,13 @@ extension AppModel {
             #endif
         }
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
+        if let wanted = environment["POTLUCK_SECTION"], let section = LibrarySection(rawValue: wanted.capitalized) {
+            self.section = section
+        }
+        if let wanted = environment["POTLUCK_OPEN_SHOW"] {
+            await openShow(named: wanted, environment: environment)
+            return
+        }
 
         guard let wanted = environment["POTLUCK_OPEN"] else { return }
         let autoplay = environment["POTLUCK_AUTOPLAY"] != nil
@@ -77,18 +96,62 @@ extension AppModel {
                         try? await Task.sleep(for: .milliseconds(200))
                     }
                     play(entry)
-                    let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }
-                    if seek.count == 2 {
-                        try? await Task.sleep(for: .seconds(seek[0]))
-                        Log.playback("POTLUCK_SEEK: seeking to \(Duration.seconds(seek[1]).formattedAsTime)")
-                        playback?.seek(to: .seconds(seek[1]))
-                    }
+                    await seekIfAsked(environment)
                     return
                 }
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.app("POTLUCK_OPEN: no title containing \"\(wanted)\"")
+    }
+
+    private func seekIfAsked(_ environment: [String: String]) async {
+        let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }
+        guard seek.count == 2 else { return }
+        try? await Task.sleep(for: .seconds(seek[0]))
+        Log.playback("POTLUCK_SEEK: seeking to \(Duration.seconds(seek[1]).formattedAsTime)")
+        playback?.seek(to: .seconds(seek[1]))
+    }
+
+    private func openShow(named wanted: String, environment: [String: String]) async {
+        let autoplay = environment["POTLUCK_AUTOPLAY"] != nil
+        let number = environment["POTLUCK_EPISODE"].flatMap { EpisodeNumber($0.lowercased()) }
+        if environment["POTLUCK_EPISODE"] != nil, number == nil {
+            Log.app("POTLUCK_EPISODE: cannot read it (want s1e3)")
+        }
+        var opened = false
+        // Wait for the show to be listed, then (to play) for the episode to
+        // be playable.
+        for _ in 0 ..< 120 {
+            if let show = showEntries.first(where: { $0.show.title.localizedCaseInsensitiveContains(wanted) }) {
+                if !opened {
+                    section = .shows
+                    path = [.show(show.id)]
+                    opened = true
+                    let watched = (environment["POTLUCK_WATCHED"] ?? "").split(separator: ",")
+                        .compactMap { EpisodeNumber($0.lowercased()) }
+                        .compactMap { show.episode($0)?.id }
+                    if !watched.isEmpty {
+                        await history.setPlayed(true, for: watched)
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                }
+                if !autoplay { return }
+                let episode = number.map { show.episode($0) } ?? nextEpisode(in: show)?.episode
+                if let episode, episode.isPlayable {
+                    var start = environment["POTLUCK_START"].flatMap(Double.init)
+                    if let asked = start, asked < 0 {
+                        let length = episode.nearestCopy?.runtime ?? episode.episode.runtime
+                        start = max(0, (length ?? 0) + asked)
+                    }
+                    play(episode, of: show, startAt: start)
+                    await seekIfAsked(environment)
+                    return
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        Log.app("POTLUCK_OPEN_SHOW: no show containing \"\(wanted)\", or its episode is not playable")
     }
 }
 #endif

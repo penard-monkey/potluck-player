@@ -30,4 +30,23 @@ import Testing
         let elsewhere = MovieCopy(remoteID: Fixtures.b, itemID: "abc", title: "Big Buck Bunny", posterTag: "tag1")
         #expect(elsewhere.posterURL(on: remote) == nil)
     }
+
+    @Test func showsAndEpisodesHaveImageAddressesToo() throws {
+        let show = ShowCopy(remoteID: remote.id, itemID: "series", title: "A Show", posterTag: "tag2")
+        #expect(
+            show.posterURL(on: remote)?.absoluteString
+                == "http://192.0.2.7:8196/Items/series/Images/Primary?tag=tag2&quality=90"
+        )
+        let episode = EpisodeCopy(
+            remoteID: remote.id, itemID: "ep", title: "Pilot", season: 1, episode: 1, imageTag: "tag3"
+        )
+        #expect(
+            episode.imageURL(on: remote, maxHeight: 200)?.absoluteString
+                == "http://192.0.2.7:8196/Items/ep/Images/Primary?tag=tag3&quality=90&maxHeight=200"
+        )
+        let bare = EpisodeCopy(remoteID: remote.id, itemID: "ep", title: "Pilot", season: 1, episode: 1)
+        #expect(bare.imageURL(on: remote) == nil)
+        let elsewhere = ShowCopy(remoteID: Fixtures.b, itemID: "series", title: "A Show", posterTag: "tag2")
+        #expect(elsewhere.posterURL(on: remote) == nil)
+    }
 }

@@ -60,7 +60,7 @@ struct TitleDetailScreen: View {
     }
 
     private func poster(_ entry: LibraryEntry) -> some View {
-        PosterImage(entry: entry)
+        PosterImage(title: entry.movie.title, sources: app.posterSources(for: entry))
             .saturation(entry.isPlayable ? 1 : 0)
             .opacity(entry.isPlayable ? 1 : 0.5)
             .clipShape(RoundedRectangle(cornerRadius: 10))

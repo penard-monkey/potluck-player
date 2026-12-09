@@ -13,12 +13,16 @@ import PlayerKit
 import Remotes
 import WatchHistory
 
-/// One playback of a title, from pressing play to closing the player.
+/// One playback of a film or of an episode, from pressing play to closing
+/// the player.
 ///
 /// It plays the nearest online copy and, when that copy fails, carries on
 /// from the same position on the next one. Each copy played gets its own
 /// `PlaybackSession`, which saves the position in the app's history and
 /// tells that copy's server the stream is in use.
+///
+/// When an episode ends, the next one is offered with a countdown
+/// (`ending`); the app then starts a new playback for it.
 @MainActor
 @Observable
 final class PlaybackModel: Identifiable {
@@ -34,7 +38,29 @@ final class PlaybackModel: Identifiable {
         case ended
     }
 
-    let movie: MergedMovie
+    /// What is played.
+    enum Item {
+        case film(LibraryEntry)
+        case episode(EpisodeEntry, of: ShowEntry)
+    }
+
+    /// What is offered when an episode has played to its end.
+    enum Ending: Equatable {
+        /// The episode that starts when the countdown runs out. `note` says
+        /// which episodes were stepped over, when any were.
+        case next(EpisodeEntry, note: String?, secondsLeft: Int)
+        /// There are more episodes, and none can be played now.
+        case unavailable(String)
+    }
+
+    /// How long the next episode waits before it starts by itself.
+    static let countdown = 10
+
+    let item: Item
+    /// The film's name, or the show's.
+    let title: String
+    /// For an episode, its number and name.
+    let detail: String?
     let player: any Player
 
     private(set) var phase: Phase = .loading
@@ -47,10 +73,12 @@ final class PlaybackModel: Identifiable {
     private(set) var notice: String?
     /// The subtitles in the stream that is playing.
     private(set) var subtitleTracks: [PlayerTrack] = []
+    /// Set once an episode has ended and another one follows it.
+    private(set) var ending: Ending?
 
     @ObservationIgnored private let app: AppModel
-    @ObservationIgnored private let firstCopy: MovieCopy?
-    @ObservationIgnored private var copy: MovieCopy?
+    @ObservationIgnored private let firstCopy: Copy?
+    @ObservationIgnored private var copy: Copy?
     @ObservationIgnored private var session: PlaybackSession?
     /// Copies whose server dropped during this playback. They are tried
     /// again when nothing else is left, since servers come back.
@@ -61,13 +89,26 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var isChangingCopy = false
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private let screen = ScreenAwake()
 
-    init(entry: LibraryEntry, startAt: Duration, player: any Player, app: AppModel) {
-        movie = entry.movie
-        firstCopy = entry.nearestCopy
+    init(item: Item, startAt: Duration, player: any Player, app: AppModel) {
+        self.item = item
+        switch item {
+        case let .film(entry):
+            title = entry.movie.title
+            detail = nil
+            firstCopy = entry.nearestCopy.map(Copy.film)
+            duration = entry.movie.runtime.map { .seconds($0) }
+        case let .episode(entry, show):
+            title = show.show.title
+            detail = entry.episode.label
+            firstCopy = entry.nearestCopy.map(Copy.episode)
+            // The file's length, which for a file of several episodes is
+            // all of them.
+            duration = (entry.nearestCopy?.runtime ?? entry.episode.runtime).map { .seconds($0) }
+        }
         position = startAt
-        duration = entry.movie.runtime.map { .seconds($0) }
         self.app = app
         self.player = player
     }
@@ -105,6 +146,7 @@ final class PlaybackModel: Identifiable {
         for task in tasks { task.cancel() }
         tasks = []
         noticeTask?.cancel()
+        countdownTask?.cancel()
         screen.set(false)
         let last = player.position > .zero ? player.position : position
         player.stop()
@@ -112,20 +154,29 @@ final class PlaybackModel: Identifiable {
         session = nil
     }
 
-    private func start(_ copy: MovieCopy) async {
+    private func start(_ copy: Copy) async {
         guard let connection = try? await app.store.connection(for: copy.remoteID),
-              let url = connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.sources.first?.id)
+              let url = connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
         else {
             await copyFailed(.connectionLost, at: position)
             return
         }
         self.copy = copy
         serverName = app.serverName(copy.remoteID)
-        let session = PlaybackSession(movie: movie, copy: copy, connection: connection, history: app.history)
+        let session: PlaybackSession
+        switch (item, copy) {
+        case let (.episode(entry, _), .episode(file)):
+            session = PlaybackSession(episode: entry.episode, copy: file, connection: connection, history: app.history)
+        case let (.film(entry), .film(file)):
+            session = PlaybackSession(movie: entry.movie, copy: file, connection: connection, history: app.history)
+        default:
+            phase = .failed("This file could not be played.")
+            return
+        }
         self.session = session
         phase = .loading
         lastMovement = .now
-        Log.playback("Playing \"\(movie.title)\" from \(serverName) at \(position.formattedAsTime)")
+        Log.playback("Playing \"\(name)\" from \(serverName) at \(position.formattedAsTime)")
         player.play(url, from: position)
         let start = position
         Task { await session.started(at: start) }
@@ -193,12 +244,13 @@ final class PlaybackModel: Identifiable {
             Task { [session] in await session?.progressed(to: newPosition, isPaused: isPaused) }
 
         case .ended:
-            Log.playback("\"\(movie.title)\" played to the end")
+            guard phase != .ended else { return }
+            Log.playback("\"\(name)\" played to the end")
             phase = .ended
             // The very end counts as played whatever the catalog's length.
             await session?.stopped(at: duration ?? position)
-            await app.history.setPlayed(true, for: movie.id)
-            app.closePlayback()
+            await app.history.setPlayed(true, for: historyIDs)
+            if !offerNextEpisode() { app.closePlayback() }
 
         case let .failed(failure, failedAt):
             await copyFailed(failure, at: failedAt)
@@ -248,7 +300,7 @@ final class PlaybackModel: Identifiable {
         copy = nil
         phase = .loading
 
-        if let next = await app.library.nextCopy(for: movie.id, afterFailureOf: dropped.union(unplayable)) {
+        if let next = await nextCopy(afterFailureOf: dropped.union(unplayable)) {
             let to = app.serverName(next.remoteID)
             show(failure == .connectionLost
                 ? "\(from) stopped responding. Carrying on from \(to)."
@@ -276,11 +328,98 @@ final class PlaybackModel: Identifiable {
         guard case .waiting = phase, !isChangingCopy else { return }
         isChangingCopy = true
         defer { isChangingCopy = false }
-        guard let next = await app.library.nextCopy(for: movie.id, afterFailureOf: unplayable) else { return }
+        guard let next = await nextCopy(afterFailureOf: unplayable) else { return }
         guard case .waiting = phase else { return }
         dropped = []
         show("\(app.serverName(next.remoteID)) is back. Carrying on.")
         await start(next)
+    }
+
+    private func nextCopy(afterFailureOf failed: Set<CopyID>) async -> Copy? {
+        switch item {
+        case let .film(entry):
+            await app.library.nextCopy(for: entry.id, afterFailureOf: failed).map(Copy.film)
+        case let .episode(entry, show):
+            await app.library.nextCopy(for: entry.id, in: show.id, afterFailureOf: failed).map(Copy.episode)
+        }
+    }
+
+    // MARK: Playing on with the next episode
+
+    /// Starts the next episode now, without waiting for the countdown.
+    func playNext() {
+        guard case let .next(next, _, _) = ending, case let .episode(_, show) = item else { return }
+        countdownTask?.cancel()
+        Task {
+            // Looked up again: its server may have gone since the offer.
+            if let show = app.showEntry(for: show.id), let fresh = show.episode(for: next.id), fresh.isPlayable {
+                await app.playOn(from: self, with: fresh, of: show)
+            } else if !offerNextEpisode() {
+                app.closePlayback()
+            }
+        }
+    }
+
+    /// Offers the episode after the one that ended. False when nothing
+    /// follows it: a film, a special, or the show's last episode.
+    private func offerNextEpisode() -> Bool {
+        guard case let .episode(entry, show) = item, let number = lastNumberPlayed(of: entry) else { return false }
+        let followUp = app.followUp(to: number, in: show.id)
+        let skipped = followUp.skipped
+
+        guard let next = followUp.next else {
+            guard let first = skipped.first else { return false }
+            let reason = first.unavailableReason(serverName: app.serverName) ?? "no server holding it is online"
+            ending = .unavailable(skipped.count == 1
+                ? "The next episode, \(first.episode.shortLabel), cannot be played now: \(reason)."
+                : "The next \(skipped.count) episodes cannot be played now. No server holding them is online.")
+            Log.playback("Next episode \(first.episode.shortLabel) has no copy online; nothing to play on with")
+            return true
+        }
+
+        var note: String?
+        if let first = skipped.first, let last = skipped.last {
+            note = skipped.count == 1
+                ? "\(first.episode.shortLabel) is skipped: \(first.unavailableReason(serverName: app.serverName) ?? "not available")."
+                : "\(first.episode.shortLabel) to \(last.episode.shortLabel) are skipped: no server holding them is online."
+            Log.playback("Skipping \(skipped.count) unavailable: \(skipped.map(\.episode.shortLabel).joined(separator: ", "))")
+        }
+        Log.playback("Next episode \(next.episode.shortLabel) in \(Self.countdown) s")
+        ending = .next(next, note: note, secondsLeft: Self.countdown)
+        countdownTask?.cancel()
+        countdownTask = Task { [weak self] in
+            for left in (0 ..< Self.countdown).reversed() {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, case .next = self.ending else { return }
+                self.ending = .next(next, note: note, secondsLeft: left)
+            }
+            self?.playNext()
+        }
+        return true
+    }
+
+    /// The last episode in the file that was played: the episode itself, or
+    /// for a file holding several, the last of them.
+    private func lastNumberPlayed(of entry: EpisodeEntry) -> EpisodeNumber? {
+        guard let number = entry.episode.number else { return nil }
+        if case let .episode(file) = copy ?? firstCopy, let last = file.numbers.max() { return max(number, last) }
+        return number
+    }
+
+    /// Every history ID the file that was played counts for.
+    private var historyIDs: [MovieID] {
+        switch item {
+        case let .film(entry):
+            return [entry.id]
+        case let .episode(entry, _):
+            if case let .episode(file) = copy ?? firstCopy { return entry.episode.historyIDs(playing: file) }
+            return [entry.id]
+        }
+    }
+
+    /// The name for the log.
+    private var name: String {
+        detail.map { "\(title), \($0)" } ?? title
     }
 
     private func show(_ message: String) {
@@ -290,6 +429,31 @@ final class PlaybackModel: Identifiable {
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
             if !Task.isCancelled { self?.notice = nil }
+        }
+    }
+}
+
+extension PlaybackModel {
+    /// A film's file or an episode's, as the player needs it.
+    fileprivate enum Copy {
+        case film(MovieCopy)
+        case episode(EpisodeCopy)
+
+        var id: CopyID {
+            switch self {
+            case let .film(copy): copy.id
+            case let .episode(copy): copy.id
+            }
+        }
+
+        var remoteID: RemoteID { id.remoteID }
+        var itemID: String { id.itemID }
+
+        var mediaSourceID: String? {
+            switch self {
+            case let .film(copy): copy.sources.first?.id
+            case let .episode(copy): copy.sources.first?.id
+            }
         }
     }
 }
