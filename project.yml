@@ -33,6 +33,10 @@ packages:
     path: Packages/PotluckCore
   PlayerKit:
     path: Packages/PlayerKit
+  # The Send Feedback form, a copy of Orfis's Swift package
+  # (Packages/OrfisKit/VENDORED.md). The app target's only; never PotluckCore's.
+  OrfisKit:
+    path: Packages/OrfisKit
 
 targets:
   PotluckPlayer:
@@ -78,6 +82,7 @@ targets:
     dependencies:
       - package: PotluckCore
       - package: PlayerKit
+      - package: OrfisKit
     settings:
       base:
         PRODUCT_NAME: Potluck Player

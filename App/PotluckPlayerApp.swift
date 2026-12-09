@@ -10,6 +10,8 @@ import SwiftUI
 struct PotluckPlayerApp: App {
     @State private var app = AppModel()
 
+    init() { Feedback.start() }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG

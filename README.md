@@ -17,6 +17,7 @@ are empty.
 | `App/` | The SwiftUI app for macOS, iPadOS and iOS. |
 | `Packages/PotluckCore/` | Swift package with no interface code: `Remotes`, `HealthChecks`, `CatalogCache`, `Merging`, `WatchHistory`. Uses [jellyfin-sdk-swift](https://github.com/jellyfin/jellyfin-sdk-swift). |
 | `Packages/PlayerKit/` | Swift package with the small `Player` interface and the two playback engines behind it, VLC and mpv. See [docs/player-engines.md](docs/player-engines.md). |
+| `Packages/OrfisKit/` | The Send Feedback form, a copy of the MIT-licensed Swift package of Orfis, the service feedback is sent through. Not edited here: see `Packages/OrfisKit/VENDORED.md`. |
 | `dev/` | Two Jellyfin servers in Docker with free sample films. See [dev/README.md](dev/README.md). |
 | `scripts/` | Repository checks; `update-licences`, which writes the licences the app shows; `make-placeholder-icon`; and `compare-engines`, which plays the dev servers' films on each engine. |
 | `docs/` | Write-ups: the comparison of the playback engines, and [releasing to TestFlight](docs/release.md). |
@@ -65,6 +66,7 @@ The packages are tested from the command line, with no simulator:
 ```sh
 swift test --package-path Packages/PotluckCore
 swift test --package-path Packages/PlayerKit
+swift test --package-path Packages/OrfisKit
 ```
 
 ## CI
