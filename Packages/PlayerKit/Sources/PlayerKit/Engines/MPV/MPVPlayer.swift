@@ -26,6 +26,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     private var core: MPVCore?
     private var isLoaded = false
+    /// The stream's length as mpv gave it when the stream opened. By the
+    /// time a stream has ended mpv no longer answers for it.
+    private var loadedDuration: Double?
     /// Between asking for a load or a seek and its first frame, mpv already
     /// reports the new time. Those reports are held back, so a position
     /// event always means that playback has reached it.
@@ -62,6 +65,7 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         }
         self.position = position
         isLoaded = false
+        loadedDuration = nil
         isWaitingForFrame = true
         subtitleTracks = []
         recentLog = []
@@ -136,8 +140,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     private func handle(_ signal: MPVSignal) {
         switch signal {
-        case let .fileLoaded(subtitles):
+        case let .fileLoaded(subtitles, duration):
             isLoaded = true
+            loadedDuration = duration
             subtitleTracks = subtitles
 
         case .playbackRestart:
@@ -157,8 +162,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             isLoaded = false
             switch reason {
             case MPV_END_FILE_REASON_EOF:
-                // A stream that stops well short of its length was cut off.
-                if wasLoaded, let length = core?.double("duration"), position < .seconds(length - 10) {
+                // A stream that stops well short of its length was cut off:
+                // its server went away, and mpv calls that the end too.
+                if wasLoaded, let length = loadedDuration, position < .seconds(length - 10) {
                     continuation.yield(.failed(.connectionLost, position: position))
                 } else {
                     continuation.yield(.ended)

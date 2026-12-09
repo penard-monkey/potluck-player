@@ -5,8 +5,8 @@
 # Copyright (c) 2026 Potluck Player contributors
 
 # Checks every pull request to main and every push to main: licence headers
-# and the list of licences the app shows, the package tests, and an unsigned build of the app for the Mac and for an
-# iPad simulator.
+# and the list of licences the app shows, the package tests, and an unsigned build of the app for the Mac, for an
+# iPad simulator and for an Apple TV simulator.
 #
 # The repository is public, so nothing here uses secrets, signs anything or
 # uploads anything. The tests against the dev servers and the signed builds
@@ -95,9 +95,16 @@ jobs:
       matrix:
         include:
           - name: macOS
+            scheme: PotluckPlayer
             destination: platform=macOS,arch=arm64
           - name: iPad simulator
+            scheme: PotluckPlayer
             destination: platform=iOS Simulator,name=iPad (A16),OS=latest
+          # The Apple TV app, a target of its own. "generic" needs only the
+          # tvOS SDK that comes with Xcode, not a simulator to be installed.
+          - name: Apple TV simulator
+            scheme: PotluckPlayerTV
+            destination: generic/platform=tvOS Simulator
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,7 +121,7 @@ jobs:
       - name: Generate the Xcode project
         run: xcodegen generate
       # The packages Xcode downloads for the app, kept outside its build
-      # folder so that only they are cached. Both builds share one cache.
+      # folder so that only they are cached. The builds share one cache.
       - name: Cache Xcode's package downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -124,7 +131,7 @@ jobs:
       # This shows that the app compiles and links, not that it can be signed.
       - name: Build, unsigned
         run: |
-          xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+          xcodebuild -project PotluckPlayer.xcodeproj -scheme '${{ matrix.scheme }}' \
             -destination '${{ matrix.destination }}' \
             -derivedDataPath .build/xcode \
             -clonedSourcePackagesDirPath .build/xcode-packages \

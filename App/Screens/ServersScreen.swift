@@ -280,27 +280,8 @@ private struct SignInForm: View {
                 try await app.signIn(host: host, port: portNumber, username: username, password: password)
                 dismiss()
             } catch {
-                problem = Self.describe(error, address: "\(host):\(portNumber)")
+                problem = SignInProblem.describe(error, address: "\(host):\(portNumber)")
             }
-        }
-    }
-
-    private static func describe(_ error: any Error, address: String) -> String {
-        switch error {
-        case RemoteError.unauthorized:
-            "The server did not accept that name and password."
-        case RemoteError.unreachable:
-            "No answer from \(address). Check the address and port, and that the server is on."
-        case RemoteError.invalidAddress:
-            "That address cannot be used."
-        case let RemoteError.server(status):
-            "The server answered with an error (\(status))."
-        case RemoteError.invalidResponse:
-            "Something answered at \(address), but it does not look like a Jellyfin server."
-        case is KeychainCredentialStore.KeychainError:
-            "Signed in, but the login could not be saved to the Keychain."
-        default:
-            error.localizedDescription
         }
     }
 }

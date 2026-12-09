@@ -13,6 +13,7 @@ options:
   deploymentTarget:
     iOS: "18.0"
     macOS: "15.0"
+    tvOS: "18.0"
   createIntermediateGroups: true
   groupSortPosition: top
 
@@ -42,6 +43,8 @@ targets:
       - path: App
         excludes:
           - Resources/Licences
+          # The Apple TV's own screens: the PotluckPlayerTV target below.
+          - TV
       # The licences shown in About & Licences, written by
       # scripts/update-licences. Copied into the app as one folder.
       - path: App/Resources/Licences
@@ -51,7 +54,7 @@ targets:
     # merged with the INFOPLIST_KEY_ settings below.
     info:
       path: App/Info.plist
-      properties:
+      properties: &infoProperties
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Export compliance: the app has no encryption of its own design.
@@ -97,6 +100,74 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_PREVIEWS: YES
 
+  # The Apple TV app. A target of its own, so that nothing about it can
+  # change the iPad, iPhone and Mac app above; it has the same bundle ID, so
+  # one App Store Connect record can hold all of them. It shares the app's
+  # models and playback, and has its own screens in App/TV, driven by the
+  # remote's focus.
+  PotluckPlayerTV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: App
+        excludes:
+          - Resources/Licences
+          # The other platforms' entry point, window and screens.
+          - PotluckPlayerApp.swift
+          - ContentView.swift
+          - DebugSnapshot.swift
+          - Screens/LibraryScreen.swift
+          - Screens/TitleDetailScreen.swift
+          - Screens/ShowDetailScreen.swift
+          - Screens/PlayerScreen.swift
+          - Screens/ServersScreen.swift
+          - Screens/AboutScreen.swift
+          - Debug/DebugMenu.swift
+          - Debug/DevServers.swift
+          - Debug/EngineBenchmark.swift
+          - Debug/PlayerTestScreen.swift
+          - Assets.xcassets
+          - PotluckPlayer.entitlements
+          # The other app's generated Info.plist.
+          - Info.plist
+      - path: App/Resources/Licences
+        type: folder
+        buildPhase: resources
+    # Written to App/TV/Info.plist by `xcodegen generate` (not committed).
+    # The same keys as the app above: see the notes there.
+    info:
+      path: App/TV/Info.plist
+      properties: *infoProperties
+    dependencies:
+      - package: PotluckCore
+      - package: PlayerKit
+    settings:
+      base:
+        PRODUCT_NAME: Potluck Player
+        PRODUCT_MODULE_NAME: PotluckPlayer
+        PRODUCT_BUNDLE_IDENTIFIER: com.penard.potluckplayer
+        CODE_SIGN_ENTITLEMENTS: App/TV/PotluckPlayerTV.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Potluck Player
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
+        INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Potluck Player contributors. Free software under the Mozilla Public License 2.0."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "3"
+
+  # Presses the remote's buttons in an Apple TV simulator, for
+  # scripts/tv-remote. Built only when that script asks for it.
+  PotluckPlayerTVRemote:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources:
+      - path: dev/tv
+    dependencies:
+      - target: PotluckPlayerTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.penard.potluckplayer.tvremote
+        GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   PotluckPlayer:
     build:
@@ -104,5 +175,17 @@ schemes:
         PotluckPlayer: all
     run:
       config: Debug
+    archive:
+      config: Release
+  PotluckPlayerTV:
+    build:
+      targets:
+        PotluckPlayerTV: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - PotluckPlayerTVRemote
     archive:
       config: Release
