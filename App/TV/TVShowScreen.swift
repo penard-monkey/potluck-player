@@ -101,6 +101,8 @@ struct TVShowScreen: View {
                         systemImage: isWatched ? "circle" : "checkmark.circle"
                     )
                 }
+                FavouriteButton(isFavourite: app.isFavourite(show)) { app.setFavourite($0, for: show) }
+                    .labelStyle(.iconOnly)
             }
             .fixedSize()
             .focusSection()

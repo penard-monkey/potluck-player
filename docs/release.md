@@ -92,7 +92,8 @@ Builds started from Xcode use CloudKit's **development** environment.
 TestFlight and App Store builds use **production**, which starts empty and,
 unlike development, does not learn record types and fields from what the app
 saves. Until the schema is deployed, a TestFlight build cannot save watch
-history to iCloud: the servers screen shows "Failed" next to Watch history.
+history or favourites to iCloud: the servers screen shows "Failed" next to
+Watch history and favourites.
 
 1. Make sure development knows every field. Start the team-signed build from
    Xcode or the command line (AGENTS.md), play a film for a few seconds and
@@ -111,6 +112,15 @@ history to iCloud: the servers screen shows "Failed" next to Watch history.
    | `origin` | String |
 
    If `origin` is missing, repeat step 1 with a current build.
+
+   The record type `Favourite` must have exactly these fields (to make
+   development learn them, add a film to Favourites and remove it again in
+   the team-signed build, then press Sync Now):
+
+   | Field | Type |
+   | --- | --- |
+   | `isFavourite` | Int(64) |
+   | `updatedAt` | Date/Time |
 3. Press **Deploy Schema Changes…** and confirm.
 
 Things to know:
@@ -120,8 +130,9 @@ Things to know:
 - No indexes are needed: the app reads changes to its zone and never runs a
   query. (To browse records in the console, add a Queryable index on
   `recordName`.)
-- The zone `WatchHistory` is not part of the schema. The app creates it in
-  each person's own database the first time it saves.
+- The zones `WatchHistory` and `Favourites` are not part of the schema.
+  The app creates each in the person's own database the first time it saves
+  to it.
 - Development and production hold different data. History made with builds
   from Xcode does not appear in a TestFlight build. What was watched on the
   servers with other apps is imported again when the build first sees each

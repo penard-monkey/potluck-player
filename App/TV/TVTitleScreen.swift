@@ -88,6 +88,8 @@ struct TVTitleScreen: View {
                         systemImage: watch?.isPlayed == true ? "circle" : "checkmark.circle"
                     )
                 }
+                FavouriteButton(isFavourite: app.isFavourite(movie)) { app.setFavourite($0, for: movie) }
+                    .labelStyle(.iconOnly)
             }
             .fixedSize()
             .focusSection()

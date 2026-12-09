@@ -50,7 +50,7 @@ struct ServersScreen: View {
 
                 Section {
                     LabeledContent("Servers and logins", value: loginStorageText)
-                    LabeledContent("Watch history") {
+                    LabeledContent("Watch history and favourites") {
                         HStack(spacing: 8) {
                             Text(syncText)
                             if app.syncState == .syncing { ProgressView().controlSize(.small) }
@@ -63,7 +63,7 @@ struct ServersScreen: View {
                 } header: {
                     Text("iCloud")
                 } footer: {
-                    Text("Servers and their logins travel to your other devices through iCloud Keychain, and watch history through iCloud.")
+                    Text("Servers and their logins travel to your other devices through iCloud Keychain, and watch history and favourites through iCloud.")
                 }
 
                 Section {

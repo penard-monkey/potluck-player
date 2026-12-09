@@ -45,6 +45,8 @@ import WatchHistory
 ///   countdown into the next episode quickly.
 /// - `POTLUCK_WATCHED=s1e1,s1e2`: with `POTLUCK_OPEN_SHOW`, mark these
 ///   episodes of it watched first, for pictures of a show partly watched.
+/// - `POTLUCK_FAVOURITE='Big Buck;Sintel'`: make the first film or show whose
+///   name contains each part a favourite, once it is listed.
 extension AppModel {
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
@@ -90,6 +92,9 @@ extension AppModel {
                 Log.app("POTLUCK_FEEDBACK_SEND: cannot read it (want bug:<message> or feedback:<message>)")
             }
         }
+        if let list = environment["POTLUCK_FAVOURITE"] {
+            Task { await addFavourites(named: list.split(separator: ";").map(String.init)) }
+        }
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
         if let wanted = environment["POTLUCK_SECTION"], let section = LibrarySection(rawValue: wanted.capitalized) {
             self.section = section
@@ -124,6 +129,25 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.app("POTLUCK_OPEN: no title containing \"\(wanted)\"")
+    }
+
+    private func addFavourites(named names: [String]) async {
+        var left = names
+        // Wait for each title to be listed.
+        for _ in 0 ..< 120 where !left.isEmpty {
+            for name in left {
+                if let film = entries.first(where: { $0.movie.title.localizedCaseInsensitiveContains(name) }) {
+                    await favourites.setFavourite(true, for: film.movie)
+                } else if let show = showEntries.first(where: { $0.show.title.localizedCaseInsensitiveContains(name) }) {
+                    await favourites.setFavourite(true, for: show.show)
+                } else {
+                    continue
+                }
+                left.removeAll { $0 == name }
+            }
+            if !left.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+        }
+        for name in left { Log.app("POTLUCK_FAVOURITE: no film or show containing \"\(name)\"") }
     }
 
     private func seekIfAsked(_ environment: [String: String]) async {
