@@ -20,6 +20,7 @@ struct ServersScreen: View {
     @AppStorage(EngineSetting.key) private var engineName = EngineSetting.current.rawValue
 
     var body: some View {
+        @Bindable var app = app
         NavigationStack {
             Form {
                 Section {
@@ -93,6 +94,10 @@ struct ServersScreen: View {
                 } footer: {
                     Text("The engine that plays the films. It applies from the next film you start.")
                 }
+
+                Section {
+                    NavigationLink("About & Licences") { AboutScreen() }
+                }
             }
             .formStyle(.grouped)
             .navigationTitle("Servers")
@@ -107,6 +112,10 @@ struct ServersScreen: View {
                 .navigationDestination(item: $signIn) { request in
                     SignInForm(request: request)
                 }
+            #if !os(macOS)
+                // Opened straight away when asked for (a launch request).
+                .navigationDestination(isPresented: $app.showsAbout) { AboutScreen() }
+            #endif
                 .confirmationDialog(
                     "Remove \(removing?.serverName ?? "this server")?",
                     isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),

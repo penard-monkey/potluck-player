@@ -90,6 +90,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         isWaitingForFrame = false
         subtitleTracks = []
         core?.command(["stop"])
+        // mpv leaves its last frame, and any subtitle on it, in the layer.
+        // The picture comes back with the first frame of the next stream.
+        surfaceView.isHidden = true
     }
 
     func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
@@ -139,6 +142,7 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
         case .playbackRestart:
             isWaitingForFrame = false
+            surfaceView.isHidden = false
             report()
 
         case let .time(seconds):

@@ -14,9 +14,11 @@ enum Engine {
     /// A new player on the chosen engine, or on any engine in this build
     /// when the chosen one was left out. Nil only when no engine was built in.
     static func makePlayer() -> (any Player)? {
-        if let player = EngineSetting.current.makePlayer() { return player }
-        for engine in PlayerEngine.available {
-            if let player = engine.makePlayer() { return player }
+        for engine in [EngineSetting.current] + PlayerEngine.available {
+            if let player = engine.makePlayer() {
+                Log.playback("Engine: \(engine.displayName)")
+                return player
+            }
         }
         return nil
     }

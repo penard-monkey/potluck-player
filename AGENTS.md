@@ -56,6 +56,27 @@ The project is MPL-2.0, which applies file by file.
 - `scripts/check-license-headers` lists tracked source files with no header.
   Run it before committing.
 
+## Licences of the libraries
+
+The app shows its own licence and every library's in About & Licences (the
+servers screen; on the Mac also the app menu). The LGPL libraries in the
+playback engines make this a condition of giving the app to anyone.
+
+- `App/Resources/Licences/` (`licences.json` and `texts/`) is written by
+  `scripts/update-licences`. Never edit it by hand.
+- **After any change to a `Package.resolved`, run `scripts/update-licences`
+  and commit what it writes.** It needs the network and the package
+  checkouts (build the app once). CI runs `scripts/update-licences --check`
+  and fails when the list no longer matches the pins.
+- The libraries inside MPVKit's binaries have no licence files, so the
+  script has a table of them (`LIBRARIES`). It stops when MPVKit links a
+  binary the table does not know or takes one from a different build; look
+  up what the new build is made from (the build repository's own
+  `main.swift` names the version) and update the entry.
+- The screen leaves out the libraries of an engine that is not built in.
+  For VLC it lists VLCKit only, not the libraries inside it: see
+  docs/release.md before putting VLC in a build that goes to other people.
+
 ## Layout
 
 - `project.yml`: Xcode project definition (XcodeGen).
@@ -69,8 +90,11 @@ The project is MPL-2.0, which applies file by file.
     from another when it fails; `Engine.swift` is where the app's screens get
     a player and its picture, on the engine chosen in the servers screen
     (`EngineSetting`, mpv unless changed).
-  - `App/Screens/`: the grid, a title's page, the servers screen, the player.
-    Screens say "server" where the code says "remote".
+  - `App/Screens/`: the grid, a title's page, the servers screen, the player,
+    About & Licences. Screens say "server" where the code says "remote".
+  - `App/Assets.xcassets`: the app icon, a placeholder drawn by
+    `scripts/make-placeholder-icon`. `App/PrivacyInfo.xcprivacy`: the privacy
+    manifest App Store Connect asks for.
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
   `Merging`, `WatchHistory`, each building on the ones before it; one test
   target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
@@ -83,6 +107,9 @@ The project is MPL-2.0, which applies file by file.
 - `App/Debug/`: debug builds only. The Debug menu with the engine switch, the
   player test screen, and the run behind `scripts/compare-engines`.
 - `docs/player-engines.md`: the engine comparison and how to repeat it.
+- `docs/release.md`: what is ready for TestFlight and the steps that need
+  the Apple account's owner. The version and build number are in
+  `project.yml` only.
 - `dev/`: `dev/servers` and its Docker Compose file, and `dev/vm-servers`
   with its example config. See dev/README.md.
 
@@ -165,12 +192,16 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   --stdout /tmp/potluck.log '.build/xcode/Build/Products/Debug/Potluck Player.app'
 ```
 
+- `POTLUCK_SCREEN=about` opens About & Licences, and `=servers` the servers
+  screen.
 - The app's log goes to standard output in a debug build, and always to the
   system log: `/usr/bin/log show --last 5m --info --predicate 'subsystem ==
   "com.penard.potluckplayer"'` (in zsh, plain `log` is a shell command). It
   never holds a token or a stream address; keep it that way.
 - **No window after `open`?** macOS may be restoring a saved state with no
   windows. Add `--args -ApplePersistenceIgnoreState YES` at the end.
+- **Which engine played** is in the log (`Engine: VLC`). `-playerEngine vlc`
+  or `mpv` as a launch argument picks it for the app's own player too.
 - **Showing failover with mpv** takes a seek: it buffers minutes ahead, so
   after stopping a server use `POTLUCK_SEEK=<seconds after launch>:<position>`
   to jump past what it already holds.
@@ -214,7 +245,8 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
 `.github/workflows/ci.yml` runs on every pull request to `main` and every
 push to `main`, in three kinds of job:
 
-- **Licence headers:** `scripts/check-license-headers`.
+- **Licence headers:** `scripts/check-license-headers`, and
+  `scripts/update-licences --check` for the list of licences the app shows.
 - **Tests:** `swift test` for `PotluckCore` and for `PlayerKit`, with
   `POTLUCK_DEV_SERVERS` unset.
 - **App:** `xcodegen generate`, then `xcodebuild` for the Mac and for an iPad
