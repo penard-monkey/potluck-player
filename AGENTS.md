@@ -10,7 +10,9 @@ app; servers are only a library. README.md has the overview.
 - **The repository is public.** Never commit IP addresses, tokens, logins or
   Tailscale details. Real servers are configured on devices only. The dev
   servers' throwaway accounts on localhost (dev/README.md) are the one
-  exception, and no real password goes anywhere in the repository.
+  exception, and no real password goes anywhere in the repository. The
+  Orfis product keys in `App/Model/Feedback.swift` are not secrets: see
+  "Feedback (Orfis)".
 - **Swiftfin, jellyfin-sdk-swift and Jellyswarrm are references only.** Read
   them; never work in them or send changes to them.
 - **Servers stay stock Jellyfin.** Nothing in this repository changes a server
@@ -54,6 +56,9 @@ The project is MPL-2.0, which applies file by file.
 
   Keep the year and wording of the original header as found in the file you
   copied. The same goes for files taken from jellyfin-sdk-swift.
+- **`Packages/OrfisKit` is a vendored MIT package** that keeps its own
+  header (`// SPDX-License-Identifier: MIT`). Never give its files the MPL
+  header; the check skips the folder.
 - `scripts/check-license-headers` lists tracked source files with no header.
   Run it before committing.
 
@@ -65,6 +70,11 @@ playback engines make this a condition of giving the app to anyone.
 
 - `App/Resources/Licences/` (`licences.json` and `texts/`) is written by
   `scripts/update-licences`. Never edit it by hand.
+- **After copying `Packages/OrfisKit` again, run `scripts/update-licences`
+  too.** OrfisKit is in no `Package.resolved`; the script lists it from its
+  `LICENSE` and the revision in `Packages/OrfisKit/VENDORED.md`, and
+  `--check` fails when that revision is not the one the list was written
+  from.
 - **After any change to a `Package.resolved`, run `scripts/update-licences`
   and commit what it writes.** It needs the network and the package
   checkouts (build the app once). CI runs `scripts/update-licences --check`
@@ -86,8 +96,10 @@ playback engines make this a condition of giving the app to anyone.
   `App/PotluckPlayer.entitlements`.
   - `App/Model/`: `AppModel` wires the core together and holds what the
     screens show (`Shows.swift` has its part for shows and the "Continue
-    Watching" row); `LoginStorage` picks the Keychain or, in a debug build
-    without entitlements, a file; `PosterLoader` keeps posters on the device.
+    Watching" row); `Feedback.swift` configures Send Feedback and is the
+    only place with Orfis's keys and addresses; `LoginStorage` picks the
+    Keychain or, in a debug build without entitlements, a file;
+    `PosterLoader` keeps posters on the device.
   - `App/Playback/`: `PlaybackModel` plays the nearest copy and carries on
     from another when it fails; `Engine.swift` is where the app's screens get
     a player and its picture, on the engine chosen in the servers screen
@@ -109,6 +121,9 @@ playback engines make this a condition of giving the app to anyone.
   prebuilt LGPL binaries); `PlayerEngine.makePlayer()` to create one,
   `PlayerView` to show its picture, and `FallbackPlayback` to play the file as
   it is first and the server's converted version second.
+- `Packages/OrfisKit/`: the Send Feedback form and what sends it, a copy of
+  Orfis's Swift package. Only the app target uses it. Never edited here: see
+  "Feedback (Orfis)".
 - `App/Debug/`: debug builds only. The Debug menu with the engine switch, the
   player test screen, and the run behind `scripts/compare-engines`.
 - `docs/player-engines.md`: the engine comparison and how to repeat it.
@@ -130,8 +145,9 @@ xcodegen generate
 # Tests, no simulator
 swift test --package-path Packages/PotluckCore
 swift test --package-path Packages/PlayerKit
+swift test --package-path Packages/OrfisKit
 
-# The same, plus the tests against the dev servers (they must be up)
+# The first, plus the tests against the dev servers (they must be up)
 POTLUCK_DEV_SERVERS=1 swift test --package-path Packages/PotluckCore
 
 # The same, plus the tests of shows against the servers on the virtual
@@ -220,11 +236,14 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   through `dev/vm-servers tunnel`, and keep their titles out of the
   repository.
 - `POTLUCK_SCREEN=about` opens About & Licences, and `=servers` the servers
-  screen.
+  screen. `=feedback` opens Send Feedback, when the build is pointed at a
+  laptop's Orfis (see "Feedback (Orfis)").
 - The app's log goes to standard output in a debug build, and always to the
   system log: `/usr/bin/log show --last 5m --info --predicate 'subsystem ==
-  "com.penard.potluckplayer"'` (in zsh, plain `log` is a shell command). It
-  never holds a token or a stream address; keep it that way.
+  "com.penard.potluckplayer"'` (in zsh, plain `log` is a shell command).
+  The developers also read it when a person sends a bug report, so it never
+  holds a token, a password, a stream address or a username; keep it that
+  way.
 - **No window after `open`?** macOS may be restoring a saved state with no
   windows. Add `--args -ApplePersistenceIgnoreState YES` at the end.
 - **Which engine played** is in the log (`Engine: VLC`). `-playerEngine vlc`
@@ -283,6 +302,10 @@ may change how the other app builds or behaves.**
   and a password typed with the remote are slow, and the TV offers a nearby
   iPhone's keyboard for them.
 - **No browser.** About & Licences shows addresses as text.
+- **No Send Feedback.** OrfisKit is not built for tvOS. The TV target
+  leaves out `App/Model/Feedback.swift` and `App/TV/TVFeedback.swift`
+  stands in for it, sending nothing; the licence list leaves OrfisKit out
+  on the TV (`platforms` in `scripts/update-licences`).
 - **When the app goes to the background** (the TV button), playback is
   closed and the place saved.
 - **Both engines are built in, as on the other platforms**, and both play
@@ -350,8 +373,8 @@ push to `main`, in three kinds of job:
 
 - **Licence headers:** `scripts/check-license-headers`, and
   `scripts/update-licences --check` for the list of licences the app shows.
-- **Tests:** `swift test` for `PotluckCore` and for `PlayerKit`, with
-  `POTLUCK_DEV_SERVERS` unset.
+- **Tests:** `swift test` for `PotluckCore`, for `PlayerKit` and for
+  `OrfisKit`, with `POTLUCK_DEV_SERVERS` and `ORFIS_TEST_API` unset.
 - **App:** `xcodegen generate`, then `xcodebuild` with
   `CODE_SIGNING_ALLOWED=NO` for the Mac, for an iPad simulator, and for an
   Apple TV simulator (the `PotluckPlayerTV` scheme, `generic/platform=tvOS
@@ -372,6 +395,50 @@ Rules for the workflow, because the repository is public:
 - Only SwiftPM's downloads are cached (sources and binary frameworks), not
   build output. A package's cache is replaced when its `Package.swift` or
   `Package.resolved` changes.
+
+## Feedback (Orfis)
+
+Send Feedback, in the servers screen beside About & Licences, sends a
+person's message to the developers through Orfis, a separate service
+(`https://orfis.otterly.digital`). The form is OrfisKit's `OrfisFeedbackView`.
+A report holds the message, an optional reply email, the app's version and
+the device type. A bug report also holds the last ten minutes of the app's
+own log, which the form shows and lets the person leave out. A report that
+cannot be sent is kept on the device and sent later.
+
+- **`App/Model/Feedback.swift` owns the configuration**: the keys, the
+  address, the log subsystem. Nothing else names them.
+- **The two product keys in it are publishable and committed on purpose.**
+  They route a report to Potluck Player and scope its rate limit; they
+  unlock nothing. Do not move them out of the source or treat them as
+  tokens. Anything else of Orfis's (admin logins, its `.env`, a development
+  key) never goes in the repository.
+- **A debug build never sends to the real Orfis**, and neither does a test.
+  In a debug build the entry is hidden unless `POTLUCK_ORFIS_URL` and
+  `POTLUCK_ORFIS_KEY` point it at an Orfis on this machine. A release build
+  hides it while its key is empty.
+- **`Packages/OrfisKit` is never edited here.** If the form or the sending
+  needs a change, it is a change to Orfis, copied again as
+  `Packages/OrfisKit/VENDORED.md` says.
+- **A report never carries watch history, the list of servers, logins,
+  posters or catalog files**, and no `licenseRef` or `userRef` is set.
+- **Changing what is sent changes the privacy answers**: the collected data
+  in `App/PrivacyInfo.xcprivacy` and the App Privacy step in docs/release.md.
+
+To try it against an Orfis on this machine (its API on
+`http://localhost:4100`, with a development key made in its own database):
+
+```sh
+open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
+  --env POTLUCK_ORFIS_URL=http://localhost:4100 --env POTLUCK_ORFIS_KEY='pk_potluck-player_…' \
+  --env POTLUCK_SCREEN=feedback '.build/xcode/Build/Products/Debug/Potluck Player.app'
+```
+
+On a simulator, whose form a terminal cannot type into,
+`POTLUCK_FEEDBACK_SEND='bug:<message>'` (or `feedback:<message>`) sends a
+report without the form and logs what became of it. An ad-hoc Mac build
+keeps reports that are waiting in `~/Library/Application
+Support/com.penard.potluckplayer/Orfis`, whatever `POTLUCK_DATA_DIR` says.
 
 ## Plain http
 

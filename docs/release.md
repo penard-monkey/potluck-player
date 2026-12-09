@@ -14,7 +14,7 @@ advice.
 | Version and build number | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` | 0.1.0 (1). Shown in About & Licences. |
 | App icon | `App/Assets.xcassets/AppIcon.appiconset` | A placeholder, drawn by `scripts/make-placeholder-icon`. |
 | Export compliance | `ITSAppUsesNonExemptEncryption: false` in `project.yml` | See [Export compliance](#export-compliance). |
-| Privacy manifest | `App/PrivacyInfo.xcprivacy` | Nothing collected, no tracking, four reasons for system calls. |
+| Privacy manifest | `App/PrivacyInfo.xcprivacy` | Collected only when a person sends feedback: their message, diagnostics, an optional email. No tracking, four reasons for system calls. |
 | Licences screen | Servers → About & Licences; on the Mac also the app menu | Written by `scripts/update-licences`. See [Licences](#licences). |
 | Entitlements | `App/PotluckPlayer.entitlements` | Sandbox, outgoing network, iCloud (CloudKit), Keychain sharing. No push. |
 
@@ -46,6 +46,7 @@ scripts/check-license-headers
 scripts/update-licences --check     # the licences screen matches the packages
 swift test --package-path Packages/PotluckCore
 swift test --package-path Packages/PlayerKit
+swift test --package-path Packages/OrfisKit
 ```
 
 Then raise the build number. App Store Connect refuses a build number it has
@@ -64,8 +65,21 @@ below. Change `MARKETING_VERSION` when the version people see changes.
    already registered it, with iCloud turned on. Name: Potluck Player (the
    name must be free on the App Store; pick another if it is taken). SKU:
    anything, for example `potluck-player`.
-3. App Privacy → "Data Not Collected". The app sends nothing to anyone but
-   the Jellyfin servers the person adds, and iCloud.
+3. App Privacy → "Data Collected", three types, each used for **App
+   Functionality** only, none for tracking, and each answered as linked to
+   the person (a report with a reply email ties the rest to it). They match
+   `App/PrivacyInfo.xcprivacy`:
+   - Contact Info → **Email Address**: optional, only to get a reply.
+   - User Content → **Customer Support**: what a person writes in Send
+     Feedback.
+   - Diagnostics → **Other Diagnostic Data**: device model, system and app
+     version, locale, time zone and memory; with a bug report, the app's
+     recent log unless the person leaves it out.
+
+   All of it is sent only when a person chooses Send Feedback, to Orfis, the
+   developers' feedback service. Otherwise the app sends nothing to anyone
+   but the Jellyfin servers the person adds, and iCloud. These answers are
+   a proposal: they are the account owner's to give.
 
 ### 2. The iCloud schema, to production
 
