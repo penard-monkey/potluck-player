@@ -1,0 +1,33 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import CatalogCache
+import Foundation
+import Remotes
+import Testing
+
+@Suite struct PosterTests {
+    let remote = Remote(
+        address: RemoteAddress(host: "192.0.2.7", port: 8196),
+        serverID: "server", serverName: "Server", userID: "user", username: "viewer", deviceID: "device"
+    )
+
+    @Test func thePosterAddressPointsAtTheCopysOwnServer() throws {
+        let copy = MovieCopy(remoteID: remote.id, itemID: "abc", title: "Big Buck Bunny", posterTag: "tag1")
+        let url = try #require(copy.posterURL(on: remote, maxHeight: 540))
+        #expect(url.absoluteString == "http://192.0.2.7:8196/Items/abc/Images/Primary?tag=tag1&quality=90&maxHeight=540")
+        // No token in it.
+        #expect(!url.absoluteString.lowercased().contains("api_key"))
+    }
+
+    @Test func thereIsNoAddressWithoutAPosterOrOnAnotherRemote() {
+        let bare = MovieCopy(remoteID: remote.id, itemID: "abc", title: "Big Buck Bunny")
+        #expect(bare.posterURL(on: remote) == nil)
+
+        let elsewhere = MovieCopy(remoteID: Fixtures.b, itemID: "abc", title: "Big Buck Bunny", posterTag: "tag1")
+        #expect(elsewhere.posterURL(on: remote) == nil)
+    }
+}

@@ -62,6 +62,15 @@ The project is MPL-2.0, which applies file by file.
 - `App/`: the app target, for macOS, iPadOS and iOS. Bundle ID
   `com.penard.potluckplayer`; iCloud (CloudKit) and Keychain sharing are on in
   `App/PotluckPlayer.entitlements`.
+  - `App/Model/`: `AppModel` wires the core together and holds what the
+    screens show; `LoginStorage` picks the Keychain or, in a debug build
+    without entitlements, a file; `PosterLoader` keeps posters on the device.
+  - `App/Playback/`: `PlaybackModel` plays the nearest copy and carries on
+    from another when it fails; `Engine.swift` is where the app's screens get
+    a player and its picture, on the engine chosen in the servers screen
+    (`EngineSetting`, mpv unless changed).
+  - `App/Screens/`: the grid, a title's page, the servers screen, the player.
+    Screens say "server" where the code says "remote".
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
   `Merging`, `WatchHistory`, each building on the ones before it; one test
   target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
@@ -150,6 +159,44 @@ ad-hoc build above for pictures: a team-signed build is sandboxed and can only
 write inside its own container (`~/Library/Containers/com.penard.potluckplayer`),
 which a terminal is usually not allowed to read.
 
+## Driving the app from a terminal
+
+A debug build does things at launch when asked through its environment
+(`App/Model/LaunchRequests.swift` lists them all). With `open`, pass each as
+`--env NAME=value`; with `xcrun simctl launch`, export it as
+`SIMCTL_CHILD_NAME`.
+
+```sh
+# Both dev servers added, Big Buck Bunny playing from second 60, and a picture
+open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
+  --env POTLUCK_REMOTES='127.0.0.1:8196:viewer:potluck-dev;127.0.0.1:8296:viewer:potluck-dev' \
+  --env POTLUCK_OPEN='Big Buck' --env POTLUCK_AUTOPLAY=1 --env POTLUCK_START=60 \
+  --env POTLUCK_SNAPSHOT="$PWD/mac.png" --env POTLUCK_SNAPSHOT_DELAY=10,30 \
+  --stdout /tmp/potluck.log '.build/xcode/Build/Products/Debug/Potluck Player.app'
+```
+
+- The app's log goes to standard output in a debug build, and always to the
+  system log: `/usr/bin/log show --last 5m --info --predicate 'subsystem ==
+  "com.penard.potluckplayer"'` (in zsh, plain `log` is a shell command). It
+  never holds a token or a stream address; keep it that way.
+- **No window after `open`?** macOS may be restoring a saved state with no
+  windows. Add `--args -ApplePersistenceIgnoreState YES` at the end.
+- **Showing failover with mpv** takes a seek: it buffers minutes ahead, so
+  after stopping a server use `POTLUCK_SEEK=<seconds after launch>:<position>`
+  to jump past what it already holds.
+- **Logins in an ad-hoc build** go to a file in the data folder
+  (`debug-logins.json`), since the Keychain needs the team's entitlements. A
+  release build without entitlements keeps them in memory only.
+- **The team-signed build** uses the Keychain and CloudKit, and the log's
+  first line says so (`Logins: iCloudKeychain. iCloud history: on.`). To
+  start it from nothing, point `POTLUCK_DATA_DIR` at a new folder inside its
+  container (`~/Library/Containers/com.penard.potluckplayer/Data/tmp/…`); the
+  remotes still arrive from the Keychain and the history from iCloud, which
+  is the check that both work.
+- **Local network.** A server on the local network or in a virtual machine
+  is only reachable after the person allows "Potluck Player" under System
+  Settings → Privacy & Security → Local Network. Until then requests fail
+  with "The Internet connection appears to be offline".
 ## Playback engines
 
 - **Both engines in one app need the linker setting in

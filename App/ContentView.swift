@@ -6,20 +6,58 @@
 
 import SwiftUI
 
-/// Placeholder screen. The merged grid replaces it.
+/// The app's one window: the library, with the player over it while
+/// something plays.
 struct ContentView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
-        ContentUnavailableView(
-            "Potluck Player",
-            systemImage: "film.stack",
-            description: Text("Everyone brings their own films. Nothing to show yet.")
-        )
+        @Bindable var app = app
+        ZStack {
+            NavigationStack(path: $app.path) {
+                LibraryScreen()
+                    .navigationDestination(for: Route.self) { route in
+                        switch route {
+                        case let .title(id):
+                            TitleDetailScreen(id: id)
+                                    }
+                    }
+            }
+            .sheet(isPresented: $app.showsServers) { ServersScreen() }
+
+            if let playback = app.playback {
+                PlayerScreen(playback: playback)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: app.playback?.id)
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 320)
+        .onChange(of: app.playback?.id, initial: true) { _, playing in
+            WindowChrome.setToolbarHidden(playing != nil)
+        }
         #endif
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 360)
+        #endif
+        .task { app.start() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { app.becameActive() }
+        }
     }
 }
 
-#Preview {
-    ContentView()
+#if os(macOS)
+/// Takes the Mac window's toolbar away while the player covers the window.
+/// SwiftUI's own toolbar visibility is not used: it stops applying once the
+/// content sits inside another view that presents sheets.
+@MainActor
+private enum WindowChrome {
+    static func setToolbarHidden(_ hidden: Bool) {
+        for window in NSApp.windows where window.sheetParent == nil && window.toolbar != nil {
+            window.toolbar?.isVisible = !hidden
+            window.titleVisibility = hidden ? .hidden : .visible
+        }
+    }
 }
+#endif

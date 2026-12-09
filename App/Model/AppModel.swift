@@ -1,0 +1,320 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import CatalogCache
+import CloudKit
+import Foundation
+import HealthChecks
+import Merging
+import Observation
+import Remotes
+import WatchHistory
+
+/// Where the app's navigation can go. Titles are named by their catalog ID,
+/// so a screen always shows the title as it is now, not as it was when it
+/// was opened.
+enum Route: Hashable {
+    case title(MovieID)
+}
+
+/// How syncing watch history through iCloud is going.
+enum SyncState: Equatable {
+    /// This build cannot use iCloud, or the device has no iCloud account.
+    case unavailable(String)
+    case waiting
+    case syncing
+    case synced(Date)
+    case failed(String)
+}
+
+/// The app's state: the core wired together, and what the screens show.
+///
+/// The core does the work (remotes, health, catalogs, merging, history).
+/// This class starts it, listens to it and holds the latest of everything
+/// for SwiftUI.
+@MainActor
+@Observable
+final class AppModel {
+    // MARK: The core
+
+    let store: RemoteStore
+    let health: HealthMonitor
+    let cache: CatalogCache
+    let refresher: CatalogRefresher
+    let library: MergedLibrary
+    let history: WatchHistoryStore
+    /// Brings in what was watched on the servers before or outside the app.
+    let importer: WatchHistoryImporter
+    let posters: PosterLoader
+    let loginStorage: LoginStorage
+    let usesCloudKit: Bool
+
+    // MARK: What screens show
+
+    private(set) var remotes: [Remote] = []
+    private(set) var healthSnapshot: HealthSnapshot = [:]
+    private(set) var entries: [LibraryEntry] = []
+    /// False until the merged catalog has been read once.
+    private(set) var hasLoadedLibrary = false
+    private(set) var watchEntries: [MovieID: WatchEntry] = [:]
+    private(set) var syncState: SyncState
+    private(set) var isImportingHistory = false
+    /// What the last "import again" did, in a sentence.
+    private(set) var importResult: String?
+
+    var path: [Route] = []
+    var showsServers = false
+    /// What is playing, if anything. The player covers the whole window.
+    private(set) var playback: PlaybackModel?
+
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+
+    init() {
+        let data = Self.dataDirectory()
+        let (storage, credentials) = LoginStorage.resolve(dataDirectory: data)
+        loginStorage = storage
+        usesCloudKit = LoginStorage.mayUseCloudKit(given: storage)
+
+        store = RemoteStore(credentials: credentials, identity: Self.identity())
+        health = HealthMonitor(store: store, lastSeenFile: data.appending(path: "last-seen.json"))
+        cache = CatalogCache(directory: data.appending(path: "Catalogs", directoryHint: .isDirectory))
+        refresher = CatalogRefresher(store: store, health: health, cache: cache)
+        library = MergedLibrary(store: store, health: health, cache: cache)
+        history = WatchHistoryStore(
+            file: data.appending(path: "watch-history.json"),
+            sync: usesCloudKit ? CloudKitWatchHistorySync(tokenFile: data.appending(path: "cloud-token")) : nil
+        )
+        importer = WatchHistoryImporter(store: store, history: history)
+        posters = PosterLoader(
+            directory: URL.cachesDirectory.appending(path: "PotluckPlayer/Posters", directoryHint: .isDirectory)
+        )
+        syncState = usesCloudKit ? .waiting : .unavailable("This build is not signed for iCloud.")
+        Log.app("Logins: \(storage). iCloud history: \(usesCloudKit ? "on" : "off").")
+    }
+
+    /// Starts the background work. Safe to call more than once.
+    func start() {
+        guard tasks.isEmpty else { return }
+        tasks = [
+            Task { [self] in
+                for await remotes in await store.updates() {
+                    if remotes.count != self.remotes.count { Log.app("\(remotes.count) remotes in the profile") }
+                    self.remotes = remotes
+                }
+            },
+            Task { [self] in
+                for await entries in library.updates() {
+                    self.entries = entries
+                    hasLoadedLibrary = true
+                }
+            },
+            Task { [self] in
+                for await snapshot in await health.updates() { healthSnapshot = snapshot }
+            },
+            Task { [self] in
+                // State changes arrive above; this keeps response times fresh.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    healthSnapshot = await health.snapshot
+                }
+            },
+            Task { [self] in
+                for await entries in await history.updates() {
+                    watchEntries = Dictionary(entries.map { ($0.id, $0) }) { first, _ in first }
+                }
+            },
+            Task { [self] in
+                await health.start()
+                await refresher.start()
+                // Imports from each remote once, when it is added.
+                await importer.start()
+            },
+            Task { [self] in
+                while !Task.isCancelled {
+                    await syncHistory()
+                    try? await Task.sleep(for: .seconds(120))
+                }
+            },
+            Task { [self] in
+                // Logins added on another of the person's devices arrive
+                // through iCloud Keychain with no notice, so look again now
+                // and then.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    await reloadLogins()
+                }
+            },
+        ]
+        #if DEBUG
+        tasks.append(Task { [self] in await runLaunchRequests() })
+        #endif
+    }
+
+    /// The app came to the front: look for what other devices changed.
+    func becameActive() {
+        Task {
+            await reloadLogins()
+            await health.checkAll()
+            await syncHistory()
+        }
+    }
+
+    // MARK: Remotes
+
+    func remote(_ id: RemoteID) -> Remote? {
+        remotes.first { $0.id == id }
+    }
+
+    func serverName(_ id: RemoteID) -> String {
+        remote(id)?.serverName ?? "a server"
+    }
+
+    func health(of id: RemoteID) -> RemoteHealth {
+        healthSnapshot[id] ?? .unknown
+    }
+
+    /// Signs in to a server and adds it, or repairs the remote when it is
+    /// the same account on the same server.
+    func signIn(host: String, port: Int, username: String, password: String) async throws {
+        let remote = try await store.signIn(host: host, port: port, username: username, password: password)
+        Log.app("Signed in to \(remote.serverName) at \(remote.address) as \(remote.username).")
+        healthSnapshot = await health.checkAll()
+    }
+
+    func remove(_ remote: Remote) async {
+        try? await store.signOut(remote.id)
+        healthSnapshot = await health.checkAll()
+    }
+
+    private func reloadLogins() async {
+        guard loginStorage == .iCloudKeychain else { return }
+        do {
+            try await store.reload()
+        } catch {
+            Log.app("Keychain could not be read: \(error)")
+        }
+    }
+
+    // MARK: Watch history
+
+    /// What the app remembers about a title, under any of its IDs.
+    func watchEntry(for movie: MergedMovie) -> WatchEntry? {
+        movie.allIDs.compactMap { watchEntries[$0] }.reduce(nil) { best, entry in
+            best.map { WatchEntry.winner($0, entry) } ?? entry
+        }
+    }
+
+    /// Where playing a title would carry on from, in seconds. Zero when it
+    /// was never started or was played to the end.
+    func resumePosition(for movie: MergedMovie) -> TimeInterval {
+        guard let entry = watchEntry(for: movie), !entry.isPlayed else { return 0 }
+        return entry.position
+    }
+
+    func setPlayed(_ isPlayed: Bool, for movie: MergedMovie) {
+        Task {
+            await history.setPlayed(isPlayed, for: movie.id)
+            await syncHistory()
+        }
+    }
+
+    func syncHistory() async {
+        guard usesCloudKit, syncState != .syncing else { return }
+        syncState = .syncing
+        do {
+            let status = try await CKContainer(identifier: CloudKitWatchHistorySync.appContainer).accountStatus()
+            guard status == .available else {
+                syncState = .unavailable(Self.describe(status))
+                Log.sync("Not syncing: \(Self.describe(status))")
+                return
+            }
+            try await history.synchronize()
+            syncState = .synced(Date())
+            Log.sync("Synced; \(await history.entries.count) entries here")
+        } catch {
+            Log.sync("Sync failed: \(error)")
+            syncState = .failed(Self.describe(error))
+        }
+    }
+
+    /// Reads every remote's own played state again. It only fills gaps:
+    /// what the app recorded itself is never replaced.
+    func importHistoryAgain() async {
+        guard !isImportingHistory else { return }
+        isImportingHistory = true
+        defer { isImportingHistory = false }
+        let outcome = await importer.importAgain()
+        let changed = outcome.changed.count
+        var result = changed == 0
+            ? "Nothing new on the servers."
+            : "Brought in \(changed) \(changed == 1 ? "title" : "titles")."
+        if !outcome.failed.isEmpty {
+            let names = outcome.failed.map(serverName).sorted().joined(separator: ", ")
+            result += " Could not read \(names)."
+        }
+        importResult = result
+        Log.sync("Import again: \(result)")
+        await syncHistory()
+    }
+
+    // MARK: Playback
+
+    func play(_ entry: LibraryEntry, fromBeginning: Bool = false) {
+        guard playback == nil, entry.isPlayable else { return }
+        let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
+        guard let player = Engine.makePlayer() else {
+            Log.playback("No playback engine was built into this copy of the app")
+            return
+        }
+        let model = PlaybackModel(entry: entry, startAt: .seconds(position), player: player, app: self)
+        playback = model
+        model.begin()
+    }
+
+    func closePlayback() {
+        guard let model = playback else { return }
+        playback = nil
+        Task {
+            await model.finish()
+            await syncHistory()
+        }
+    }
+
+    // MARK: Setting up
+
+    private static func dataDirectory() -> URL {
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["POTLUCK_DATA_DIR"] {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        #endif
+        return URL.applicationSupportDirectory.appending(path: "PotluckPlayer", directoryHint: .isDirectory)
+    }
+
+    private static func identity() -> ClientIdentity {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return ClientIdentity(version: version ?? "0.1.0", deviceName: DeviceName.current)
+    }
+
+    private static func describe(_ status: CKAccountStatus) -> String {
+        switch status {
+        case .noAccount: "This device is not signed in to iCloud."
+        case .restricted: "iCloud is restricted on this device."
+        case .temporarilyUnavailable: "iCloud is not available right now."
+        default: "The iCloud account could not be checked."
+        }
+    }
+
+    private static func describe(_ error: any Error) -> String {
+        guard let error = error as? CKError else { return error.localizedDescription }
+        switch error.code {
+        case .notAuthenticated: return "This device is not signed in to iCloud."
+        case .networkUnavailable, .networkFailure: return "iCloud could not be reached."
+        case .quotaExceeded: return "The iCloud storage is full."
+        default: return error.localizedDescription
+        }
+    }
+}
