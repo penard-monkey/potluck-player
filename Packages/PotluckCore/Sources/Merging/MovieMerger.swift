@@ -70,7 +70,8 @@ public enum MovieMerger {
             year: copies.lazy.compactMap(\.year).first,
             runtime: copies.lazy.compactMap(\.runtime).first,
             overview: copies.lazy.compactMap(\.overview).first,
-            copies: copies
+            copies: copies,
+            metadata: .merge(copies.map { ($0.remoteID, $0.metadata) })
         )
     }
 }

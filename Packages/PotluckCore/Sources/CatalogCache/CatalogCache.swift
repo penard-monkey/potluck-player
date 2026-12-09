@@ -12,10 +12,16 @@ import Remotes
 /// The saved copy is what the app shows. A refresh replaces it; while a
 /// remote is offline nothing touches it, so its films stay listed.
 public actor CatalogCache {
+    /// The format of the files written now. A file of another version is
+    /// not read: its remote's catalog is fetched again at the next refresh.
+    /// 2 added metadata (genres, people, ratings, date added), the picture
+    /// of each file, and collections.
+    static let version = 2
+
     /// What a catalog file holds. The version lets a later format ignore
     /// files it cannot read and fetch them again.
     private struct File: Codable {
-        var version = 1
+        var version = CatalogCache.version
         var catalog: RemoteCatalog
     }
 
@@ -31,7 +37,7 @@ public actor CatalogCache {
         for file in files where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file),
                   let decoded = try? decoder.decode(File.self, from: data),
-                  decoded.version == 1
+                  decoded.version == Self.version
             else { continue }
             saved[decoded.catalog.remoteID] = decoded.catalog
         }
@@ -57,8 +63,9 @@ public actor CatalogCache {
     public func refresh(from connection: RemoteConnection) async throws -> RemoteCatalog {
         async let movies = MovieFetcher.movies(from: connection)
         async let shows = ShowFetcher.shows(from: connection)
+        async let collections = CollectionFetcher.collections(from: connection)
         let catalog = try await RemoteCatalog(
-            remoteID: connection.remote.id, movies: movies, shows: shows, fetchedAt: Date()
+            remoteID: connection.remote.id, movies: movies, shows: shows, collections: collections, fetchedAt: Date()
         )
         try save(catalog)
         return catalog
@@ -70,7 +77,9 @@ public actor CatalogCache {
         try data.write(to: file(for: catalog.remoteID), options: .atomic)
         let before = saved[catalog.remoteID]
         saved[catalog.remoteID] = catalog
-        if before?.movies != catalog.movies || before?.shows != catalog.shows { changes.send(catalogs) }
+        if before?.movies != catalog.movies || before?.shows != catalog.shows || before?.collections != catalog.collections {
+            changes.send(catalogs)
+        }
     }
 
     /// Forgets a remote's catalog, when the remote is signed out.

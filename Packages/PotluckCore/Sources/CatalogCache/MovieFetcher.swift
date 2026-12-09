@@ -19,7 +19,7 @@ public enum MovieFetcher {
         from connection: RemoteConnection,
         timeout: Duration = .seconds(30)
     ) async throws -> [MovieCopy] {
-        try await items(from: connection, fields: [.providerIDs, .mediaSources, .sortName, .overview], userData: false, timeout: timeout)
+        try await items(from: connection, fields: [.providerIDs, .mediaSources, .sortName, .overview] + metadataFields, userData: false, timeout: timeout)
             .map { $0.copy(on: connection.remote.id) }
     }
 
@@ -122,14 +122,7 @@ public struct RemotePlayState: Sendable, Hashable {
 
 /// The few fields of the server's answer that the app keeps.
 private struct ItemsPage: Decodable {
-    struct Item: Decodable {
-        struct Source: Decodable {
-            let Id: String?
-            let Name: String?
-            let Container: String?
-            let Size: Int64?
-        }
-
+    struct Item: Decodable, ServerMetadataItem {
         struct PlayState: Decodable {
             let Played: Bool?
             let PlaybackPositionTicks: Int64?
@@ -145,7 +138,16 @@ private struct ItemsPage: Decodable {
         let RunTimeTicks: Int64?
         let Overview: String?
         let ImageTags: [String: String]?
-        let MediaSources: [Source]?
+        let MediaSources: [ServerSource]?
+        let Genres: [String]?
+        let People: [ServerPerson]?
+        let Studios: [ServerNamed]?
+        let Tags: [String]?
+        let OfficialRating: String?
+        let CommunityRating: Double?
+        let CriticRating: Double?
+        let DateCreated: String?
+        let PremiereDate: String?
 
         func copy(on remoteID: RemoteID) -> MovieCopy {
             MovieCopy(
@@ -160,11 +162,9 @@ private struct ItemsPage: Decodable {
                 runtime: RunTimeTicks.map { TimeInterval($0) / 10_000_000 },
                 overview: Overview,
                 posterTag: ImageTags?["Primary"],
-                sources: (MediaSources ?? []).compactMap { source in
-                    source.Id.map {
-                        MovieCopy.Source(id: $0, name: source.Name, container: source.Container, sizeInBytes: source.Size)
-                    }
-                }
+                sources: (MediaSources ?? []).compactMap(\.source),
+                tmdbCollectionID: providerID("TmdbCollection"),
+                metadata: metadata
             )
         }
 

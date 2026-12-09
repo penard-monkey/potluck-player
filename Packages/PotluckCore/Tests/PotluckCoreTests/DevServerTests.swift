@@ -214,6 +214,33 @@ struct DevServerTests {
         await core.cleanUp()
     }
 
+    @Test func theBlenderFilmsCarryTheirMetadata() async throws {
+        let core = try await Core()
+        await core.load()
+
+        let bunny = try await core.entry("Big Buck Bunny").movie
+        let metadata = bunny.metadata
+        #expect(metadata.hasGenre("Animation"))
+        #expect(!metadata.people(.director).isEmpty)
+        #expect(metadata.studios.contains { MatchName($0) == MatchName("Blender Foundation") })
+        #expect(metadata.officialRating != nil)
+        // Added to each server at its own time: the earliest is kept.
+        #expect(metadata.dateAdded == bunny.copies.compactMap(\.metadata.dateAdded).min())
+        #expect(metadata.dateAdded != nil)
+        #expect(bunny.video.width != nil)
+        #expect(!bunny.video.hasHDR)
+
+        let index = await core.library.index()
+        #expect(index.genres.contains { MatchName($0.name) == MatchName("Animation") })
+        #expect(index.movies(inGenre: "animation").contains { $0.id == bunny.id })
+        let director = try #require(metadata.people(.director).first)
+        #expect(index.movies(with: director.name, as: .director).contains { $0.id == bunny.id })
+        #expect(!index.copies(of: director.name).isEmpty)
+        #expect(index.recentlyAddedMovies().count == index.movies.count { $0.movie.metadata.dateAdded != nil })
+
+        await core.cleanUp()
+    }
+
     @Test func theBackgroundLoopsFillTheCatalogOnTheirOwn() async throws {
         let core = try await Core()
         await core.health.start()

@@ -226,9 +226,41 @@ func printStats() async {
             + "fetch \(String(format: "%.2f", median)) s (\(times.map { String(format: "%.2f", $0) }.joined(separator: ", "))); "
             + "cache \(size / 1024) KiB")
     }
-    let entries = await library.entries()
-    let shows = await library.shows()
-    print("  merged: \(entries.count) films, \(shows.count) shows")
+    let index = await library.index()
+    let films = index.movies.map(\.movie)
+    let series = index.shows.map(\.show)
+    let metadata = films.map(\.metadata) + series.map(\.metadata)
+    func share(_ count: Int) -> String { "\(count)/\(metadata.count)" }
+    let people = Set(metadata.flatMap(\.people).map(\.id))
+    let credits = metadata.reduce(0) { $0 + $1.people.count }
+    let pictured = metadata.flatMap(\.people).filter { $0.copies.contains { $0.imageTag != nil } }.count
+    let multiServer = metadata.flatMap(\.people).filter { Set($0.copies.map(\.remoteID)).count > 1 }.count
+    let ratings = Dictionary(grouping: metadata.compactMap(\.officialRating), by: { $0 }).mapValues(\.count)
+    print("  merged: \(films.count) films, \(series.count) shows")
+    print("  genres: \(index.genres.count) (\(index.genres.map { "\($0.movieCount)+\($0.showCount)" }.joined(separator: " ")))")
+    print("  with genres \(share(metadata.count { !$0.genres.isEmpty })), studios \(share(metadata.count { !$0.studios.isEmpty })), "
+        + "tags \(share(metadata.count { !$0.tags.isEmpty })), age rating \(share(metadata.count { $0.officialRating != nil })), "
+        + "community \(share(metadata.count { $0.communityRating != nil })), critic \(share(metadata.count { $0.criticRating != nil })), "
+        + "added \(share(metadata.count { $0.dateAdded != nil })), released \(share(metadata.count { $0.releaseDate != nil }))")
+    print("  people: \(people.count) distinct (name+kind), \(credits) credits, \(pictured) with a picture, \(multiServer) on several servers")
+    print("  age ratings: \(ratings.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+    print("  pictures: \(films.count { $0.video.has4K }) films 4K, \(films.count { $0.video.hasHDR }) HDR, \(films.count { $0.video.width == nil }) unknown")
+    print("  collections: \(index.collections.count) (\(index.collections.filter { $0.collection.name == nil }.count) unnamed), "
+        + "members \(index.collections.map { "\($0.movies.count)+\($0.shows.count)" }.joined(separator: " "))")
+    // Where the copies of one title disagree, which is what the merge rules
+    // settle.
+    let shared = films.filter { $0.copies.count > 1 }.map { $0.copies.map(\.metadata) }
+        + series.filter { $0.copies.count > 1 }.map { $0.copies.map(\.metadata) }
+    func differ<T: Hashable>(_ value: (CatalogMetadata) -> T) -> Int {
+        shared.count { Set($0.map(value)).count > 1 }
+    }
+    let day = Date.FormatStyle(date: .numeric, time: .omitted, timeZone: TimeZone(identifier: "UTC")!)
+    print("  on several servers: \(shared.count); differing in genres \(differ { Set($0.genres.map { MatchName($0) }) }), "
+        + "people \(differ { Set($0.people.map { MergedPerson.ID(name: MatchName($0.name), kind: $0.kind) }) }), "
+        + "age rating \(differ(\.officialRating)), community \(differ(\.communityRating)), "
+        + "release day \(differ { $0.releaseDate?.formatted(day) }), date added \(differ(\.dateAdded))")
+    let newest = series.compactMap(\.latestEpisodeAdded).count
+    print("  shows with a newest-episode date: \(newest)/\(series.count)")
     fflush(stdout)
 }
 

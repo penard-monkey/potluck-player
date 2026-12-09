@@ -98,6 +98,25 @@ public actor MergedLibrary {
         updates { await self.shows() }
     }
 
+    /// The whole merged catalog with its genres, people, collections and
+    /// recently added, computed once. Screens that group or filter read it.
+    public func index() async -> LibraryIndex {
+        let (catalogs, snapshot) = await current()
+        let movies = MovieMerger.merge(catalogs)
+        let shows = ShowMerger.merge(catalogs)
+        return LibraryIndex(
+            movies: movies.map { LibraryEntry(movie: $0, health: snapshot) },
+            shows: shows.map { ShowEntry(show: $0, health: snapshot) },
+            collections: CollectionMerger.merge(catalogs, movies: movies, shows: shows)
+        )
+    }
+
+    /// The index now, then again each time a remote changes state, a
+    /// catalog is refreshed, or a remote is added or removed.
+    public nonisolated func indexUpdates() -> AsyncStream<LibraryIndex> {
+        updates { await self.index() }
+    }
+
     /// The saved catalogs of the profile's remotes, and their health.
     private func current() async -> ([RemoteCatalog], HealthSnapshot) {
         // A catalog left behind by a remote that is no longer in the profile
