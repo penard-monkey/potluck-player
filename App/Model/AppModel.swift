@@ -21,6 +21,19 @@ import WatchHistory
 enum Route: Hashable {
     case title(MovieID)
     case show(ShowID)
+    /// A genre's films and shows, by the genre's name.
+    case genre(String)
+    /// Everything a person is credited in, by their name.
+    case person(String)
+    case collection(CollectionID)
+    /// Every genre, with its count.
+    case genres
+    /// Every collection.
+    case collections
+    /// Every film, newest arrival first.
+    case recentlyAdded
+    /// Every show, newest episode first.
+    case newEpisodes
 }
 
 /// The two halves of the catalog, as the grid's switch names them.
@@ -83,6 +96,20 @@ final class AppModel {
     var sorts: [LibrarySection: LibrarySort] = AppModel.savedSorts() {
         didSet { AppModel.saveSorts(sorts) }
     }
+    /// Filters of the grids that have them, kept between launches.
+    var browseFilters: [BrowseScope: LibraryFilters] = AppModel.savedFilters() {
+        didSet { AppModel.saveFilters(browseFilters) }
+    }
+    /// The search screen's order, kept between launches.
+    var searchSort: LibrarySort = AppModel.savedSearchSort() {
+        didSet { AppModel.saveSearchSort(searchSort) }
+    }
+    /// The grids whose filters are open beside them.
+    var filterPanels: Set<BrowseScope> = []
+    /// The order of the genre pages, for as long as the app runs.
+    var pageSort = LibrarySort()
+    /// The home screen's rows and the filters' choices, for this catalog.
+    private(set) var browse = BrowseSnapshot()
     /// What a random order shuffles by: one order per launch.
     @ObservationIgnored let randomSeed = UInt64.random(in: 0 ... .max)
     private(set) var watchEntries: [MovieID: WatchEntry] = [:]
@@ -95,7 +122,16 @@ final class AppModel {
     /// What the last "import again" did, in a sentence.
     private(set) var importResult: String?
 
-    var path: [Route] = []
+    /// The tab or sidebar item on show (Mac, iPad and iPhone; the Apple
+    /// TV has its own tabs).
+    var tab: AppTab = .home
+    /// Each tab's own navigation.
+    var paths: [AppTab: [Route]] = [:]
+    /// The navigation of the tab on show.
+    var path: [Route] {
+        get { paths[tab] ?? [] }
+        set { paths[tab] = newValue }
+    }
     /// Which half of the catalog the grid shows.
     var section: LibrarySection = .films
     var showsServers = false
@@ -157,10 +193,14 @@ final class AppModel {
                 // Films, shows and collections merged in one go, and made
                 // ready for search away from the main thread.
                 for await index in library.indexUpdates() {
-                    let catalog = await Task.detached(priority: .userInitiated) { SearchCatalog(index) }.value
+                    let (catalog, browse) = await Task.detached(priority: .userInitiated) {
+                        let catalog = SearchCatalog(index)
+                        return (catalog, BrowseSnapshot(catalog))
+                    }.value
                     entries = index.movies
                     showEntries = index.shows
                     searchCatalog = catalog
+                    self.browse = browse
                     hasLoadedLibrary = true
                     refreshContinueWatching()
                 }

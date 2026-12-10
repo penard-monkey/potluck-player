@@ -36,6 +36,9 @@ struct TVRootView: View {
                         TVTitleScreen(id: id)
                     case let .show(id):
                         TVShowScreen(id: id)
+                    default:
+                        // The browsing pages are the other platforms' for now.
+                        EmptyView()
                     }
                 }
         }

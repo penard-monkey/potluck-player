@@ -163,6 +163,10 @@ targets:
           - ContentView.swift
           - DebugSnapshot.swift
           - Screens/LibraryScreen.swift
+          - Screens/HomeScreen.swift
+          - Screens/BrowseScreens.swift
+          - Screens/FilterForm.swift
+          - Screens/TitleExtras.swift
           - Screens/TitleDetailScreen.swift
           - Screens/ShowDetailScreen.swift
           - Screens/PlayerScreen.swift

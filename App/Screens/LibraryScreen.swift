@@ -12,33 +12,243 @@ import Search
 import SwiftUI
 import WatchHistory
 
-/// The merged catalog as a grid of posters, films or shows. A title with no
-/// online copy is greyed out with the reason, and becomes playable again by
-/// itself when a server holding it comes back.
+/// The merged catalog as a grid of posters: every film, every show, or
+/// both found by words, each with its own filters and order kept between
+/// launches. A title with no online copy is greyed out with the reason, and
+/// becomes playable again by itself when a server holding it comes back.
 struct LibraryScreen: View {
     @Environment(AppModel.self) private var app
+    let scope: BrowseScope
+    @State private var localText = ""
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var isCompact: Bool { sizeClass == .compact }
+    #else
+    private let isCompact = false
+    #endif
 
-    private var words: String { app.searchText.trimmingCharacters(in: .whitespaces) }
+    /// The search screen's words are the app's, so a launch request can
+    /// type them; the grids keep their own.
+    private var text: Binding<String> {
+        @Bindable var app = app
+        return scope == .search ? $app.searchText : $localText
+    }
+
+    private var words: String { text.wrappedValue.trimmingCharacters(in: .whitespaces) }
+
+    private var filters: LibraryFilters { app.filters(for: scope) }
+
+    private var filterCount: Int { filters.count(countingKinds: scope == .search) }
 
     /// Found by title, original title, people, genres, studios,
-    /// collections, tags and overview, in the section's order.
-    private var films: [LibraryEntry] { app.films(matching: words) }
+    /// collections, tags and overview, in the grid's order.
+    private var items: [CatalogItem] { app.items(in: scope, text: words) }
 
-    private var shows: [ShowEntry] { app.shows(matching: words) }
-
-    private var isEmpty: Bool { app.entries.isEmpty && app.showEntries.isEmpty }
-
-    private var sectionIsEmpty: Bool {
-        app.section == .films ? app.entries.isEmpty : app.showEntries.isEmpty
+    private var title: String {
+        switch scope {
+        case .films: "Films"
+        case .shows: "Shows"
+        case .search: "Search"
+        }
     }
 
-    private var nothingFound: Bool {
-        app.section == .films ? films.isEmpty : shows.isEmpty
+    private var scopeIsEmpty: Bool {
+        switch scope {
+        case .films: app.entries.isEmpty
+        case .shows: app.showEntries.isEmpty
+        case .search: app.entries.isEmpty && app.showEntries.isEmpty
+        }
     }
 
-    /// Remotes that are not online, which explain greyed-out titles.
-    private var troubled: [Remote] {
-        app.remotes.filter {
+    /// The search screen waits for words or a filter before listing.
+    private var waitsForQuery: Bool { scope == .search && words.isEmpty && filterCount == 0 }
+
+    var body: some View {
+        Group {
+            if let empty = LibraryEmptyState(app: app) {
+                empty
+            } else if scopeIsEmpty {
+                ContentUnavailableView(
+                    scope == .films ? "No films" : "No shows",
+                    systemImage: scope == .films ? "film.stack" : "tv",
+                    description: Text("None of your servers has any.")
+                )
+            } else if waitsForQuery {
+                SearchSuggestions()
+            } else {
+                let items = items
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if filterCount > 0 {
+                            ActiveFiltersBar(count: filterCount, found: items.count) {
+                                app.browseFilters[scope] = nil
+                            } edit: {
+                                showsFilters.wrappedValue = true
+                            }
+                        }
+                        if items.isEmpty {
+                            nothingFound
+                        } else {
+                            ItemGrid(items: items)
+                        }
+                    }
+                    .padding()
+                }
+            }
+        }
+        .navigationTitle(title)
+        #if !os(macOS)
+        .navigationBarTitleDisplayMode(scope == .search ? .large : .inline)
+        #endif
+        .searchable(text: text, prompt: scope == .search ? "Titles, people, genres, studios" : "Titles, people, genres")
+        .toolbar {
+            if !scopeIsEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showsFilters.wrappedValue.toggle()
+                    } label: {
+                        Label(
+                            filterCount > 0 ? "Filters (\(filterCount))" : "Filters",
+                            systemImage: filterCount > 0
+                                ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
+                        )
+                    }
+                    .help("Filters")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    SortMenu(sort: sortBinding)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) { ServersButton() }
+        }
+        // Beside the grid where there is room, a sheet on the iPhone.
+        .inspector(isPresented: isCompact ? .constant(false) : showsFilters) {
+            FilterForm(scope: scope)
+                .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
+        }
+        .sheet(isPresented: isCompact ? showsFilters : .constant(false)) {
+            FilterForm(scope: scope, isSheet: true)
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    @ViewBuilder
+    private var nothingFound: some View {
+        if words.isEmpty {
+            ContentUnavailableView {
+                Label("Nothing matches the filters", systemImage: "line.3.horizontal.decrease.circle")
+            } description: {
+                Text("Loosen a filter, or reset them all.")
+            } actions: {
+                Button("Reset Filters") { app.browseFilters[scope] = nil }
+            }
+        } else {
+            ContentUnavailableView.search(text: words)
+        }
+    }
+
+    private var showsFilters: Binding<Bool> {
+        let scope = scope
+        return Binding { app.filterPanels.contains(scope) } set: { shown in
+            if shown { app.filterPanels.insert(scope) } else { app.filterPanels.remove(scope) }
+        }
+    }
+
+    /// The grid's order, kept in the app model.
+    private var sortBinding: Binding<LibrarySort> {
+        let scope = scope
+        return Binding { app.sort(for: scope) } set: { app.setSort($0, for: scope) }
+    }
+}
+
+/// What the screens show before there is anything to browse: no servers
+/// yet, or nothing loaded yet. Nil once there is a catalog.
+struct LibraryEmptyState: View {
+    @Environment(AppModel.self) private var environmentApp
+    private let noServers: Bool
+    private let loaded: Bool
+
+    init?(app: AppModel) {
+        guard app.entries.isEmpty, app.showEntries.isEmpty else { return nil }
+        noServers = app.remotes.isEmpty
+        loaded = app.hasLoadedLibrary
+    }
+
+    var body: some View {
+        if noServers {
+            ContentUnavailableView {
+                Label("No servers yet", systemImage: "server.rack")
+            } description: {
+                Text("Everyone brings their own films. Add a Jellyfin server to see what is on it.")
+            } actions: {
+                Button("Add a Server") { environmentApp.showsServers = true }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else {
+            ContentUnavailableView(
+                loaded ? "Nothing here yet" : "Loading…",
+                systemImage: "film.stack",
+                description: Text("Films and shows appear once one of your servers has answered.")
+            )
+        }
+    }
+}
+
+/// How many filters are set and how many titles they leave, with a way to
+/// change them or take them all off.
+private struct ActiveFiltersBar: View {
+    let count: Int
+    let found: Int
+    let reset: () -> Void
+    let edit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: edit) {
+                Label(
+                    "\(count == 1 ? "1 filter" : "\(count) filters") · \(found == 1 ? "1 title" : "\(found) titles")",
+                    systemImage: "line.3.horizontal.decrease.circle.fill"
+                )
+            }
+            .buttonStyle(.borderless)
+            Spacer()
+            Button("Reset", action: reset)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .font(.callout)
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// The search screen before anything is typed: genres to browse.
+private struct SearchSuggestions: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Find films and shows by title, person, genre or studio, or set filters.")
+                    .foregroundStyle(.secondary)
+                Text("Genres")
+                    .font(.title3.weight(.semibold))
+                    .padding(.top, 8)
+                GenreChips(genres: app.browse.genresByCount.map(\.name), wraps: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+    }
+}
+
+/// The servers screen, from a screen's toolbar. A warning sign while a
+/// server is away.
+struct ServersButton: View {
+    @Environment(AppModel.self) private var app
+
+    private var troubled: Bool {
+        app.remotes.contains {
             switch app.health(of: $0.id) {
             case .offline, .needsSignIn: true
             case .online, .unknown: false
@@ -47,116 +257,54 @@ struct LibraryScreen: View {
     }
 
     var body: some View {
-        @Bindable var app = app
-        Group {
-            if app.remotes.isEmpty, isEmpty {
-                ContentUnavailableView {
-                    Label("No servers yet", systemImage: "server.rack")
-                } description: {
-                    Text("Everyone brings their own films. Add a Jellyfin server to see what is on it.")
-                } actions: {
-                    Button("Add a Server") { app.showsServers = true }
-                        .buttonStyle(.borderedProminent)
-                }
-            } else if isEmpty {
-                ContentUnavailableView(
-                    app.hasLoadedLibrary ? "Nothing here yet" : "Loading…",
-                    systemImage: "film.stack",
-                    description: Text("Films and shows appear once one of your servers has answered.")
-                )
-            } else if sectionIsEmpty {
-                ContentUnavailableView(
-                    app.section == .films ? "No films" : "No shows",
-                    systemImage: app.section == .films ? "film.stack" : "tv",
-                    description: Text("None of your servers has any.")
-                )
-            } else if nothingFound {
-                ContentUnavailableView.search(text: app.searchText)
-            } else {
-                grid
-            }
+        Button {
+            app.showsServers = true
+        } label: {
+            Label("Servers", systemImage: troubled ? "exclamationmark.triangle" : "server.rack")
         }
-        .navigationTitle(app.section.rawValue)
-        #if !os(macOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .searchable(text: $app.searchText, prompt: "Titles, people, genres")
-        .toolbar {
-            if !isEmpty {
-                ToolbarItem(placement: .principal) {
-                    Picker("Show", selection: $app.section) {
-                        ForEach(LibrarySection.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                }
-            }
-            if !sectionIsEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    SortMenu(sort: sortBinding)
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    app.showsServers = true
-                } label: {
-                    Label("Servers", systemImage: troubled.isEmpty ? "server.rack" : "exclamationmark.triangle")
-                }
-                .help("Servers")
-            }
-        }
+        .help("Servers")
     }
+}
 
-    /// The section's order, kept in the app model.
-    private var sortBinding: Binding<LibrarySort> {
-        let section = app.section
-        return Binding { app.sort(for: section) } set: { app.sorts[section] = $0 }
-    }
+/// Films and shows as a grid of posters.
+struct ItemGrid: View {
+    let items: [CatalogItem]
 
-    private var grid: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if !troubled.isEmpty {
-                    ServerTroubleBanner(remotes: troubled)
-                }
-                if words.isEmpty, !app.continueWatching.isEmpty {
-                    ContinueWatchingRow(items: app.continueWatching)
-                }
-                if words.isEmpty {
-                    FavouritesRow(section: app.section)
-                }
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 128, maximum: 190), spacing: 16, alignment: .top)],
-                    spacing: 22
-                ) {
-                    switch app.section {
-                    case .films:
-                        ForEach(films) { entry in
-                            NavigationLink(value: Route.title(entry.id)) {
-                                PosterCard(entry: entry)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { FavouriteMenuItem(movie: entry.movie) }
-                        }
-                    case .shows:
-                        ForEach(shows) { entry in
-                            NavigationLink(value: Route.show(entry.id)) {
-                                ShowCard(entry: entry)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { FavouriteMenuItem(show: entry.show) }
-                        }
-                    }
-                }
-            }
-            .padding()
+    var body: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 128, maximum: 190), spacing: 16, alignment: .top)],
+            spacing: 22
+        ) {
+            ForEach(items) { ItemLink(item: $0) }
         }
     }
 }
 
-/// Says which servers are away, above the grid. Opens the servers screen.
+/// A film's or show's poster, opening its page, with its menu.
+struct ItemLink: View {
+    let item: CatalogItem
+    /// Shown under the title in place of the year, such as a character.
+    var caption: String?
+
+    var body: some View {
+        NavigationLink(value: item.route) {
+            switch item {
+            case let .movie(entry): PosterCard(entry: entry, caption: caption)
+            case let .show(entry): ShowCard(entry: entry, caption: caption)
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            switch item {
+            case let .movie(entry): FavouriteMenuItem(movie: entry.movie)
+            case let .show(entry): FavouriteMenuItem(show: entry.show)
+            }
+        }
+    }
+}
+
 /// The grid's order: a field, and which way.
-private struct SortMenu: View {
+struct SortMenu: View {
     @Binding var sort: LibrarySort
 
     var body: some View {
@@ -186,7 +334,9 @@ private struct SortMenu: View {
     }
 }
 
-private struct ServerTroubleBanner: View {
+/// Says which servers are away, above the home screen. Opens the servers
+/// screen.
+struct ServerTroubleBanner: View {
     @Environment(AppModel.self) private var app
     let remotes: [Remote]
 
@@ -216,6 +366,7 @@ private struct ServerTroubleBanner: View {
 struct PosterCard: View {
     @Environment(AppModel.self) private var app
     let entry: LibraryEntry
+    var caption: String?
 
     var body: some View {
         let reason = entry.unavailableReason(serverName: app.serverName)
@@ -259,8 +410,9 @@ struct PosterCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
-            } else if let year = entry.movie.year {
-                Text(String(year))
+            } else if let line = caption ?? entry.movie.year.map({ String($0) }) {
+                Text(line)
+                    .lineLimit(2)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -275,6 +427,7 @@ struct PosterCard: View {
 struct ShowCard: View {
     @Environment(AppModel.self) private var app
     let entry: ShowEntry
+    var caption: String?
 
     var body: some View {
         let reason = entry.unavailableReason(health: { app.health(of: $0) }, serverName: app.serverName)
@@ -308,7 +461,8 @@ struct ShowCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
             } else {
-                Text(entry.availabilitySummary)
+                Text(caption ?? entry.availabilitySummary)
+                    .lineLimit(2)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -321,37 +475,30 @@ struct ShowCard: View {
 
 /// What to carry on with, in a row above the grid: the next episode of each
 /// show the person has started, and films stopped partway through.
-private struct ContinueWatchingRow: View {
+struct ContinueWatchingRow: View {
     @Environment(AppModel.self) private var app
     let items: [ContinueItem]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Continue Watching")
-                .font(.title3.weight(.semibold))
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(items) { item in
-                        Button {
-                            open(item)
-                        } label: {
-                            ContinueCard(item: item)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            switch item {
-                            case let .film(entry, _):
-                                Button("Go to Film") { app.path = [.title(entry.id)] }
-                                FavouriteMenuItem(movie: entry.movie)
-                            case let .episode(_, show):
-                                Button("Go to Show") { app.path = [.show(show.id)] }
-                                FavouriteMenuItem(show: show.show)
-                            }
-                        }
+        BrowseRow(title: "Continue Watching") {
+            ForEach(items) { item in
+                Button {
+                    open(item)
+                } label: {
+                    ContinueCard(item: item)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    switch item {
+                    case let .film(entry, _):
+                        Button("Go to Film") { app.path = [.title(entry.id)] }
+                        FavouriteMenuItem(movie: entry.movie)
+                    case let .episode(_, show):
+                        Button("Go to Show") { app.path = [.show(show.id)] }
+                        FavouriteMenuItem(show: show.show)
                     }
                 }
             }
-            Divider().padding(.top, 6)
         }
     }
 
@@ -466,42 +613,5 @@ private struct ContinueCard: View {
 
     private var left: String {
         place.map { "\(max(0, $0.length - $0.position).formattedAsLength) left" } ?? ""
-    }
-}
-
-/// The favourite films or shows, most recently added first, in a row above
-/// the grid. Nothing is shown when there are none.
-private struct FavouritesRow: View {
-    @Environment(AppModel.self) private var app
-    let section: LibrarySection
-
-    var body: some View {
-        let films = section == .films ? app.favouriteFilms : []
-        let shows = section == .shows ? app.favouriteShows : []
-        if !films.isEmpty || !shows.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Favourites")
-                    .font(.title3.weight(.semibold))
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(films) { entry in
-                            NavigationLink(value: Route.title(entry.id)) {
-                                PosterCard(entry: entry).frame(width: 120)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { FavouriteMenuItem(movie: entry.movie) }
-                        }
-                        ForEach(shows) { entry in
-                            NavigationLink(value: Route.show(entry.id)) {
-                                ShowCard(entry: entry).frame(width: 120)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu { FavouriteMenuItem(show: entry.show) }
-                        }
-                    }
-                }
-                Divider().padding(.top, 6)
-            }
-        }
     }
 }
