@@ -109,6 +109,10 @@ import Testing
         #expect(TrackLanguage.code("ger") == "de")
         #expect(TrackLanguage.code("chi") == "zh")
         #expect(TrackLanguage.code("pt-BR") == "pt")
+        // VLC's names for languages.
+        #expect(TrackLanguage.code("English") == "en")
+        #expect(TrackLanguage.code("Spanish") == "es")
+        #expect(TrackLanguage.code("Español") == "es")
         #expect(TrackLanguage.code("und") == nil)
         #expect(TrackLanguage.code("qaa") == nil)
         #expect(TrackLanguage.code("  ") == nil)

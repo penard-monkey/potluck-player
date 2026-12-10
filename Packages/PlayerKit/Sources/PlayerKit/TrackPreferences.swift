@@ -154,11 +154,30 @@ public enum TrackLanguage {
         if ["und", "mul", "zxx", "mis", "unknown", "none"].contains(raw) { return nil }
         // Reserved for local use, with no meaning between files.
         if raw.count == 3, raw >= "qaa", raw <= "qtz" { return nil }
+        // VLC gives a language's name ("English"), not its code.
+        if raw.count > 3, let code = byName[raw] { return code }
         if let code = Locale.Language(identifier: raw).languageCode, code.isISOLanguage {
             return code.identifier(.alpha2) ?? code.identifier
         }
         return raw
     }
+
+    /// Two-letter codes by a language's name in lower case: in English, in
+    /// the person's language and in the language itself ("spanish",
+    /// "español").
+    private static let byName: [String: String] = {
+        var names: [String: String] = [:]
+        let english = Locale(identifier: "en")
+        for code in Locale.LanguageCode.isoLanguageCodes {
+            guard let alpha2 = code.identifier(.alpha2) else { continue }
+            for locale in [english, Locale.current, Locale(identifier: alpha2)] {
+                if let name = locale.localizedString(forLanguageCode: alpha2)?.lowercased(), names[name] == nil {
+                    names[name] = alpha2
+                }
+            }
+        }
+        return names
+    }()
 
     /// Codes for a list of languages, in order, each once.
     public static func codes(_ list: [String]) -> [String] {
