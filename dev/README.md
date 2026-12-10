@@ -81,6 +81,12 @@ test the "needs sign-in" state, delete an account or change its password while
 the app is signed in with it. `dev/servers reset` followed by `up` puts
 everything back.
 
+Quick Connect is on on both servers (Jellyfin's default; `curl
+http://127.0.0.1:8196/QuickConnect/Enabled` says `true`). To approve a code
+the app shows, sign in to the server in a browser as `viewer`, open the user
+settings, choose Quick Connect and type it; or let a debug build approve its
+own with `POTLUCK_QUICK_CONNECT_APPROVE` (AGENTS.md, "Quick Connect").
+
 ## Where things are kept
 
 Films and server state are kept outside the repository, in

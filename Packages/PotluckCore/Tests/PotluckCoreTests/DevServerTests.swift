@@ -179,6 +179,40 @@ struct DevServerTests {
         for remote in remotes { try await store.signOut(remote.id) }
     }
 
+    // MARK: Quick Connect and schemes
+
+    @Test func quickConnectSignsInOnceTheCodeIsApproved() async throws {
+        let identity = ClientIdentity(name: "Potluck Player Tests", deviceName: "tests")
+        let store = RemoteStore(credentials: InMemoryCredentialStore(), identity: identity)
+        let address = RemoteAddress(host: DevServers.host, port: DevServers.portA)
+        #expect(try await RemoteConnection.quickConnectEnabled(at: address, identity: identity))
+        let request = try await store.startQuickConnect(at: address)
+        #expect(!request.code.isEmpty)
+
+        // The viewer approves the code from "another device": a sign-in of
+        // its own, as Jellyfin's web interface would be.
+        let approver = RemoteStore(credentials: InMemoryCredentialStore(), identity: ClientIdentity(deviceName: "approver"))
+        let viewer = try await approver.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        let waiting = Task { try await store.finishQuickConnect(request, interval: .milliseconds(500)) }
+        try await approver.connection(for: viewer.id).approveQuickConnect(code: request.code)
+        let remote = try await waiting.value
+
+        #expect(remote.id == viewer.id)
+        #expect(remote.username == DevServers.viewer)
+        try await store.connection(for: remote.id).checkToken(timeout: .seconds(5))
+        try await store.signOut(remote.id)
+        try await approver.signOut(viewer.id)
+    }
+
+    @Test func httpsToTheDevServersPlainPortSaysToUseHTTP() async throws {
+        let address = RemoteAddress(scheme: .https, host: DevServers.host, port: DevServers.portA)
+        await #expect(throws: RemoteError.wrongScheme(expected: .http)) {
+            try await RemoteConnection.serverInfo(at: address, identity: ClientIdentity(deviceName: "tests"), timeout: .seconds(5))
+        }
+    }
+
     // MARK: Several addresses
 
     /// This Mac's own name on the local network, read at run time: it is the

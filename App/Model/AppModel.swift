@@ -146,6 +146,10 @@ final class AppModel {
     /// A server's addresses asked for by a launch request: the servers
     /// screen opens showing them.
     var showsAddressesOf: RemoteID?
+    /// The add-server form asked for by a launch request
+    /// (`POTLUCK_ADD_SERVER`): what to put in its address field, as if
+    /// pasted, and whether to start Quick Connect at once.
+    var addServerAtLaunch: (text: String, quickConnect: Bool)?
     #endif
     /// What is playing, if anything. The player covers the whole window.
     private(set) var playback: PlaybackModel?
@@ -321,17 +325,45 @@ final class AppModel {
     /// Signs in to a server and adds it. When it is the same account on a
     /// server the profile has, the remote is repaired, and an address it did
     /// not have is added to it.
-    func signIn(host: String, port: Int, username: String, password: String) async throws {
+    func signIn(address: RemoteAddress, username: String, password: String) async throws {
         let before = remotes.count
-        let remote = try await store.signIn(host: host, port: port, username: username, password: password)
+        let remote = try await store.signIn(address: address, username: username, password: password)
+        await signedIn(remote, at: address, before: before, how: "")
+    }
+
+    /// Whether the server at an address offers Quick Connect. False when it
+    /// cannot be asked.
+    func quickConnectEnabled(at address: RemoteAddress) async -> Bool {
+        (try? await store.quickConnectEnabled(at: address)) ?? false
+    }
+
+    /// Asks the server for a Quick Connect code. `remote` when signing in to
+    /// one again.
+    func startQuickConnect(at address: RemoteAddress, for remote: RemoteID?) async throws -> RemoteConnection.QuickConnectRequest {
+        let request = try await store.startQuickConnect(at: address, for: remote)
+        // The code and its secret never go in the log.
+        Log.app("Quick Connect started \(address.network.phrase)")
+        return request
+    }
+
+    /// Waits until the person approves the code on another device, then
+    /// saves the login as a sign-in with a password does. Cancelling the
+    /// task stops the checks.
+    func finishQuickConnect(_ request: RemoteConnection.QuickConnectRequest) async throws {
+        let before = remotes.count
+        let remote = try await store.finishQuickConnect(request)
+        await signedIn(remote, at: request.address, before: before, how: " with Quick Connect")
+    }
+
+    private func signedIn(_ remote: Remote, at address: RemoteAddress, before: Int, how: String) async {
         let added = await store.remotes.count > before
-        Log.app("Signed in to \(remote.serverName) \(RemoteAddress(host: host, port: port).network.phrase)\(added ? "" : "; \(remote.addresses.count) addresses")")
+        Log.app("Signed in to \(remote.serverName)\(how) \(address.network.phrase)\(address.scheme == .https ? " over https" : "")\(added ? "" : "; \(remote.addresses.count) addresses")")
         healthSnapshot = await health.recheckAddresses()
     }
 
     /// Adds an address to a remote, once its own server answers there.
-    func addAddress(host: String, port: Int, to id: RemoteID) async throws {
-        let remote = try await store.addAddress(host: host, port: port, to: id)
+    func addAddress(_ address: RemoteAddress, to id: RemoteID) async throws {
+        let remote = try await store.addAddress(address, to: id)
         Log.app("\(remote.serverName) has \(remote.addresses.count) addresses")
         healthSnapshot = await health.recheckAddresses()
     }

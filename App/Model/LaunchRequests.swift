@@ -20,14 +20,26 @@ import WatchHistory
 /// - `POTLUCK_DATA_DIR`: keep the app's files in this folder (read in
 ///   `AppModel`), to start from nothing without touching real data.
 /// - `POTLUCK_REMOTES`: remotes to sign in to when missing, as
-///   `host:port:name:password` joined by `;`. For the dev servers' throwaway
-///   accounts; a real password does not belong in a shell history. The same
+///   `host:port:name:password` joined by `;`. An address with a scheme is
+///   written `https://demo.example/jellyfin|name|password`: an entry that
+///   starts with `http://` or `https://` has its three fields joined by `|`,
+///   the address in any form the add-server form takes. For the dev
+///   servers' throwaway accounts; a real password does not belong in a shell history. The same
 ///   server and account at another address (`localhost` and `127.0.0.1`)
 ///   adds that address to the remote.
 /// - `POTLUCK_SCREEN=servers`: open the servers screen. `=about` opens About &
 ///   Licences (on the Mac, the sheet the app menu opens). `=feedback` opens
 ///   Send Feedback, when the two variables below are set. `=addresses`
 ///   opens the addresses of the first server that has several.
+/// - `POTLUCK_ADD_SERVER='https://jellyfin.example.com/jellyfin'`: open the
+///   add-server form with this in its address field, as if pasted, so it is
+///   split into the scheme, host, port and path fields. With
+///   `POTLUCK_QUICK_CONNECT=1` it also starts Quick Connect, once the server
+///   says it offers it, and shows the code. `POTLUCK_QUICK_CONNECT_APPROVE=
+///   'viewer:potluck-dev'` then approves the code itself after eight seconds
+///   (`POTLUCK_QUICK_CONNECT_APPROVE_DELAY`), signed in as that dev-server
+///   account in a sign-in of its own that is ended afterwards: the code never
+///   leaves the app. Dev servers' throwaway accounts only.
 /// - `POTLUCK_ORFIS_URL` and `POTLUCK_ORFIS_KEY`: the address and a product
 ///   key of a laptop's Orfis (`http://localhost:4100`), read in
 ///   `Feedback.swift`. Send Feedback is only offered in a debug build when
@@ -86,26 +98,29 @@ extension AppModel {
 
         if let list = environment["POTLUCK_REMOTES"] {
             let known = await store.remotes
-            for item in list.split(separator: ";") {
-                let parts = item.split(separator: ":", maxSplits: 3).map(String.init)
-                guard parts.count == 4, let port = Int(parts[1]) else {
-                    Log.app("POTLUCK_REMOTES: cannot read an entry (want host:port:name:password)")
+            for item in list.split(separator: ";").map(String.init) {
+                guard let (address, name, password) = Self.remoteEntry(item) else {
+                    Log.app("POTLUCK_REMOTES: cannot read an entry (want host:port:name:password or https://host/path|name|password)")
                     continue
                 }
                 let isKnown = known.contains {
-                    $0.addresses.contains(RemoteAddress(host: parts[0], port: port))
-                        && $0.username.caseInsensitiveCompare(parts[2]) == .orderedSame
+                    $0.addresses.contains(address) && $0.username.caseInsensitiveCompare(name) == .orderedSame
                 }
                 if isKnown { continue }
                 do {
-                    try await signIn(host: parts[0], port: port, username: parts[2], password: parts[3])
+                    try await signIn(address: address, username: name, password: password)
                 } catch {
-                    Log.app("POTLUCK_REMOTES: could not sign in to \(parts[0]):\(port): \(error)")
+                    // The network's kind only: the address may be a real one.
+                    Log.app("POTLUCK_REMOTES: could not sign in \(address.network.phrase): \(error)")
                 }
             }
         }
 
         if environment["POTLUCK_SCREEN"] == "servers" { showsServers = true }
+        if let text = environment["POTLUCK_ADD_SERVER"] {
+            addServerAtLaunch = (text, environment["POTLUCK_QUICK_CONNECT"] != nil)
+            showsServers = true
+        }
         if environment["POTLUCK_SCREEN"] == "addresses" {
             // The first server with more than one address, else the first.
             let remotes = await store.remotes
@@ -201,6 +216,52 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.app("POTLUCK_OPEN: no title containing \"\(wanted)\"")
+    }
+
+    /// One entry of `POTLUCK_REMOTES`: `host:port:name:password`, or, for an
+    /// address with a scheme, `<address>|name|password`, the address in any
+    /// form the add-server form takes (`https://demo.example/jellyfin`).
+    static func remoteEntry(_ item: String) -> (RemoteAddress, String, String)? {
+        let lowered = item.lowercased()
+        if lowered.hasPrefix("http://") || lowered.hasPrefix("https://") {
+            let parts = item.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3, !parts[1].isEmpty else { return nil }
+            var entry = AddressEntry()
+            entry.host = parts[0]
+            guard let address = entry.address else { return nil }
+            return (address, parts[1], parts[2])
+        }
+        let parts = item.split(separator: ":", maxSplits: 3).map(String.init)
+        guard parts.count == 4, let port = Int(parts[1]) else { return nil }
+        return (RemoteAddress(host: parts[0], port: port), parts[2], parts[3])
+    }
+
+    /// `POTLUCK_QUICK_CONNECT_APPROVE`: approves a Quick Connect code as a
+    /// dev-server account would from another device, after a pause for a
+    /// picture of the code.
+    func approveQuickConnectIfAsked(_ request: RemoteConnection.QuickConnectRequest) {
+        let environment = ProcessInfo.processInfo.environment
+        guard let login = environment["POTLUCK_QUICK_CONNECT_APPROVE"] else { return }
+        let parts = login.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else {
+            Log.app("POTLUCK_QUICK_CONNECT_APPROVE: cannot read it (want name:password)")
+            return
+        }
+        let delay = environment["POTLUCK_QUICK_CONNECT_APPROVE_DELAY"].flatMap(Double.init) ?? 8
+        Task {
+            try? await Task.sleep(for: .seconds(delay))
+            // A store of its own, kept in memory: the approving sign-in is
+            // "another device", never saved with the app's logins.
+            let approver = RemoteStore(credentials: InMemoryCredentialStore(), identity: ClientIdentity(deviceName: "approver"))
+            do {
+                let remote = try await approver.signIn(address: request.address, username: parts[0], password: parts[1])
+                try await approver.connection(for: remote.id).approveQuickConnect(code: request.code)
+                try? await approver.signOut(remote.id)
+                Log.app("POTLUCK_QUICK_CONNECT_APPROVE: approved")
+            } catch {
+                Log.app("POTLUCK_QUICK_CONNECT_APPROVE: could not approve: \(error)")
+            }
+        }
     }
 
     private func openBrowsePage(_ wanted: String) async {
