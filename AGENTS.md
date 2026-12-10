@@ -123,9 +123,9 @@ playback engines make this a condition of giving the app to anyone.
 - `App/TV/`: the Apple TV app's own screens and entry point, built by the
   `PotluckPlayerTV` target. See "Apple TV" below.
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
-  `Merging`, `WatchHistory`, each building on the ones before it; one test
-  target, `PotluckCoreTests`; and `potluck-catalog`, a command-line tool that
-  lists the merged catalog, films and shows.
+  `Merging`, `WatchHistory`, `Search`, each building on the ones before it;
+  one test target, `PotluckCoreTests`; and `potluck-catalog`, a command-line
+  tool that lists the merged catalog, films and shows.
 - `Packages/PlayerKit/`: two modules. `PlayerKit` has the `Player`
   protocol, `PlayerEvent` and `PlayerFailure`; the mpv engine in
   `Engines/MPV` (MPVKit); `PlayerEngine.makePlayer()` to create a player,
@@ -668,9 +668,9 @@ In the app:
 
 ## Metadata
 
-The catalog keeps, for films and shows (series level), genres, people,
-studios, tags, age rating, community and critic scores, date added and
-release date (`CatalogMetadata`), and for every file its picture size and
+The catalog keeps, for films and shows (series level), original title,
+genres, people, studios, tags, age rating, community and critic scores,
+date added and release date (`CatalogMetadata`), and for every file its picture size and
 HDR (`VideoInfo`). Episodes keep their date added and picture only.
 Collections are the servers' BoxSets (`CollectionCopy`), with films'
 `TmdbCollection` IDs. All of it is read from stock Jellyfin in the same
@@ -678,6 +678,7 @@ requests as before, plus one for BoxSets and one per BoxSet for its members.
 
 Merging (`MergedMetadata`, `CollectionMerger`) follows these rules:
 
+- **Original titles**: every copy's, matched by `MatchName`.
 - **Genres, studios and tags**: the union, matched by `MatchName` (case,
   accents and spacing set aside); the first spelling met is kept.
 - **People** match by name and kind (actor, director…), never by person ID,
@@ -702,6 +703,36 @@ The catalog file's version (`CatalogCache.version`) goes up whenever what
 is saved changes; a file of another version is fetched again, never read.
 `potluck-catalog --stats` measures fetch time and cache size and counts the
 metadata without printing a title.
+
+## Search, filters and sorting
+
+The `Search` module answers a `LibraryQuery` (words, `LibraryFilters`,
+`LibrarySort`) over a `SearchCatalog`, which is a `LibraryIndex` made ready
+once: text folded, values worked out. Every screen that searches, filters
+or sorts goes through it; do not filter `entries` by hand.
+
+- **The query is a plain `Codable` value**, so a screen can keep the last
+  one. Fields added later must decode as unset from an older one.
+- **Text**: every word must be found, anywhere, in the title, sort or
+  original title, people, genres, studios, collections, tags or overview,
+  with case, accents and punctuation set aside (`SearchText`). Titles found
+  by name come first, then by a person, then the rest; the query's sort
+  applies within each group.
+- **Filters and sorts that read history or favourites** take them from a
+  `QueryContext` (the app passes `favouriteEntries`, settled by
+  `FavouritesStore.resolve`), never from a server. Play count is 1 or 0 for a film
+  (history keeps whether it was played, not how often) and the number of
+  played episodes for a show.
+- **Missing values always sort last**, whichever the direction; equal
+  values go in name order. Random is stable for a `randomSeed` (the app
+  picks one per launch).
+- **It must stay quick**: `SearchPerformanceTests` prints the times on
+  5,000 titles. In a release build (`swift test -c release --filter
+  SearchPerformance`) a query takes a few milliseconds and preparing the
+  catalog about 130 ms, which the app does away from the main thread.
+- The grid's sort is kept per section in `UserDefaults`
+  (`AppModel.sorts`); its default is by name, A to Z.
+  `POTLUCK_SEARCH` and `POTLUCK_SORT` drive both from a terminal.
 
 ## Dev servers
 

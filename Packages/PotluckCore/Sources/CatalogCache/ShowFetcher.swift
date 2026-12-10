@@ -212,6 +212,7 @@ struct ShowItem: Decodable, ServerMetadataItem {
     var Id: String
     var Name: String?
     var SortName: String?
+    var OriginalTitle: String?
     var ProductionYear: Int?
     var ProviderIds: [String: String?]?
     var RunTimeTicks: Int64?

@@ -22,7 +22,7 @@ let package = Package(
     products: [
         .library(
             name: "PotluckCore",
-            targets: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory"]
+            targets: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search"]
         ),
         // Lists the merged catalog from the dev servers. See dev/README.md.
         .executable(name: "potluck-catalog", targets: ["PotluckCatalogTool"]),
@@ -37,13 +37,14 @@ let package = Package(
         .target(name: "CatalogCache", dependencies: ["Remotes", "HealthChecks", jellyfinAPI]),
         .target(name: "Merging", dependencies: ["Remotes", "HealthChecks", "CatalogCache"]),
         .target(name: "WatchHistory", dependencies: ["Remotes", "CatalogCache", "Merging", jellyfinAPI]),
+        .target(name: "Search", dependencies: ["CatalogCache", "Merging", "WatchHistory"]),
         .executableTarget(
             name: "PotluckCatalogTool",
-            dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory"]
+            dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search"]
         ),
         .testTarget(
             name: "PotluckCoreTests",
-            dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", jellyfinAPI]
+            dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search", jellyfinAPI]
         ),
     ]
 )
