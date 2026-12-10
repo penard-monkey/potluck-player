@@ -40,7 +40,7 @@ final class PosterLoader {
 
     private let directory: URL
     private let session: URLSession
-    private let memory = NSCache<NSURL, PlatformImage>()
+    private let memory = NSCache<NSString, PlatformImage>()
 
     init(directory: URL) {
         self.directory = directory
@@ -54,12 +54,16 @@ final class PosterLoader {
     /// the online servers in the order given (nearest first).
     func poster(from sources: [Source]) async -> PlatformImage? {
         for source in sources {
-            if let image = memory.object(forKey: source.url as NSURL) { return image }
+            if let image = memory.object(forKey: Self.key(for: source.url)) { return image }
         }
         for source in sources {
-            let file = file(for: source.url)
-            if let data = await Self.read(file), let image = PlatformImage(data: data) {
-                memory.setObject(image, forKey: source.url as NSURL)
+            // Saved under the address it came from before posters were kept
+            // whatever the address: read once, then saved under the new name.
+            let legacy = file(named: source.url.absoluteString)
+            for file in [file(for: source.url), legacy] {
+                guard let data = await Self.read(file), let image = PlatformImage(data: data) else { continue }
+                memory.setObject(image, forKey: Self.key(for: source.url))
+                if file == legacy { await Self.write(data, to: self.file(for: source.url), in: directory) }
                 return image
             }
         }
@@ -68,15 +72,27 @@ final class PosterLoader {
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let image = PlatformImage(data: data)
             else { continue }
-            memory.setObject(image, forKey: source.url as NSURL)
+            memory.setObject(image, forKey: Self.key(for: source.url))
             await Self.write(data, to: file(for: source.url), in: directory)
             return image
         }
         return nil
     }
 
+    /// A poster is kept by its path and query, not its host and port: a
+    /// server reached at another address (at home, away) has the same
+    /// posters. Item IDs are unique on a server and between servers.
+    private static func key(for url: URL) -> NSString {
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        return "\(components?.path ?? url.path)?\(components?.query ?? "")" as NSString
+    }
+
     private func file(for url: URL) -> URL {
-        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+        file(named: Self.key(for: url) as String)
+    }
+
+    private func file(named name: String) -> URL {
+        let digest = SHA256.hash(data: Data(name.utf8))
         let name = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
         return directory.appending(path: name, directoryHint: .notDirectory)
     }

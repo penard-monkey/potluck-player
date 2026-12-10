@@ -9,6 +9,7 @@ import CloudKit
 import Foundation
 import HealthChecks
 import Merging
+import Network
 import Observation
 import Remotes
 import WatchHistory
@@ -67,6 +68,8 @@ final class AppModel {
 
     private(set) var remotes: [Remote] = []
     private(set) var healthSnapshot: HealthSnapshot = [:]
+    /// The address each remote is used at now, as the health checks chose.
+    private(set) var addressesInUse: [RemoteID: RemoteAddress] = [:]
     private(set) var entries: [LibraryEntry] = []
     /// False until the merged catalog has been read once.
     private(set) var hasLoadedLibrary = false
@@ -93,6 +96,9 @@ final class AppModel {
     /// Send Feedback asked for by a launch request: the servers screen opens
     /// showing it.
     var showsFeedback = false
+    /// A server's addresses asked for by a launch request: the servers
+    /// screen opens showing them.
+    var showsAddressesOf: RemoteID?
     #endif
     /// What is playing, if anything. The player covers the whole window.
     private(set) var playback: PlaybackModel?
@@ -153,6 +159,31 @@ final class AppModel {
                 for await snapshot in await health.updates() { healthSnapshot = snapshot }
             },
             Task { [self] in
+                for await addresses in await store.addressUpdates() {
+                    for (id, address) in addresses where addressesInUse[id].map({ $0 != address }) ?? false {
+                        // The kind of network only: the log holds no address.
+                        Log.app("\(serverName(id)) is now reached \(address.network.phrase)")
+                    }
+                    addressesInUse = addresses
+                }
+            },
+            Task { [self] in
+                // Coming home, a server's address on the local network
+                // answers again and is preferred: try every address at once
+                // when the network changes, not only at the next recheck.
+                var first = true
+                for await _ in NetworkChanges.stream() {
+                    if first {
+                        first = false
+                        continue
+                    }
+                    // A change comes in a burst while the new network settles.
+                    try? await Task.sleep(for: .seconds(2))
+                    Log.app("Network changed; trying every server address")
+                    healthSnapshot = await health.recheckAddresses()
+                }
+            },
+            Task { [self] in
                 // State changes arrive above; this keeps response times fresh.
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(5))
@@ -202,7 +233,8 @@ final class AppModel {
         Feedback.sendWaiting()
         Task {
             await reloadLogins()
-            await health.checkAll()
+            // The device may have moved between networks while away.
+            await health.recheckAddresses()
             await syncHistory()
         }
     }
@@ -221,12 +253,33 @@ final class AppModel {
         healthSnapshot[id] ?? .unknown
     }
 
-    /// Signs in to a server and adds it, or repairs the remote when it is
-    /// the same account on the same server.
+    /// The address a remote is used at now: the one the health checks
+    /// chose, or its first before they have.
+    func address(of id: RemoteID) -> RemoteAddress? {
+        addressesInUse[id] ?? remote(id)?.firstAddress
+    }
+
+    /// Signs in to a server and adds it. When it is the same account on a
+    /// server the profile has, the remote is repaired, and an address it did
+    /// not have is added to it.
     func signIn(host: String, port: Int, username: String, password: String) async throws {
+        let before = remotes.count
         let remote = try await store.signIn(host: host, port: port, username: username, password: password)
-        Log.app("Signed in to \(remote.serverName) at \(remote.address).")
-        healthSnapshot = await health.checkAll()
+        let added = await store.remotes.count > before
+        Log.app("Signed in to \(remote.serverName) at \(host):\(port)\(added ? "" : "; \(remote.addresses.count) addresses")")
+        healthSnapshot = await health.recheckAddresses()
+    }
+
+    /// Adds an address to a remote, once its own server answers there.
+    func addAddress(host: String, port: Int, to id: RemoteID) async throws {
+        let remote = try await store.addAddress(host: host, port: port, to: id)
+        Log.app("\(remote.serverName) has \(remote.addresses.count) addresses")
+        healthSnapshot = await health.recheckAddresses()
+    }
+
+    func removeAddress(_ address: RemoteAddress, from id: RemoteID) async throws {
+        try await store.removeAddress(address, from: id)
+        healthSnapshot = await health.recheckAddresses()
     }
 
     func remove(_ remote: Remote) async {

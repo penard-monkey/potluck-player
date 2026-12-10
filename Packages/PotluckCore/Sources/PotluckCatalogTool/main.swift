@@ -122,7 +122,7 @@ func describe(_ state: RemoteHealth) -> String {
 }
 
 func name(_ id: RemoteID) -> String {
-    remotes[id].map { "\($0.address)" } ?? id.rawValue
+    remotes[id].map { "\($0.firstAddress)" } ?? id.rawValue
 }
 
 /// One show: a line for the show and one for each season, with the episodes

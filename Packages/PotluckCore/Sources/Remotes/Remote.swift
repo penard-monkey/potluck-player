@@ -53,12 +53,82 @@ public struct RemoteAddress: Hashable, Codable, Sendable, CustomStringConvertibl
     public var description: String { "\(host):\(port)" }
 }
 
-/// One of the profile's servers: an address and the account used on it.
+extension RemoteAddress {
+    /// What kind of network an address is on, as far as its form tells.
+    public enum Network: Sendable, Hashable, Comparable {
+        /// This machine or the local network: a loopback address, a
+        /// `.local` or plain host name, a private or link-local range.
+        case local
+        /// Tailscale: `100.64.0.0/10`, `fd7a:115c:a1e0::/48` or a MagicDNS
+        /// name under `ts.net`.
+        case tailscale
+        /// Anything else.
+        case other
+    }
+
+    /// The kind of network the address is on. Addresses on the local network
+    /// are preferred whenever they answer.
+    public var network: Network {
+        var name = host.lowercased()
+        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        if name.hasSuffix(".") { name.removeLast() }
+
+        if let octets = Self.ipv4Octets(name) {
+            switch (octets[0], octets[1]) {
+            case (127, _), (10, _), (192, 168), (169, 254): return .local
+            case (172, 16 ... 31): return .local
+            case (100, 64 ... 127): return .tailscale
+            default: return .other
+            }
+        }
+        if let words = Self.ipv6Words(name) {
+            if words == [0, 0, 0, 0, 0, 0, 0, 1] { return .local }
+            if words[0] == 0xFD7A, words[1] == 0x115C, words[2] == 0xA1E0 { return .tailscale }
+            // Link-local (fe80::/10) and unique local (fc00::/7).
+            if words[0] & 0xFFC0 == 0xFE80 || words[0] & 0xFE00 == 0xFC00 { return .local }
+            return .other
+        }
+        if name == "ts.net" || name.hasSuffix(".ts.net") { return .tailscale }
+        if name == "localhost" || name.hasSuffix(".local") || !name.contains(".") { return .local }
+        return .other
+    }
+
+    private static func ipv4Octets(_ name: String) -> [Int]? {
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        let octets = parts.compactMap { part -> Int? in
+            guard !part.isEmpty, part.count <= 3, part.allSatisfy(\.isASCII), let value = Int(part), value <= 255
+            else { return nil }
+            return value
+        }
+        return octets.count == 4 ? octets : nil
+    }
+
+    private static func ipv6Words(_ name: String) -> [UInt16]? {
+        // A zone (`fe80::1%en0`) does not change the kind.
+        let address = name.split(separator: "%", maxSplits: 1).first.map(String.init) ?? name
+        guard address.contains(":") else { return nil }
+        var storage = in6_addr()
+        guard inet_pton(AF_INET6, address, &storage) == 1 else { return nil }
+        return withUnsafeBytes(of: storage) { bytes in
+            (0 ..< 8).map { UInt16(bytes[$0 * 2]) << 8 | UInt16(bytes[$0 * 2 + 1]) }
+        }
+    }
+}
+
+/// One of the profile's servers: the addresses it is reached at and the
+/// account used on it.
+///
+/// A server can have several addresses (its name on the local network, its
+/// Tailscale address). Which one is in use is decided by the health checks
+/// and kept by `RemoteStore`; it is not part of this value.
 ///
 /// The token is not part of this value. It stays in the `CredentialStore`.
-public struct Remote: Identifiable, Hashable, Codable, Sendable {
+public struct Remote: Identifiable, Hashable, Sendable {
     public let id: RemoteID
-    public var address: RemoteAddress
+    /// Every address the server was reached at, the one first signed in at
+    /// first. Never empty.
+    public private(set) var addresses: [RemoteAddress]
     /// The server's own ID and name, as it reports them.
     public let serverID: String
     public var serverName: String
@@ -78,13 +148,92 @@ public struct Remote: Identifiable, Hashable, Codable, Sendable {
         username: String,
         deviceID: String
     ) {
+        self.init(
+            addresses: [address], serverID: serverID, serverName: serverName,
+            userID: userID, username: username, deviceID: deviceID
+        )!
+    }
+
+    /// Nil when `addresses` is empty.
+    public init?(
+        addresses: [RemoteAddress],
+        serverID: String,
+        serverName: String,
+        userID: String,
+        username: String,
+        deviceID: String
+    ) {
+        var unique: [RemoteAddress] = []
+        for address in addresses where !unique.contains(address) { unique.append(address) }
+        guard !unique.isEmpty else { return nil }
         self.id = RemoteID(serverID: serverID, userID: userID)
-        self.address = address
+        self.addresses = unique
         self.serverID = serverID
         self.serverName = serverName
         self.userID = userID
         self.username = username
         self.deviceID = deviceID
+    }
+
+    /// The address first signed in at. The one an older version of the app
+    /// knows the remote by.
+    public var firstAddress: RemoteAddress { addresses[0] }
+
+    /// Adds an address at the end. False when the remote already has it.
+    @discardableResult
+    public mutating func add(_ address: RemoteAddress) -> Bool {
+        guard !addresses.contains(address) else { return false }
+        addresses.append(address)
+        return true
+    }
+
+    /// Removes an address. False when the remote does not have it, or when it
+    /// is the only one: a remote always keeps one.
+    @discardableResult
+    public mutating func remove(_ address: RemoteAddress) -> Bool {
+        guard addresses.count > 1, let index = addresses.firstIndex(of: address) else { return false }
+        addresses.remove(at: index)
+        return true
+    }
+}
+
+/// Saved logins are shared through iCloud Keychain with devices that may run
+/// an older version of the app, one that knows a single `address`. So the
+/// first address is kept in that field as it always was, and the others go
+/// in a field of their own, which an older version ignores. A login written
+/// by an older version has no such field: its remote has one address.
+extension Remote: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id, address, otherAddresses, serverID, serverName, userID, username, deviceID
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let first = try container.decode(RemoteAddress.self, forKey: .address)
+        let others = try container.decodeIfPresent([RemoteAddress].self, forKey: .otherAddresses) ?? []
+        var unique: [RemoteAddress] = []
+        for address in [first] + others where !unique.contains(address) { unique.append(address) }
+        id = try container.decode(RemoteID.self, forKey: .id)
+        addresses = unique
+        serverID = try container.decode(String.self, forKey: .serverID)
+        serverName = try container.decode(String.self, forKey: .serverName)
+        userID = try container.decode(String.self, forKey: .userID)
+        username = try container.decode(String.self, forKey: .username)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(addresses[0], forKey: .address)
+        if addresses.count > 1 {
+            try container.encode(Array(addresses.dropFirst()), forKey: .otherAddresses)
+        }
+        try container.encode(serverID, forKey: .serverID)
+        try container.encode(serverName, forKey: .serverName)
+        try container.encode(userID, forKey: .userID)
+        try container.encode(username, forKey: .username)
+        try container.encode(deviceID, forKey: .deviceID)
     }
 }
 
@@ -120,4 +269,9 @@ public enum RemoteError: Error, Sendable, Equatable {
     case invalidResponse(String)
     /// No such remote in the profile.
     case unknownRemote
+    /// The address answers, but as another server than the remote's.
+    /// `name` is the server that answered.
+    case differentServer(name: String)
+    /// A remote cannot lose its only address.
+    case lastAddress
 }

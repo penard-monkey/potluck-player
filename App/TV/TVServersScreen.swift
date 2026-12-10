@@ -30,7 +30,11 @@ struct TVServersScreen: View {
                     Button {
                         chosen = remote
                     } label: {
-                        TVServerRow(remote: remote, health: app.health(of: remote.id))
+                        TVServerRow(
+                            remote: remote,
+                            health: app.health(of: remote.id),
+                            address: app.address(of: remote.id) ?? remote.firstAddress
+                        )
                     }
                 }
                 Button {
@@ -107,7 +111,7 @@ struct TVServersScreen: View {
             }
         } message: { remote in
             Text("""
-            \(remote.username) on \(remote.address.description). Removing it takes its films out of the library \
+            \(remote.username) on \(addressList(of: remote)). Removing it takes its films out of the library \
             on all your devices. Watch history is kept.
             """)
         }
@@ -120,6 +124,14 @@ struct TVServersScreen: View {
             NavigationStack { TVAboutScreen() }
                 .background(.background)
         }
+    }
+
+    /// Every address, the one in use marked, each with its kind of network.
+    private func addressList(of remote: Remote) -> String {
+        let inUse = app.health(of: remote.id).isOnline ? app.address(of: remote.id) : nil
+        return remote.addresses
+            .map { "\($0.description) (\($0.network.label.lowercased())\($0 == inUse ? ", in use" : ""))" }
+            .formatted(.list(type: .and))
     }
 
     private var loginStorageText: String {
@@ -150,13 +162,21 @@ struct TVSignInRequest: Identifiable {
 private struct TVServerRow: View {
     let remote: Remote
     let health: RemoteHealth
+    /// The address in use.
+    let address: RemoteAddress
+
+    private var addressText: String {
+        let count = remote.addresses.count
+        guard count > 1 else { return address.description }
+        return "\(address.description), \(address.network.label.lowercased()) · \(count) addresses"
+    }
 
     var body: some View {
         HStack(spacing: 24) {
             Circle().fill(health.color).frame(width: 18, height: 18)
             VStack(alignment: .leading, spacing: 4) {
                 Text(remote.serverName)
-                Text("\(remote.username) on \(remote.address.description)")
+                Text("\(remote.username) on \(addressText)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -194,7 +214,9 @@ private struct TVSignInForm: View {
         VStack(spacing: 30) {
             Text(request.remote == nil ? "Add a Server" : "Sign In Again")
                 .font(.title3.bold())
-            Text("The server's IP address, on your network or on Tailscale, and a login on it.")
+            Text(request.remote == nil
+                ? "The server's address, on your network or on Tailscale, and a login on it. At another address of a server you have, it is added to that server."
+                : "Any of the server's addresses. A new one is added to the server.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             HStack(spacing: 30) {
@@ -224,8 +246,8 @@ private struct TVSignInForm: View {
         .padding(60)
         .onAppear {
             guard let remote = request.remote else { return }
-            host = remote.address.host
-            port = String(remote.address.port)
+            host = remote.firstAddress.host
+            port = String(remote.firstAddress.port)
             username = remote.username
         }
     }

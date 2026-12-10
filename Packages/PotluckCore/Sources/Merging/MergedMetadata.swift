@@ -45,9 +45,9 @@ public struct PersonCopy: Hashable, Sendable {
 extension PersonCopy {
     /// The address of the person's picture on `remote`, which must be this
     /// copy's remote. Nil when that remote has no picture of them.
-    public func imageURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+    public func imageURL(on remote: Remote, at address: RemoteAddress? = nil, maxHeight: Int? = nil) -> URL? {
         guard remote.id == remoteID else { return nil }
-        return remote.personImageURL(personID: personID, tag: imageTag, maxHeight: maxHeight)
+        return remote.personImageURL(personID: personID, tag: imageTag, at: address, maxHeight: maxHeight)
     }
 }
 
