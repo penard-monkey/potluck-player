@@ -29,10 +29,13 @@ struct DebugRoot<Content: View>: View {
             EngineBenchmarkScreen()
         } else {
             content
-                .overlay(alignment: .bottomTrailing) {
+            #if os(iOS)
+                // Halfway down the trailing edge: a corner would sit on the
+                // tab bar (iPhone, narrow iPad) or on a sidebar item. The Mac
+                // has no button; its menu bar has the Debug menu.
+                .overlay(alignment: .trailing) {
                     // Not over a playing film: the button would sit on the
-                    // end of the player's timeline. The menu bar still has
-                    // the Debug menu.
+                    // player's controls.
                     if app.playback == nil {
                         Menu {
                             DebugMenuItems()
@@ -40,12 +43,13 @@ struct DebugRoot<Content: View>: View {
                             Label("Debug", systemImage: "ladybug")
                                 .labelStyle(.iconOnly)
                                 .padding(10)
+                                .background(.regularMaterial, in: Circle())
                         }
-                        .menuStyle(.borderlessButton)
                         .fixedSize()
-                        .padding(8)
+                        .padding(.trailing, 4)
                     }
                 }
+            #endif
             #if os(macOS)
                 .sheet(isPresented: $state.showsPlayerTest) { PlayerTestScreen() }
             #else

@@ -97,6 +97,9 @@ final class PlaybackModel: Identifiable {
     let duration: Duration?
     /// The server the picture is coming from.
     private(set) var serverName = ""
+    /// The server's name for the log, which never holds an address
+    /// (`AppModel.logName`); `serverName` is the one shown and may.
+    private var logName = ""
     /// A short message to show for a few seconds, such as a change of server.
     private(set) var notice: String?
     /// The subtitles in the stream that is playing.
@@ -228,6 +231,7 @@ final class PlaybackModel: Identifiable {
         self.copy = copy
         streamAddress = connection.address
         serverName = app.serverName(copy.remoteID)
+        logName = app.logName(copy.remoteID)
         let session: PlaybackSession
         switch (item, copy) {
         case let (.episode(entry, _), .episode(file)):
@@ -241,7 +245,7 @@ final class PlaybackModel: Identifiable {
         self.session = session
         phase = .loading
         lastMovement = .now
-        Log.playback("Playing \"\(name)\" from \(serverName) at \(position.formattedAsTime)")
+        Log.playback("Playing \"\(name)\" from \(logName) at \(position.formattedAsTime)")
         player.play(url, from: position)
         let start = position
         Task { await session.started(at: start) }
@@ -392,7 +396,7 @@ final class PlaybackModel: Identifiable {
             if player.audioTracks != audioTracks { audioTracks = player.audioTracks }
             if phase == .loading {
                 phase = .playing
-                Log.playback("Picture from \(serverName) at \(newPosition.formattedAsTime)")
+                Log.playback("Picture from \(logName) at \(newPosition.formattedAsTime)")
             }
             let isPaused = isPaused
             Task { [session] in await session?.progressed(to: newPosition, isPaused: isPaused) }
@@ -452,10 +456,10 @@ final class PlaybackModel: Identifiable {
             // Slow, not gone. Give it the same time again.
             lastMovement = .now
         } else if snapshot[copy.remoteID]?.isOnline == true {
-            Log.playback("No picture for \(patience.components.seconds) s and \(serverName) answers at another address")
+            Log.playback("No picture for \(patience.components.seconds) s and \(logName) answers at another address")
             await copyFailed(.connectionLost, at: position)
         } else {
-            Log.playback("No picture for \(patience.components.seconds) s and \(serverName) does not answer")
+            Log.playback("No picture for \(patience.components.seconds) s and \(logName) does not answer")
             await copyFailed(.connectionLost, at: position)
         }
     }
@@ -468,9 +472,10 @@ final class PlaybackModel: Identifiable {
         defer { isChangingCopy = false }
 
         let from = serverName
+        let logFrom = logName
         // Keep the furthest point reached, so nothing is watched twice.
         position = failedAt > .zero ? failedAt : position
-        Log.playback("Copy on \(from) failed (\(failure)) at \(position.formattedAsTime)")
+        Log.playback("Copy on \(logFrom) failed (\(failure)) at \(position.formattedAsTime)")
         player.stop()
 
         if let session {
@@ -486,8 +491,11 @@ final class PlaybackModel: Identifiable {
         if failure == .connectionLost, let copy, let streamAddress,
            let address = await otherAddress(of: copy.remoteID, than: streamAddress)
         {
-            Log.playback("\(from) answers at another address, \(address.network.phrase); carrying on from there")
-            show("\(from) stopped responding at one address. Carrying on from another, \(address.network.phrase).")
+            Log.playback("\(logFrom) answers at another address, \(address.network.phrase); carrying on from there")
+            show(
+                "\(from) stopped responding at one address. Carrying on from another, \(address.network.phrase).",
+                log: "\(logFrom) stopped responding at one address"
+            )
             await start(copy)
             return
         }
@@ -500,9 +508,13 @@ final class PlaybackModel: Identifiable {
 
         if let next = await nextCopy(afterFailureOf: dropped.union(unplayable)) {
             let to = app.serverName(next.remoteID)
-            show(failure == .connectionLost
-                ? "\(from) stopped responding. Carrying on from \(to)."
-                : "The copy on \(from) could not be played. Trying \(to).")
+            let logTo = app.logName(next.remoteID)
+            show(
+                failure == .connectionLost
+                    ? "\(from) stopped responding. Carrying on from \(to)."
+                    : "The copy on \(from) could not be played. Trying \(to).",
+                log: "Carrying on from \(logFrom) to \(logTo)"
+            )
             await start(next)
         } else if dropped.isEmpty {
             phase = .failed("This file could not be played.")
@@ -529,7 +541,7 @@ final class PlaybackModel: Identifiable {
         guard let next = await nextCopy(afterFailureOf: unplayable) else { return }
         guard case .waiting = phase else { return }
         dropped = []
-        show("\(app.serverName(next.remoteID)) is back. Carrying on.")
+        show("\(app.serverName(next.remoteID)) is back. Carrying on.", log: "\(app.logName(next.remoteID)) is back")
         await start(next)
     }
 
@@ -641,8 +653,10 @@ final class PlaybackModel: Identifiable {
         detail.map { "\(title), \($0)" } ?? title
     }
 
-    private func show(_ message: String) {
-        Log.playback(message)
+    /// Shows a notice over the picture. `log` is what goes in the log when
+    /// the message names a server, by its log name (`AppModel.logName`).
+    private func show(_ message: String, log: String? = nil) {
+        Log.playback(log ?? message)
         notice = message
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
@@ -765,7 +779,7 @@ extension PlaybackModel {
         if !wasPaused { sender.resume() }
         lastMovement = .now
         output = .airPlay(AirPlay.shared.deviceName)
-        Log.playback("Sending to an AirPlay device from \(serverName) at \(position.formattedAsTime)")
+        Log.playback("Sending to an AirPlay device from \(logName) at \(position.formattedAsTime)")
         warnIfOutOfReach(connection.address)
     }
 
@@ -832,7 +846,7 @@ extension PlaybackModel {
             await copyFailed(.connectionLost, at: position)
             return
         }
-        Log.playback("Playing here again from \(serverName) at \(position.formattedAsTime)")
+        Log.playback("Playing here again from \(logName) at \(position.formattedAsTime)")
         streamAddress = connection.address
         phase = .loading
         lastMovement = .now
@@ -843,7 +857,10 @@ extension PlaybackModel {
     /// not on Tailscale.
     private func warnIfOutOfReach(_ address: RemoteAddress) {
         guard address.network != .local else { return }
-        show("The TV fetches the film from \(serverName) itself, which is reached \(address.network.phrase): the TV may not reach it.")
+        show(
+            "The TV fetches the film from \(serverName) itself, which is reached \(address.network.phrase): the TV may not reach it.",
+            log: "AirPlay from \(logName), reached \(address.network.phrase): the TV may not reach it"
+        )
     }
 }
 #endif

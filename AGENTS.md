@@ -225,7 +225,13 @@ permission, so a debug build can save its own window:
 open -n --env POTLUCK_SNAPSHOT="$PWD/mac.png" '.build/xcode/Build/Products/Debug/Potluck Player.app'
 ```
 
-It writes the PNG about two seconds after launch and keeps running. Use the
+It writes the PNG about two seconds after launch and keeps running. It
+draws the window itself, without what the window server adds: a selected
+sidebar row or segment comes out solid black. The simulators'
+`xcrun simctl io booted screenshot` has no such gap, and neither has a macOS
+virtual machine's own screen capture (Parallels: copy the ad-hoc app in with
+`tar … | prlctl exec <vm> 'tar -x …'`, start it as the logged-in user with
+`launchctl asuser`, then `prlctl capture <vm> --file mac.png`). Use the
 ad-hoc build above for pictures: a team-signed build is sandboxed and can only
 write inside its own container (`~/Library/Containers/com.penard.potluckplayer`),
 which a terminal is usually not allowed to read.
@@ -246,6 +252,13 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   --stdout /tmp/potluck.log '.build/xcode/Build/Products/Debug/Potluck Player.app'
 ```
 
+- **Only launch an app you built in your own place**, never one from
+  another place's or (main)'s `.build`. **Before launching with
+  `POTLUCK_REMOTES`, run `codesign -dv` on the app**: it must say
+  `Signature=adhoc` and show no `TeamIdentifier`. A team-signed build saves
+  the servers it signs in to in the person's iCloud Keychain, and from there
+  they reach all of their devices. Build ad-hoc (`CODE_SIGN_IDENTITY=-
+  CODE_SIGN_ENTITLEMENTS=`) or use a simulator.
 - `POTLUCK_SECTION=shows` shows the grid of shows. `POTLUCK_OPEN_SHOW='<part
   of a show's name>'` opens its page; with `POTLUCK_AUTOPLAY=1` and
   `POTLUCK_EPISODE=s1e3` it plays that episode. `POTLUCK_START=-20` starts 20
@@ -406,7 +419,8 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
 - `POTLUCK_ENGINES=vlc` or `=mpv` in the environment of a build leaves the
   other engine out of the package entirely (for measuring size, or once one
   is dropped). Releases do not depend on it.
-- The Debug menu (menu bar, or the ladybug button in the corner) switches
+- The Debug menu (the menu bar; on the iPad and iPhone also the ladybug
+  button halfway down the right edge) switches
   the engine and opens the player test screen. `POTLUCK_PLAY="<part of a
   film's name>"` in the environment opens the test screen playing that film,
   and `-playerEngine vlc` or `mpv` as a launch argument picks the engine: use

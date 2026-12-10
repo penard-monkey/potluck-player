@@ -116,7 +116,7 @@ struct TVServersScreen: View {
             }
         }
         .confirmationDialog(
-            chosen?.serverName ?? "Server",
+            chosen.map { app.serverName($0.id) } ?? "Server",
             isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }),
             titleVisibility: .visible,
             presenting: chosen
@@ -191,7 +191,7 @@ private struct TVServerRow: View {
         HStack(spacing: 24) {
             Circle().fill(health.color).frame(width: 18, height: 18)
             VStack(alignment: .leading, spacing: 4) {
-                Text(remote.serverName)
+                Text(remote.displayName(at: address))
                 Text("\(remote.username) on \(addressText)")
                     .font(.caption)
                     .foregroundStyle(.secondary)

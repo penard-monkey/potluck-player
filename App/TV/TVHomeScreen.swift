@@ -231,7 +231,7 @@ private struct TVServerTrouble: View {
                 let health = app.health(of: remote.id)
                 HStack(spacing: 14) {
                     Circle().fill(health.color).frame(width: 14, height: 14)
-                    Text("\(remote.serverName): \(health.summary)")
+                    Text("\(app.serverName(remote.id)): \(health.summary)")
                         .font(.callout)
                 }
             }

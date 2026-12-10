@@ -136,7 +136,8 @@ public actor RemoteStore {
         // The remote may have gone or changed while the server was asked.
         guard var credential = saved[id] else { throw RemoteError.unknownRemote }
         guard server.Id == credential.remote.serverID else {
-            throw RemoteError.differentServer(name: server.ServerName ?? address.description)
+            let name = server.ServerName.flatMap { Remote.isReadable($0) ? $0 : nil }
+            throw RemoteError.differentServer(name: name ?? address.shortName)
         }
         guard credential.remote.add(address) else { return credential.remote }
         try save(credential)
