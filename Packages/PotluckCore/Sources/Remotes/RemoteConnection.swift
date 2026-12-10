@@ -176,6 +176,52 @@ public final class RemoteConnection: Sendable {
         return client.url(with: Paths.getVideoStream(itemID: itemID, parameters: parameters), queryAPIKey: true)
     }
 
+    /// What the server is asked for when a film is sent to an AirPlay
+    /// device. docs/player-engines.md says why each value was chosen.
+    public enum AirPlayStream {
+        /// H.264 only. A sender cannot ask a TV whether it decodes HEVC,
+        /// and many AirPlay 2 TVs do not over AirPlay.
+        public static let videoCodec = "h264"
+        /// Enough for 1080p H.264 copied as it is from most files, and
+        /// within what a TV on ordinary wifi keeps up with.
+        public static let maxBitrate = 20_000_000
+        /// 1080p. Every receiver takes it, and making 4K H.264 is more
+        /// than most servers' processors keep up with.
+        public static let maxWidth = 1920
+        public static let maxHeight = 1080
+        public static let audioCodec = "aac"
+        /// 5.1 when the file has it; receivers mix it down themselves.
+        public static let maxAudioChannels = 6
+        public static let audioBitrate = 384_000
+    }
+
+    /// The address of the server's converted version of a film, as HLS
+    /// (`master.m3u8`) that an AirPlay receiver can play: H.264 and AAC in
+    /// MPEG-TS segments, at most 1080p. A file already in H.264 within these
+    /// limits is copied rather than encoded again. The receiver fetches it
+    /// from the server itself, so the address must be one the receiver can
+    /// reach. It carries the token, so it must not be logged or shown.
+    public func airPlayStreamURL(itemID: String, mediaSourceID: String?, playSessionID: String = UUID().uuidString) -> URL? {
+        let query: [(String, String?)] = [
+            ("MediaSourceId", mediaSourceID ?? itemID),
+            ("DeviceId", remote.deviceID),
+            ("PlaySessionId", playSessionID),
+            ("VideoCodec", AirPlayStream.videoCodec),
+            ("AudioCodec", AirPlayStream.audioCodec),
+            ("SegmentContainer", "ts"),
+            ("MaxStreamingBitrate", String(AirPlayStream.maxBitrate)),
+            ("VideoBitrate", String(AirPlayStream.maxBitrate - AirPlayStream.audioBitrate)),
+            ("AudioBitrate", String(AirPlayStream.audioBitrate)),
+            ("TranscodingMaxAudioChannels", String(AirPlayStream.maxAudioChannels)),
+            ("MaxWidth", String(AirPlayStream.maxWidth)),
+            ("MaxHeight", String(AirPlayStream.maxHeight)),
+            ("AllowVideoStreamCopy", "true"),
+            ("AllowAudioStreamCopy", "true"),
+            ("BreakOnNonKeyFrames", "true"),
+        ]
+        return client.url(with: Request<Data>(path: "/Videos/\(itemID)/master.m3u8", query: query), queryAPIKey: true)
+    }
+
     // MARK: Errors
 
     private static func decoded<T: Decodable>(

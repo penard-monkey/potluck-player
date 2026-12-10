@@ -8,6 +8,7 @@
 import CatalogCache
 import Foundation
 import Merging
+import PlayerKit
 import Remotes
 import Search
 import WatchHistory
@@ -40,6 +41,13 @@ import WatchHistory
 ///   `POTLUCK_START` gives the second to start from, in place of the saved
 ///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
 ///   seconds, to reach past what the engine has buffered.
+/// - `POTLUCK_AIRPLAY='Living Room TV'`: pretend an AirPlay device of that
+///   name is chosen, so a film starts on the AirPlay engine (AVPlayer, the
+///   server's converted version) and the player shows "Playing on" with the
+///   picture kept here (`AirPlay.pretend`). With `POTLUCK_AIRPLAY_AT=15:40`
+///   the device is chosen 15 seconds after playback starts, which shows the
+///   hand-over, and let go of at 40, which shows the hand-back; `=15` only
+///   chooses it. Not on the Apple TV.
 /// - `POTLUCK_SECTION=shows`: show the grid of shows (`=films` for films).
 /// - `POTLUCK_SEARCH`: type this in the grid's search field.
 /// - `POTLUCK_SORT=dateAdded`: sort the grid's section by this field
@@ -146,7 +154,9 @@ extension AppModel {
                         await history.record(position: start, duration: entry.movie.runtime, for: entry.movie.id)
                         try? await Task.sleep(for: .milliseconds(200))
                     }
+                    pretendAirPlayIfAsked(environment, atStart: true)
                     play(entry)
+                    pretendAirPlayIfAsked(environment, atStart: false)
                     await seekIfAsked(environment)
                     return
                 }
@@ -173,6 +183,32 @@ extension AppModel {
             if !left.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
         }
         for name in left { Log.app("POTLUCK_FAVOURITE: no film or show containing \"\(name)\"") }
+    }
+
+    /// `POTLUCK_AIRPLAY` and `POTLUCK_AIRPLAY_AT`, before playback starts
+    /// (`atStart`) and after.
+    func pretendAirPlayIfAsked(_ environment: [String: String], atStart: Bool) {
+        #if !os(tvOS)
+        guard let name = environment["POTLUCK_AIRPLAY"] else { return }
+        let times = (environment["POTLUCK_AIRPLAY_AT"] ?? "").split(separator: ":").compactMap { Double($0) }
+        if atStart {
+            if times.isEmpty {
+                Log.playback("POTLUCK_AIRPLAY: pretending an AirPlay device is chosen")
+                AirPlay.shared.pretend(name)
+            }
+            return
+        }
+        guard let on = times.first else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(on))
+            Log.playback("POTLUCK_AIRPLAY_AT: pretending an AirPlay device was chosen")
+            AirPlay.shared.pretend(name)
+            guard times.count > 1, times[1] > on else { return }
+            try? await Task.sleep(for: .seconds(times[1] - on))
+            Log.playback("POTLUCK_AIRPLAY_AT: pretending the AirPlay device was let go of")
+            AirPlay.shared.pretend(nil)
+        }
+        #endif
     }
 
     private func seekIfAsked(_ environment: [String: String]) async {
@@ -214,7 +250,9 @@ extension AppModel {
                         let length = episode.nearestCopy?.runtime ?? episode.episode.runtime
                         start = max(0, (length ?? 0) + asked)
                     }
+                    pretendAirPlayIfAsked(environment, atStart: true)
                     play(episode, of: show, startAt: start)
+                    pretendAirPlayIfAsked(environment, atStart: false)
                     await seekIfAsked(environment)
                     return
                 }

@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
+import PlayerKit
 import SwiftUI
 
 /// The player: the picture, with controls over it that fade while playing.
@@ -20,8 +21,12 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Engine.view(for: playback.player)
-                .ignoresSafeArea()
+            if case let .airPlay(device) = playback.output {
+                playingElsewhere(on: device)
+            } else {
+                Engine.view(for: playback.player)
+                    .ignoresSafeArea()
+            }
 
             // Catches taps and pointer movement over the picture.
             Color.clear
@@ -34,7 +39,8 @@ struct PlayerScreen: View {
 
             status
 
-            if showsControls || !isPlaying {
+            // With the picture on a TV there is nothing here to keep clear.
+            if showsControls || !isPlaying || isSendingToDevice {
                 controls.transition(.opacity)
             }
 
@@ -42,9 +48,9 @@ struct PlayerScreen: View {
                 endingCard(ending)
             }
 
-            if let notice = playback.notice {
+            if let notice = playback.notice ?? connectingNotice {
                 VStack {
-                    Label(notice, systemImage: "arrow.triangle.swap")
+                    Label(notice, systemImage: playback.notice == nil ? "airplayvideo" : "arrow.triangle.swap")
                         .font(.callout.weight(.medium))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
@@ -67,6 +73,42 @@ struct PlayerScreen: View {
     }
 
     private var isPlaying: Bool { playback.phase == .playing }
+
+    private var isSendingToDevice: Bool {
+        if case .airPlay = playback.output { true } else { false }
+    }
+
+    private var connectingNotice: String? {
+        guard case let .connecting(device) = playback.output else { return nil }
+        return device.map { "Connecting to \($0)…" } ?? "Connecting to the AirPlay device…"
+    }
+
+    // MARK: Playing on an AirPlay device
+
+    /// In place of the picture: where it went. Between the controls in the
+    /// middle and the timeline, which stay up.
+    private func playingElsewhere(on device: String?) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "airplayvideo")
+                .font(.system(size: 34, weight: .light))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.map { "Playing on \($0)" } ?? "Playing on AirPlay")
+                    .font(.title3.weight(.semibold))
+                Text(playback.detail.map { "\(playback.title), \($0)" } ?? playback.title)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, 76)
+        .padding(.horizontal)
+    }
 
     // MARK: The middle of the screen
 
@@ -193,6 +235,7 @@ struct PlayerScreen: View {
                 }
                 .padding(.top, 4)
                 Spacer()
+                AirPlayButton()
                 if !playback.subtitleTracks.isEmpty {
                     Menu {
                         Button("Off") { playback.selectSubtitles(nil) }
