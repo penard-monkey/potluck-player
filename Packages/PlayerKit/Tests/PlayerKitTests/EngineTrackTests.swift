@@ -43,16 +43,29 @@ import Testing
         #expect(player.subtitleTracks.first(where: \.isSelected)?.id == english.id)
     }
 
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func reportsTheEnd(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        player.play(file, from: .zero)
+        #expect(await wait(for: .ended, from: player, seconds: 15), "\(engine) never said the stream ended")
+    }
+
     /// Waits for `.tracksLoaded`, for up to ten seconds.
     private func opened(_ player: any Player) async -> Bool {
+        await wait(for: .tracksLoaded, from: player, seconds: 10)
+    }
+
+    private func wait(for wanted: PlayerEvent, from player: any Player, seconds: Int) async -> Bool {
         let events = player.events
         return await withTaskGroup(of: Bool.self) { group in
             group.addTask {
-                for await event in events where event == .tracksLoaded { return true }
+                for await event in events where event == wanted { return true }
                 return false
             }
             group.addTask {
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: .seconds(seconds))
                 return false
             }
             let first = await group.next() ?? false

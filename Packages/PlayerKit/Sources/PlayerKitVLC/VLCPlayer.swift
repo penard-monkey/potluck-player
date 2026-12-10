@@ -28,6 +28,9 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // has shown any of it.
     private var hasOpened = false
     private var hasPlayed = false
+    /// Whether the app asked for a pause, which VLC's own pause at the end
+    /// of a stream is told apart from.
+    private var isPausedOnRequest = false
     /// Set by a load or a seek; the next time report goes out at once.
     private var isWaitingForFrame = false
     /// VLC answers a seek at once with a time report that just repeats the
@@ -62,6 +65,7 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         isWaitingForFrame = true
         hasOpened = false
         hasPlayed = false
+        isPausedOnRequest = false
         seekEcho = nil
         decoder = nil
         recentErrors = []
@@ -77,11 +81,13 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     func resume() {
         guard isLoaded else { return }
+        isPausedOnRequest = false
         player.play()
     }
 
     func pause() {
         guard isLoaded, player.isPlaying else { return }
+        isPausedOnRequest = true
         player.pause()
     }
 
@@ -234,10 +240,22 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         switch state {
         case .opening, .buffering, .playing:
             hasOpened = true
-        case .ended, .stopped:
+        case .paused where isPausedOnRequest:
+            break
+        case .ended, .stopped, .paused:
             // A "stopped" before VLC opened this stream belongs to the one
             // that was playing before it.
             guard hasOpened else { return }
+            // VLCKit plays with "play and pause": at the end of a stream it
+            // pauses on the last frame and never says "ended". A pause
+            // nobody asked for is that end.
+            defer {
+                // It lets go of the stream, as after a real end.
+                if state == .paused {
+                    nonisolated(unsafe) let stopping = player
+                    DispatchQueue.global(qos: .userInitiated).async { stopping.stop() }
+                }
+            }
             isLoaded = false
             // Given something that is not a film, VLC reports no error: it
             // just finishes without ever having shown a frame.
