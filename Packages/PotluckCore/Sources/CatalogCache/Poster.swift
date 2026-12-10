@@ -40,17 +40,24 @@ extension EpisodeCopy {
 extension CollectionCopy {
     /// The address of the collection's poster on its remote, under the same
     /// conditions as a film's.
-    public func posterURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+    public func posterURL(on remote: Remote, at address: RemoteAddress? = nil, maxHeight: Int? = nil) -> URL? {
         guard remote.id == remoteID else { return nil }
-        return remote.imageURL(itemID: itemID, tag: posterTag, maxHeight: maxHeight)
+        return remote.imageURL(at: address, itemID: itemID, tag: posterTag, maxHeight: maxHeight)
     }
 }
 
 extension Remote {
     /// The address of a person's picture on this remote: `personID` and
     /// `tag` as this remote gave them in a credit. Nil with no tag.
-    public func personImageURL(personID: String, tag: String?, maxHeight: Int? = nil) -> URL? {
-        imageURL(itemID: personID, tag: tag, maxHeight: maxHeight)
+    /// `address` is the one of the remote's addresses to use, by default its
+    /// first.
+    public func personImageURL(
+        personID: String,
+        tag: String?,
+        at address: RemoteAddress? = nil,
+        maxHeight: Int? = nil
+    ) -> URL? {
+        imageURL(at: address, itemID: personID, tag: tag, maxHeight: maxHeight)
     }
 
     /// The address of an item's main image, or nil when it has none.
