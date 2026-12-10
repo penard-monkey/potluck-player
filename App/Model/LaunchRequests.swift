@@ -8,6 +8,7 @@
 import CatalogCache
 import Foundation
 import Merging
+import Remotes
 import WatchHistory
 
 /// Things a debug build does at launch when asked through its environment,
@@ -18,10 +19,13 @@ import WatchHistory
 ///   `AppModel`), to start from nothing without touching real data.
 /// - `POTLUCK_REMOTES`: remotes to sign in to when missing, as
 ///   `host:port:name:password` joined by `;`. For the dev servers' throwaway
-///   accounts; a real password does not belong in a shell history.
+///   accounts; a real password does not belong in a shell history. The same
+///   server and account at another address (`localhost` and `127.0.0.1`)
+///   adds that address to the remote.
 /// - `POTLUCK_SCREEN=servers`: open the servers screen. `=about` opens About &
 ///   Licences (on the Mac, the sheet the app menu opens). `=feedback` opens
-///   Send Feedback, when the two variables below are set.
+///   Send Feedback, when the two variables below are set. `=addresses`
+///   opens the addresses of the first server that has several.
 /// - `POTLUCK_ORFIS_URL` and `POTLUCK_ORFIS_KEY`: the address and a product
 ///   key of a laptop's Orfis (`http://localhost:4100`), read in
 ///   `Feedback.swift`. Send Feedback is only offered in a debug build when
@@ -60,7 +64,7 @@ extension AppModel {
                     continue
                 }
                 let isKnown = known.contains {
-                    $0.address.host == parts[0] && $0.address.port == port
+                    $0.addresses.contains(RemoteAddress(host: parts[0], port: port))
                         && $0.username.caseInsensitiveCompare(parts[2]) == .orderedSame
                 }
                 if isKnown { continue }
@@ -73,6 +77,12 @@ extension AppModel {
         }
 
         if environment["POTLUCK_SCREEN"] == "servers" { showsServers = true }
+        if environment["POTLUCK_SCREEN"] == "addresses" {
+            // The first server with more than one address, else the first.
+            let remotes = await store.remotes
+            showsAddressesOf = (remotes.first { $0.addresses.count > 1 } ?? remotes.first)?.id
+            showsServers = true
+        }
         if environment["POTLUCK_SCREEN"] == "about" {
             showsAbout = true
             #if !os(macOS)

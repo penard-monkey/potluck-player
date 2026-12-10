@@ -79,6 +79,8 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let firstCopy: Copy?
     @ObservationIgnored private var copy: Copy?
+    /// The server address the copy is streamed from.
+    @ObservationIgnored private var streamAddress: RemoteAddress?
     @ObservationIgnored private var session: PlaybackSession?
     /// Copies whose server dropped during this playback. They are tried
     /// again when nothing else is left, since servers come back.
@@ -162,6 +164,7 @@ final class PlaybackModel: Identifiable {
             return
         }
         self.copy = copy
+        streamAddress = connection.address
         serverName = app.serverName(copy.remoteID)
         let session: PlaybackSession
         switch (item, copy) {
@@ -266,9 +269,13 @@ final class PlaybackModel: Identifiable {
         guard ContinuousClock.now - lastMovement > patience else { return }
         let snapshot = await app.health.check([copy.remoteID])
         guard copy.id == self.copy?.id, phase == .playing || phase == .loading else { return }
-        if snapshot[copy.remoteID]?.isOnline == true {
+        let address = await app.store.currentAddress(of: copy.remoteID)
+        if snapshot[copy.remoteID]?.isOnline == true, address == streamAddress {
             // Slow, not gone. Give it the same time again.
             lastMovement = .now
+        } else if snapshot[copy.remoteID]?.isOnline == true {
+            Log.playback("No picture for \(patience.components.seconds) s and \(serverName) answers at another address")
+            await copyFailed(.connectionLost, at: position)
         } else {
             Log.playback("No picture for \(patience.components.seconds) s and \(serverName) does not answer")
             await copyFailed(.connectionLost, at: position)
@@ -288,17 +295,30 @@ final class PlaybackModel: Identifiable {
         Log.playback("Copy on \(from) failed (\(failure)) at \(position.formattedAsTime)")
         player.stop()
 
-        if let copy {
-            if failure == .connectionLost { dropped.insert(copy.id) } else { unplayable.insert(copy.id) }
-        }
         if let session {
             // The server may be gone: do not wait for it to take the report.
             let position = position
             Task { await session.stopped(at: position) }
         }
         session = nil
-        copy = nil
         phase = .loading
+
+        // The same server may still answer at another of its addresses
+        // (home and away): carry on with the same copy from there.
+        if failure == .connectionLost, let copy, let streamAddress,
+           let address = await otherAddress(of: copy.remoteID, than: streamAddress)
+        {
+            Log.playback("\(from) answers at another address, \(address.network.phrase); carrying on from there")
+            show("\(from) stopped responding at one address. Carrying on from another, \(address.network.phrase).")
+            await start(copy)
+            return
+        }
+
+        if let copy {
+            if failure == .connectionLost { dropped.insert(copy.id) } else { unplayable.insert(copy.id) }
+        }
+        copy = nil
+        streamAddress = nil
 
         if let next = await nextCopy(afterFailureOf: dropped.union(unplayable)) {
             let to = app.serverName(next.remoteID)
@@ -333,6 +353,16 @@ final class PlaybackModel: Identifiable {
         dropped = []
         show("\(app.serverName(next.remoteID)) is back. Carrying on.")
         await start(next)
+    }
+
+    /// The address a remote answers at now, when it is not `address`. The
+    /// remote is checked first, which tries its other addresses.
+    private func otherAddress(of id: RemoteID, than address: RemoteAddress) async -> RemoteAddress? {
+        guard let remote = app.remote(id), remote.addresses.count > 1 else { return nil }
+        let snapshot = await app.health.check([id])
+        guard snapshot[id]?.isOnline == true, let now = await app.store.currentAddress(of: id), now != address
+        else { return nil }
+        return now
     }
 
     private func nextCopy(afterFailureOf failed: Set<CopyID>) async -> Copy? {

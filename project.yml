@@ -83,6 +83,11 @@ targetTemplates:
             # setting above does not cover.
             100.64.0.0/10:
               NSExceptionAllowsInsecureHTTPLoads: true
+            # Tailscale's MagicDNS names (machine.tailnet.ts.net). Traffic
+            # to them goes through Tailscale's own encrypted tunnel.
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
     dependencies:
       - package: PotluckCore
       # The player's interface and the mpv engine.

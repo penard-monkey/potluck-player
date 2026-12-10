@@ -57,7 +57,7 @@ extension AppModel {
     func posterSources(for entry: LibraryEntry) -> [PosterLoader.Source] {
         entry.copies.compactMap { status in
             guard let remote = remote(status.copy.remoteID),
-                  let url = status.copy.posterURL(on: remote, maxHeight: 540)
+                  let url = status.copy.posterURL(on: remote, at: address(of: remote.id), maxHeight: 540)
             else { return nil }
             return PosterLoader.Source(url: url, isOnline: status.health.isOnline)
         }
@@ -65,7 +65,7 @@ extension AppModel {
 
     func posterSources(for entry: ShowEntry) -> [PosterLoader.Source] {
         entry.show.copies.compactMap { copy in
-            guard let remote = remote(copy.remoteID), let url = copy.posterURL(on: remote, maxHeight: 540)
+            guard let remote = remote(copy.remoteID), let url = copy.posterURL(on: remote, at: address(of: remote.id), maxHeight: 540)
             else { return nil }
             return PosterLoader.Source(url: url, isOnline: health(of: copy.remoteID).isOnline)
         }
@@ -75,7 +75,7 @@ extension AppModel {
     func imageSources(for entry: EpisodeEntry) -> [PosterLoader.Source] {
         entry.copies.compactMap { status in
             guard let remote = remote(status.copy.remoteID),
-                  let url = status.copy.imageURL(on: remote, maxHeight: 240)
+                  let url = status.copy.imageURL(on: remote, at: address(of: remote.id), maxHeight: 240)
             else { return nil }
             return PosterLoader.Source(url: url, isOnline: status.health.isOnline)
         }

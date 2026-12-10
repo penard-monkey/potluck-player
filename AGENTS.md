@@ -248,8 +248,10 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   through `dev/vm-servers tunnel`, and keep their titles out of the
   repository.
 - `POTLUCK_SCREEN=about` opens About & Licences, and `=servers` the servers
-  screen. `=feedback` opens Send Feedback, when the build is pointed at a
-  laptop's Orfis (see "Feedback (Orfis)").
+  screen; `=addresses` the addresses of the first server that has several
+  (sign in to server a at `127.0.0.1` and at `localhost` for two).
+  `=feedback` opens Send Feedback, when the build is pointed at a laptop's
+  Orfis (see "Feedback (Orfis)").
 - The app's log goes to standard output in a debug build, and always to the
   system log: `/usr/bin/log show --last 5m --info --predicate 'subsystem ==
   "com.penard.potluckplayer"'` (in zsh, plain `log` is a shell command).
@@ -496,17 +498,63 @@ report without the form and logs what became of it. An ad-hoc Mac build
 keeps reports that are waiting in `~/Library/Application
 Support/com.penard.potluckplayer/Orfis`, whatever `POTLUCK_DATA_DIR` says.
 
+## A server's addresses
+
+A remote can have several addresses: the server's name on the local network
+at home and its Tailscale address away, say. A remote is still the server's
+ID and the account's (`RemoteID`), never an address.
+
+- **`Remote.addresses` is ordered, the first signed in at first**, and never
+  empty. Signing in again to the same server and account at a new address
+  adds it (and refreshes the token); signing in where another server answers
+  is another remote. `RemoteStore.addAddress` adds one without a password,
+  once the server there answers with the remote's server ID. The last
+  address cannot be removed.
+- **The local network wins.** `HealthMonitor` checks the address in use; when
+  it stops answering, every address is tried before the remote counts as
+  offline. Every address is also tried each minute
+  (`addressRecheckInterval`), and at once on `recheckAddresses()`, which the
+  app calls when the network changes (`NetworkChanges`, `NWPathMonitor`) and
+  when it comes to the front. Of the addresses that answer, one on the local
+  network (`RemoteAddress.network == .local`: loopback, a `.local` or plain
+  host name, 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique local) is
+  chosen over any other, even a faster one; Tailscale (`100.64.0.0/10`,
+  `fd7a:115c:a1e0::/48`, `*.ts.net`) and anything else only when no local
+  address answers. Among the same kind, the fastest. The response time shown
+  is the chosen address's.
+- **Everything goes through the address in use**: `RemoteStore.connection(for:)`
+  (catalogs, history, playback) and posters (`AppModel.address(of:)`). Posters
+  are kept on the device by path, not host, so they survive a change of
+  address. A stream that stalls or fails is first carried on from the same
+  server at another address, then from another copy as before.
+- **Logins are shared with older builds through iCloud Keychain**, and
+  TestFlight build 10 knows one `address`. So a saved login keeps the first
+  address in `address`, as before, and the others in an optional
+  `otherAddresses` that build 10 ignores; a login with no such field has one
+  address. Keep both directions readable (`RemoteAddressTests`). A device on
+  build 10 that signs in again writes the login back with its first address
+  only.
+- The log names the kind of network a server is reached on, never the
+  address it switched to.
+
 ## Plain http
 
-Remotes are raw IP addresses over plain `http`: the dev servers on localhost,
-a server on the local network, and Tailscale's `100.x` addresses. App
-Transport Security blocks plain http by default, so `project.yml` sets
-`NSAppTransportSecurity` to let through exactly two kinds of address:
+Remotes are reached over plain `http`: the dev servers on localhost, a server
+on the local network by IP address or `.local` name, and Tailscale's `100.x`
+addresses and MagicDNS names. App Transport Security blocks plain http by
+default, so `project.yml` sets `NSAppTransportSecurity` to let through exactly
+these:
 
-- `NSAllowsLocalNetworking`: this machine and the local network.
+- `NSAllowsLocalNetworking`: this machine and the local network, including
+  `.local` and plain host names.
 - An exception for `100.64.0.0/10`, the range Tailscale gives its machines.
   The local-networking setting does not cover it (tried on macOS 27: requests
   to a `100.x` address fail with error -1022 without this entry).
+- An exception for `ts.net` with its subdomains, Tailscale's MagicDNS names
+  (`machine.tailnet.ts.net`). Their traffic goes through Tailscale's own
+  encrypted tunnel. Tried on macOS 27 with names that do not exist: a
+  `*.ts.net` name gets as far as looking the name up, any other name is
+  stopped by ATS before that.
 
 Everything else still needs `https`. Do not replace this with
 `NSAllowsArbitraryLoads`. If remotes ever get host names or addresses outside

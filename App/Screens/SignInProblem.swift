@@ -19,6 +19,10 @@ enum SignInProblem {
             "That address cannot be used."
         case let RemoteError.server(status):
             "The server answered with an error (\(status))."
+        case let RemoteError.differentServer(name):
+            "\(address) is another server, \(name)."
+        case RemoteError.lastAddress:
+            "A server needs at least one address."
         case RemoteError.invalidResponse:
             "Something answered at \(address), but it does not look like a Jellyfin server."
         case is KeychainCredentialStore.KeychainError:

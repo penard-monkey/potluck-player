@@ -18,6 +18,7 @@ struct ServersScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var signIn: SignInRequest?
     @State private var removing: Remote?
+    @State private var addresses: AddressesRequest?
     @AppStorage(EngineSetting.key) private var engineName = EngineSetting.current.rawValue
 
     var body: some View {
@@ -33,6 +34,8 @@ struct ServersScreen: View {
                         ServerRow(
                             remote: remote,
                             health: app.health(of: remote.id),
+                            address: app.address(of: remote.id) ?? remote.firstAddress,
+                            showAddresses: { addresses = AddressesRequest(id: remote.id) },
                             signInAgain: { signIn = SignInRequest(remote: remote) },
                             remove: { removing = remote }
                         )
@@ -125,12 +128,21 @@ struct ServersScreen: View {
                 .navigationDestination(item: $signIn) { request in
                     SignInForm(request: request)
                 }
+                .navigationDestination(item: $addresses) { request in
+                    AddressesScreen(id: request.id)
+                }
             #if !os(macOS)
                 // Opened straight away when asked for (a launch request).
                 .navigationDestination(isPresented: $app.showsAbout) { AboutScreen() }
             #endif
             #if DEBUG
                 .navigationDestination(isPresented: $app.showsFeedback) { FeedbackScreen() }
+                .onAppear {
+                    if let id = app.showsAddressesOf {
+                        app.showsAddressesOf = nil
+                        addresses = AddressesRequest(id: id)
+                    }
+                }
             #endif
                 .confirmationDialog(
                     "Remove \(removing?.serverName ?? "this server")?",
@@ -182,11 +194,24 @@ struct SignInRequest: Hashable, Identifiable {
     var id: String { remote?.id.rawValue ?? "new" }
 }
 
+/// Which remote's addresses to show.
+struct AddressesRequest: Hashable, Identifiable {
+    let id: RemoteID
+}
+
 private struct ServerRow: View {
     let remote: Remote
     let health: RemoteHealth
+    /// The address in use.
+    let address: RemoteAddress
+    let showAddresses: () -> Void
     let signInAgain: () -> Void
     let remove: () -> Void
+
+    private var addressText: String {
+        let count = remote.addresses.count
+        return count > 1 ? "\(address.description) · \(count) addresses" : address.description
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -194,7 +219,7 @@ private struct ServerRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(remote.serverName)
                     .font(.body.weight(.medium))
-                Text("\(remote.username) on \(remote.address.description)")
+                Text("\(remote.username) on \(addressText)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(health.summary)
@@ -208,6 +233,7 @@ private struct ServerRow: View {
                     .controlSize(.small)
             }
             Menu {
+                Button("Addresses…", action: showAddresses)
                 Button("Sign In Again…", action: signInAgain)
                 Button("Remove…", role: .destructive, action: remove)
             } label: {
@@ -253,7 +279,9 @@ private struct SignInForm: View {
             } header: {
                 Text("Server")
             } footer: {
-                Text("The server's IP address, on your network or on Tailscale.")
+                Text(request.remote == nil
+                    ? "The server's address or name, on your network or on Tailscale. Signing in to a server you already have, at another address, adds that address to it."
+                    : "Any of the server's addresses. A new one is added to the server.")
             }
 
             Section("Login") {
@@ -285,8 +313,8 @@ private struct SignInForm: View {
         .navigationTitle(request.remote == nil ? "Add a Server" : "Sign In Again")
         .onAppear {
             guard let remote = request.remote else { return }
-            host = remote.address.host
-            port = String(remote.address.port)
+            host = remote.firstAddress.host
+            port = String(remote.firstAddress.port)
             username = remote.username
         }
     }
@@ -302,6 +330,109 @@ private struct SignInForm: View {
             do {
                 try await app.signIn(host: host, port: portNumber, username: username, password: password)
                 dismiss()
+            } catch {
+                problem = SignInProblem.describe(error, address: "\(host):\(portNumber)")
+            }
+        }
+    }
+}
+
+/// A remote's addresses: which one is in use, adding one, removing one.
+private struct AddressesScreen: View {
+    @Environment(AppModel.self) private var app
+    let id: RemoteID
+
+    @State private var host = ""
+    @State private var port = "8096"
+    @State private var isWorking = false
+    @State private var problem: String?
+
+    private var portNumber: Int? {
+        Int(port.trimmingCharacters(in: .whitespaces)).flatMap { (1 ... 65535).contains($0) ? $0 : nil }
+    }
+
+    private var canAdd: Bool {
+        !host.trimmingCharacters(in: .whitespaces).isEmpty && portNumber != nil && !isWorking
+    }
+
+    var body: some View {
+        Form {
+            if let remote = app.remote(id) {
+                let health = app.health(of: id)
+                let inUse = app.address(of: id)
+                Section {
+                    ForEach(remote.addresses, id: \.self) { address in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(address.description)
+                                Text(address.network.label)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if address == inUse, health.isOnline {
+                                Label("In use", systemImage: "checkmark.circle.fill")
+                                    .labelStyle(.titleAndIcon)
+                                    .font(.caption)
+                                    .foregroundStyle(.green)
+                            }
+                            if remote.addresses.count > 1 {
+                                Button(role: .destructive) {
+                                    Task { try? await app.removeAddress(address, from: id) }
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .foregroundStyle(.red)
+                                        .accessibilityLabel("Remove \(address.description)")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Addresses")
+                } footer: {
+                    Text("The server is reached at whichever of these answers, on the local network whenever it can be, and otherwise at the fastest. \(health.summary).")
+                }
+
+                Section {
+                    TextField("Address", text: $host, prompt: Text("192.168.1.20"))
+                        .plainEntry()
+                    TextField("Port", text: $port, prompt: Text("8096"))
+                        .plainEntry(numeric: true)
+                        .onSubmit(add)
+                    Button(action: add) {
+                        HStack {
+                            Text("Add Address")
+                            if isWorking { ProgressView().controlSize(.small) }
+                        }
+                    }
+                    .disabled(!canAdd)
+                } header: {
+                    Text("Add an Address")
+                } footer: {
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("Another way to reach \(remote.serverName), such as its Tailscale address. It is added once \(remote.serverName) answers there.")
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(app.serverName(id))
+    }
+
+    private func add() {
+        guard canAdd, let portNumber else { return }
+        isWorking = true
+        problem = nil
+        let host = host.trimmingCharacters(in: .whitespaces)
+        Task {
+            defer { isWorking = false }
+            do {
+                try await app.addAddress(host: host, port: portNumber, to: id)
+                self.host = ""
             } catch {
                 problem = SignInProblem.describe(error, address: "\(host):\(portNumber)")
             }

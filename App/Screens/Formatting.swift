@@ -42,6 +42,26 @@ extension Date {
     }
 }
 
+extension RemoteAddress.Network {
+    /// The kind of network, as the servers screen names it.
+    var label: String {
+        switch self {
+        case .local: "Local network"
+        case .tailscale: "Tailscale"
+        case .other: "Internet"
+        }
+    }
+
+    /// The kind of network after "reached", for the log.
+    var phrase: String {
+        switch self {
+        case .local: "on the local network"
+        case .tailscale: "over Tailscale"
+        case .other: "over the internet"
+        }
+    }
+}
+
 extension RemoteHealth {
     /// The state in a few words, as the servers screen shows it.
     var summary: String {
