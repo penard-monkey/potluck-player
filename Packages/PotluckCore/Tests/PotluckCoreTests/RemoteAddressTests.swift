@@ -91,6 +91,31 @@ private enum Build10 {
         #expect(Remote(addresses: [], serverID: "s", serverName: "", userID: "u", username: "", deviceID: "d") == nil)
     }
 
+    // MARK: A server's name
+
+    @Test(arguments: ["Living room", "nas", "Media 2", "cafe", "deadbeefcafe", ""])
+    func aNameIsReadableUnlessItIsAnID(_ name: String) {
+        // "deadbeefcafe" has no number, so it could be a word; "" is not readable.
+        #expect(Remote.isReadable(name) == !name.isEmpty)
+    }
+
+    @Test(arguments: ["763d4ee7d9f0", "54aee63c2f2c47eea0b8eb6061d7c2f7", "54AEE63C-2F2C-47EE-A0B8-EB6061D7C2F7", "  3ee6d251559a "])
+    func anIDIsNotReadable(_ name: String) {
+        #expect(!Remote.isReadable(name))
+    }
+
+    @Test func aServerNamedByAnIDIsShownByTheAddressInUse() {
+        var remote = Self.remote([Self.lan, Self.tailscale])
+        remote.serverName = "763d4ee7d9f0"
+        #expect(remote.displayName() == "192.168.1.20")
+        #expect(remote.displayName(at: Self.tailscale) == "100.101.102.103")
+        #expect(remote.displayName(at: RemoteAddress(host: "nas.tail1234.ts.net", port: 8096)) == "nas")
+        #expect(remote.displayName(at: RemoteAddress(host: "127.0.0.1", port: 8196)) == "127.0.0.1:8196")
+        #expect(remote.displayName(at: RemoteAddress(host: "[fd7a:115c:a1e0::1]", port: 8096)) == "fd7a:115c:a1e0::1")
+        remote.serverName = "Living room"
+        #expect(remote.displayName(at: Self.tailscale) == "Living room")
+    }
+
     // MARK: Logins shared with build 10
 
     @Test func aLoginWrittenByBuild10IsReadWithOneAddress() throws {

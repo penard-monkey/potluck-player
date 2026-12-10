@@ -349,7 +349,7 @@ struct ServerTroubleBanner: View {
                     let health = app.health(of: remote.id)
                     HStack(spacing: 8) {
                         Circle().fill(health.color).frame(width: 8, height: 8)
-                        Text("\(remote.serverName): \(health.summary)")
+                        Text("\(app.serverName(remote.id)): \(health.summary)")
                             .font(.callout)
                     }
                 }

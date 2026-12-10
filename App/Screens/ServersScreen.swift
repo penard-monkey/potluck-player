@@ -161,7 +161,7 @@ struct ServersScreen: View {
                 }
             #endif
                 .confirmationDialog(
-                    "Remove \(removing?.serverName ?? "this server")?",
+                    "Remove \(removing.map { app.serverName($0.id) } ?? "this server")?",
                     isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                     titleVisibility: .visible
                 ) {
@@ -233,7 +233,7 @@ private struct ServerRow: View {
         HStack(spacing: 12) {
             Circle().fill(health.color).frame(width: 10, height: 10)
             VStack(alignment: .leading, spacing: 2) {
-                Text(remote.serverName)
+                Text(remote.displayName(at: address))
                     .font(.body.weight(.medium))
                 Text("\(remote.username) on \(addressText)")
                     .font(.caption)
@@ -430,7 +430,7 @@ private struct AddressesScreen: View {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
                     } else {
-                        Text("Another way to reach \(remote.serverName), such as its Tailscale address. It is added once \(remote.serverName) answers there.")
+                        Text("Another way to reach \(app.serverName(remote.id)), such as its Tailscale address. It is added once \(app.serverName(remote.id)) answers there.")
                     }
                 }
             }

@@ -92,24 +92,11 @@ struct TitleDetailScreen: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                HStack(spacing: 12) {
-                    Button {
-                        app.play(entry)
-                    } label: {
-                        Label(
-                            resume > 0 ? "Resume from \(Duration.seconds(resume).formattedAsTime)" : "Play",
-                            systemImage: "play.fill"
-                        )
-                        .padding(.horizontal, 6)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
-
-                    if resume > 0 {
-                        Button("From the Beginning") { app.play(entry, fromBeginning: true) }
-                            .controlSize(.large)
-                    }
+                // Side by side when they fit; one above the other on a
+                // narrow screen, where "Resume from 1:21" would wrap.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { playButtons(entry, resume: resume) }
+                    VStack(alignment: .leading, spacing: 12) { playButtons(entry, resume: resume) }
                 }
             }
 
@@ -143,6 +130,29 @@ struct TitleDetailScreen: View {
                 }
             }
             .padding(.top, 4)
+        }
+    }
+
+    /// Play or Resume, and From the Beginning when there is a place to
+    /// resume from.
+    @ViewBuilder
+    private func playButtons(_ entry: LibraryEntry, resume: TimeInterval) -> some View {
+        Button {
+            app.play(entry)
+        } label: {
+            Label(
+                resume > 0 ? "Resume from \(Duration.seconds(resume).formattedAsTime)" : "Play",
+                systemImage: "play.fill"
+            )
+            .padding(.horizontal, 6)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .keyboardShortcut(.defaultAction)
+
+        if resume > 0 {
+            Button("From the Beginning") { app.play(entry, fromBeginning: true) }
+                .controlSize(.large)
         }
     }
 

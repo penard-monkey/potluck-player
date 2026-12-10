@@ -212,7 +212,7 @@ final class AppModel {
                 for await addresses in await store.addressUpdates() {
                     for (id, address) in addresses where addressesInUse[id].map({ $0 != address }) ?? false {
                         // The kind of network only: the log holds no address.
-                        Log.app("\(serverName(id)) is now reached \(address.network.phrase)")
+                        Log.app("\(logName(id)) is now reached \(address.network.phrase)")
                     }
                     addressesInUse = addresses
                 }
@@ -295,7 +295,16 @@ final class AppModel {
         remotes.first { $0.id == id }
     }
 
+    /// The server's name for the screens: its own, or the short name of the
+    /// address in use when its own is only an ID (`Remote.displayName`).
+    /// Never for the log, since it can hold an address: see `logName`.
     func serverName(_ id: RemoteID) -> String {
+        remote(id)?.displayName(at: address(of: id)) ?? "a server"
+    }
+
+    /// The server's name for the log: the one it reports, which holds no
+    /// address.
+    func logName(_ id: RemoteID) -> String {
         remote(id)?.serverName ?? "a server"
     }
 
@@ -316,7 +325,7 @@ final class AppModel {
         let before = remotes.count
         let remote = try await store.signIn(host: host, port: port, username: username, password: password)
         let added = await store.remotes.count > before
-        Log.app("Signed in to \(remote.serverName) at \(host):\(port)\(added ? "" : "; \(remote.addresses.count) addresses")")
+        Log.app("Signed in to \(remote.serverName) \(RemoteAddress(host: host, port: port).network.phrase)\(added ? "" : "; \(remote.addresses.count) addresses")")
         healthSnapshot = await health.recheckAddresses()
     }
 
@@ -409,7 +418,8 @@ final class AppModel {
             result += " Could not read \(names)."
         }
         importResult = result
-        Log.sync("Import again: \(result)")
+        let failed = outcome.failed.map(logName).sorted().joined(separator: ", ")
+        Log.sync("Import again: \(changed) changed\(failed.isEmpty ? "" : "; could not read \(failed)")")
         await syncHistory()
     }
 

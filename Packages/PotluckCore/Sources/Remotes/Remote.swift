@@ -197,6 +197,51 @@ public struct Remote: Identifiable, Hashable, Sendable {
     }
 }
 
+extension RemoteAddress {
+    /// A short name for the address, for when a server gives no readable
+    /// name of its own: the first part of a host name (`nas` for
+    /// `nas.tailnet.ts.net`), or an IP address as it is. The port is added
+    /// when it is not Jellyfin's usual 8096.
+    public var shortName: String {
+        var name = host
+        if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        if name.hasSuffix(".") { name.removeLast() }
+        let lowered = name.lowercased()
+        let isIP = Self.ipv4Octets(lowered) != nil || Self.ipv6Words(lowered) != nil
+        if !isIP, let label = name.split(separator: ".").first, !label.isEmpty {
+            name = String(label)
+        }
+        return port == 8096 ? name : "\(name):\(port)"
+    }
+}
+
+extension Remote {
+    /// The name to show for the server. Jellyfin names a server after its
+    /// machine unless someone renames it, and in Docker the machine's name
+    /// is the container's ID (`763d4ee7d9f0`), which tells a person nothing.
+    /// Such a name, or none, gives way to the short name of `address`, the
+    /// address in use (the first one when nil).
+    ///
+    /// The fallback can hold an address, so it never goes in the log; log
+    /// `serverName` instead.
+    public func displayName(at address: RemoteAddress? = nil) -> String {
+        Self.isReadable(serverName) ? serverName : (address ?? firstAddress).shortName
+    }
+
+    /// False for a name that is empty or only an ID: hexadecimal digits and
+    /// dashes, eight digits at least and one of them a number, as a Docker
+    /// container's ID or a GUID is.
+    public static func isReadable(_ name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
+        let digits = name.filter { $0 != "-" }
+        let looksLikeID = digits.count >= 8
+            && digits.allSatisfy(\.isHexDigit)
+            && digits.contains(where: \.isNumber)
+        return !looksLikeID
+    }
+}
+
 /// Saved logins are shared through iCloud Keychain with devices that may run
 /// an older version of the app, one that knows a single `address`. So the
 /// first address is kept in that field as it always was, and the others go
