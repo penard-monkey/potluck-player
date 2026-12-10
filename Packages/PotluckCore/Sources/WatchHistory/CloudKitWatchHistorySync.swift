@@ -21,7 +21,7 @@ import Merging
 public actor CloudKitWatchHistorySync: WatchHistorySync {
     public static let appContainer = "iCloud.com.penard.potluckplayer"
 
-    private static let recordType = "WatchEntry"
+    static let recordType = "WatchEntry"
     private let zone: CloudKitZone
 
     /// `tokenFile` keeps the place reached in the cloud's list of changes,
@@ -42,7 +42,7 @@ public actor CloudKitWatchHistorySync: WatchHistorySync {
 
     // MARK: Records
 
-    private static func record(from entry: WatchEntry, in zoneID: CKRecordZone.ID) -> CKRecord {
+    static func record(from entry: WatchEntry, in zoneID: CKRecordZone.ID) -> CKRecord {
         let record = CKRecord(
             recordType: recordType,
             recordID: CKRecord.ID(recordName: entry.id.rawValue, zoneID: zoneID)
@@ -55,7 +55,7 @@ public actor CloudKitWatchHistorySync: WatchHistorySync {
         return record
     }
 
-    private static func entry(from record: CKRecord) -> WatchEntry? {
+    static func entry(from record: CKRecord) -> WatchEntry? {
         guard record.recordType == recordType, let updatedAt = record["updatedAt"] as? Date else { return nil }
         return WatchEntry(
             id: MovieID(rawValue: record.recordID.recordName),

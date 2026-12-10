@@ -1,0 +1,142 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Compares the iCloud schema committed in cloudkit/schema.ckdb with the live
+# container, and imports it into the development environment.
+#
+#   scripts/cloudkit-schema export [development|production] [file]
+#       The live schema, to the file or to standard output. Production by
+#       default.
+#   scripts/cloudkit-schema diff
+#       The committed file against live production and development. Exits 1
+#       when either differs.
+#   scripts/cloudkit-schema import
+#       Shows the difference with development, asks, then imports the file
+#       into development. Never production: deploying to production is
+#       "Deploy Schema Changes" in the CloudKit Console; cktool has no
+#       command for it.
+#
+# It runs `xcrun cktool` with the CloudKit management token saved in the
+# Keychain by `xcrun cktool save-token --type management`. This script never
+# reads, prints or stores a token. Comments in the committed file are removed
+# before it is compared or imported. See "iCloud schema" in AGENTS.md.
+
+set -eu
+
+TEAM_ID=5C642HDKD6
+CONTAINER=iCloud.com.penard.potluckplayer
+
+cd "$(git rev-parse --show-toplevel)"
+SCHEMA=cloudkit/schema.ckdb
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+usage() {
+    sed -n '/^#   scripts/,/^# It runs/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+token_hint() {
+    cat >&2 <<'EOF'
+
+cktool failed. If it says there is no token, or the token is not valid:
+  1. CloudKit Console (https://icloud.developer.apple.com) → Settings →
+     Tokens & Keys → add a Management Token (the team's account owner or an
+     admin can).
+  2. xcrun cktool save-token --type management
+     and paste the token at its prompt. It is kept in your Keychain.
+EOF
+}
+
+# The schema without comments, blank lines or runs of spaces, so that the
+# committed file and an export compare by their content alone.
+normalize() {
+    sed -e 's#//.*$##' -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^ //' -e 's/ $//' "$1" | grep -v '^$' || true
+}
+
+export_live() { # environment, file
+    if ! xcrun cktool export-schema --team-id "$TEAM_ID" --container-id "$CONTAINER" \
+        --environment "$1" --output-file "$2"; then
+        token_hint
+        exit 1
+    fi
+}
+
+check_environment() {
+    case "$1" in
+        development | production) ;;
+        *) echo "Unknown environment: $1 (development or production)" >&2; exit 2 ;;
+    esac
+}
+
+# Prints the difference between the committed file and an environment; true
+# when they are the same.
+compare() { # environment
+    export_live "$1" "$work/$1.ckdb"
+    normalize "$SCHEMA" >"$work/committed"
+    normalize "$work/$1.ckdb" >"$work/$1"
+    if diff -u --label "$SCHEMA" --label "$1 (live)" "$work/committed" "$work/$1"; then
+        echo "$1: the same as $SCHEMA."
+    else
+        return 1
+    fi
+}
+
+[ $# -ge 1 ] || usage
+command=$1
+shift
+
+case "$command" in
+    export)
+        environment=${1:-production}
+        check_environment "$environment"
+        if [ $# -ge 2 ]; then
+            export_live "$environment" "$2"
+        else
+            export_live "$environment" "$work/export.ckdb"
+            cat "$work/export.ckdb"
+        fi
+        ;;
+    diff)
+        [ $# -eq 0 ] || usage
+        status=0
+        compare production || status=1
+        compare development || status=1
+        exit $status
+        ;;
+    import)
+        [ $# -eq 0 ] || usage
+        if compare development; then
+            echo "Nothing to import."
+            exit 0
+        fi
+        echo
+        echo "Lines with - are in $SCHEMA and not yet in development; lines with + are in"
+        echo "development only. A field deployed to production can never be removed or change"
+        echo "its type."
+        if [ ! -t 0 ]; then
+            echo "Not a terminal: not importing." >&2
+            exit 1
+        fi
+        printf 'Import %s into development of %s? [y/N] ' "$SCHEMA" "$CONTAINER"
+        read -r answer
+        case "$answer" in
+            y | Y | yes) ;;
+            *) echo "Not imported."; exit 1 ;;
+        esac
+        normalize "$SCHEMA" >"$work/import.ckdb"
+        if ! xcrun cktool import-schema --team-id "$TEAM_ID" --container-id "$CONTAINER" \
+            --environment development --validate --file "$work/import.ckdb"; then
+            token_hint
+            exit 1
+        fi
+        echo "Imported into development. Try it in a team-signed build, then deploy to"
+        echo "production in the CloudKit Console and run: scripts/cloudkit-schema diff"
+        ;;
+    -h | --help | help) usage ;;
+    *) usage ;;
+esac

@@ -16,7 +16,7 @@ import Merging
 /// with `isFavourite` 0, so it reaches the other devices. Like watch
 /// history, it works in the signed app only.
 public actor CloudKitFavouritesSync: FavouritesSync {
-    private static let recordType = "Favourite"
+    static let recordType = "Favourite"
     private let zone: CloudKitZone
 
     /// `tokenFile` works as for `CloudKitWatchHistorySync`, and must be a
@@ -34,7 +34,7 @@ public actor CloudKitFavouritesSync: FavouritesSync {
         try await zone.save(favourites.map { Self.record(from: $0, in: zoneID) })
     }
 
-    private static func record(from favourite: Favourite, in zoneID: CKRecordZone.ID) -> CKRecord {
+    static func record(from favourite: Favourite, in zoneID: CKRecordZone.ID) -> CKRecord {
         let record = CKRecord(
             recordType: recordType,
             recordID: CKRecord.ID(recordName: favourite.id.rawValue, zoneID: zoneID)
@@ -44,7 +44,7 @@ public actor CloudKitFavouritesSync: FavouritesSync {
         return record
     }
 
-    private static func favourite(from record: CKRecord) -> Favourite? {
+    static func favourite(from record: CKRecord) -> Favourite? {
         guard record.recordType == recordType, let updatedAt = record["updatedAt"] as? Date else { return nil }
         return Favourite(
             id: FavouriteID(rawValue: record.recordID.recordName),

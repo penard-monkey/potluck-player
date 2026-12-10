@@ -138,6 +138,8 @@ playback engines make this a condition of giving the app to anyone.
   "Feedback (Orfis)".
 - `App/Debug/`: debug builds only. The Debug menu with the engine switch, the
   player test screen, and the run behind `scripts/compare-engines`.
+- `cloudkit/schema.ckdb`: the iCloud schema, and `scripts/cloudkit-schema`
+  to compare it with the container. See "iCloud schema".
 - `docs/player-engines.md`: the engine comparison and how to repeat it.
 - `docs/release.md`: what is ready for TestFlight and the steps that need
   the Apple account's owner. The version and build number are in
@@ -612,6 +614,32 @@ favourites and nothing is ever written to a server.**
   "Add to / Remove from Favourites" in posters' menus (held on the TV).
   `POTLUCK_FAVOURITE='Big Buck;Elephants'` makes titles favourites at launch
   in a debug build.
+
+## iCloud schema
+
+The container `iCloud.com.penard.potluckplayer` has two record types of the
+app's, `WatchEntry` and `Favourite`. **`cloudkit/schema.ckdb` is their
+source of truth**, in CloudKit's schema language (what `xcrun cktool
+export-schema` writes); the console's schema follows it, not the other way
+round.
+
+- `CloudKitSchemaTests` builds the records `CloudKitWatchHistorySync` and
+  `CloudKitFavouritesSync` write and fails when their fields or types differ
+  from the file. It needs no iCloud, so it runs in CI.
+- **To change a record**: the code and the file in one pull request. A field
+  deployed to production can never be removed or change its type, so a
+  change only adds fields or record types, and the code still reads records
+  without them (older devices, older records).
+- **Then, for the account's owner**: `scripts/cloudkit-schema import` (shows
+  the difference with development, asks, imports into development only);
+  try a team-signed build; "Deploy Schema Changes" in the CloudKit Console;
+  and `scripts/cloudkit-schema diff` to confirm production matches. Deploying
+  is a console click only: `cktool` has no command for it.
+- The script uses a management token saved in the person's Keychain with
+  `xcrun cktool save-token --type management`, and never reads, prints or
+  stores one. An agent never creates a token or runs the script against the
+  container; it gives the person the commands. docs/release.md, "The iCloud
+  schema, to production", has the steps.
 
 ## Shows
 

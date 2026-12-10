@@ -95,41 +95,39 @@ saves. Until the schema is deployed, a TestFlight build cannot save watch
 history or favourites to iCloud: the servers screen shows "Failed" next to
 Watch history and favourites.
 
-1. Make sure development knows every field. Start the team-signed build from
-   Xcode or the command line (AGENTS.md), play a film for a few seconds and
-   press Sync Now in the servers screen. A build from before the `origin`
-   field existed never saved one, so do this with a current build.
-2. Open the [CloudKit Console](https://icloud.developer.apple.com) → the
-   container `iCloud.com.penard.potluckplayer` → Schema → Record Types, in
-   Development. The record type `WatchEntry` must have exactly these fields:
+The schema is `cloudkit/schema.ckdb`, in the repository (see "iCloud
+schema" in AGENTS.md). It has the record types `WatchEntry` (`position`
+and `duration` Double, `isPlayed` Int(64), `updatedAt` Date/Time, `origin`
+String) and `Favourite` (`isFavourite` Int(64), `updatedAt` Date/Time).
 
-   | Field | Type |
-   | --- | --- |
-   | `position` | Double |
-   | `duration` | Double |
-   | `isPlayed` | Int(64) |
-   | `updatedAt` | Date/Time |
-   | `origin` | String |
-
-   If `origin` is missing, repeat step 1 with a current build.
-
-   The record type `Favourite` must have exactly these fields (to make
-   development learn them, add a film to Favourites and remove it again in
-   the team-signed build, then press Sync Now):
-
-   | Field | Type |
-   | --- | --- |
-   | `isFavourite` | Int(64) |
-   | `updatedAt` | Date/Time |
-3. Press **Deploy Schema Changes…** and confirm.
+1. Once, save a CloudKit management token: CloudKit Console → Settings →
+   Tokens & Keys → add a Management Token, then
+   `xcrun cktool save-token --type management` and paste it. It stays in the
+   Keychain; `scripts/cloudkit-schema` uses it and never shows it.
+2. `scripts/cloudkit-schema diff` compares the file with production and
+   development. If development differs, `scripts/cloudkit-schema import`
+   shows the difference, asks, and imports the file into development.
+   (Without a token: start the team-signed build, play a film for a few
+   seconds, add a film to Favourites and remove it, press Sync Now; then
+   check the fields in the console, Schema → Record Types, in Development.)
+3. Try a team-signed build against development: play a film, favourite one,
+   Sync Now, and the servers screen shows no "Failed".
+4. Open the [CloudKit Console](https://icloud.developer.apple.com) → the
+   container `iCloud.com.penard.potluckplayer` → **Deploy Schema
+   Changes…**, and confirm. Nothing else can deploy to production: `cktool`
+   has no command for it.
+5. `scripts/cloudkit-schema diff` again: production must now be the same as
+   the file.
 
 Things to know:
 
 - A field deployed to production can never be removed or change its type.
   New fields can be added later, and are deployed the same way.
 - No indexes are needed: the app reads changes to its zone and never runs a
-  query. (To browse records in the console, add a Queryable index on
-  `recordName`.)
+  query. (To browse records in the console, a record type needs a
+  Queryable index on `recordName`: `"___recordID" REFERENCE QUERYABLE` in
+  the file. Add it there and import it, so the file stays the same as the
+  container.)
 - The zones `WatchHistory` and `Favourites` are not part of the schema.
   The app creates each in the person's own database the first time it saves
   to it.
