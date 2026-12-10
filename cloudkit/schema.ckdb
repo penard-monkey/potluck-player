@@ -1,0 +1,62 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+// The iCloud schema of the container iCloud.com.penard.potluckplayer, in
+// CloudKit's schema language (what `xcrun cktool export-schema` writes).
+// This file is the source of truth: the code that writes records
+// (CloudKitWatchHistorySync, CloudKitFavouritesSync) must match it, which
+// CloudKitSchemaTests checks, and scripts/cloudkit-schema compares it with
+// the live container. Comments are removed before it is compared or
+// imported. See "iCloud schema" in AGENTS.md.
+//
+// Fields starting with ___ are CloudKit's own, on every record type.
+// No field has an index: the app reads changes to its zones and never runs
+// a query.
+
+DEFINE SCHEMA
+
+    RECORD TYPE Favourite (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        isFavourite     INT64,
+        updatedAt       TIMESTAMP,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Users (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        roles           LIST<INT64>,
+        GRANT WRITE TO "_creator",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE WatchEntry (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        duration        DOUBLE,
+        isPlayed        INT64,
+        origin          STRING,
+        position        DOUBLE,
+        updatedAt       TIMESTAMP,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
