@@ -100,13 +100,16 @@ struct ShowDetailScreen: View {
                 nextButton(next, in: entry)
             }
 
-            Button {
-                app.setPlayed(!isWatched, for: entry.episodes)
-            } label: {
-                Label(
-                    isWatched ? "Mark Show as Unwatched" : "Mark Show as Watched",
-                    systemImage: isWatched ? "circle" : "checkmark.circle"
-                )
+            HStack(spacing: 20) {
+                Button {
+                    app.setPlayed(!isWatched, for: entry.episodes)
+                } label: {
+                    Label(
+                        isWatched ? "Mark Show as Unwatched" : "Mark Show as Watched",
+                        systemImage: isWatched ? "circle" : "checkmark.circle"
+                    )
+                }
+                FavouriteButton(isFavourite: app.isFavourite(show)) { app.setFavourite($0, for: show) }
             }
             .buttonStyle(.borderless)
 

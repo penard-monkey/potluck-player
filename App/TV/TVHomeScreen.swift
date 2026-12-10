@@ -118,6 +118,7 @@ struct TVLibraryScreen: View {
                     if !app.continueWatching.isEmpty {
                         TVContinueWatchingRow(items: app.continueWatching)
                     }
+                    TVFavouritesRow(section: section)
                     TVPosterGrid(films: section == .films ? app.entries : [], shows: section == .shows ? app.showEntries : [])
                 }
             }
@@ -136,17 +137,85 @@ struct TVPosterGrid: View {
             spacing: 56
         ) {
             ForEach(films) { entry in
-                NavigationLink(value: Route.title(entry.id)) {
-                    TVPosterCard(entry: entry)
-                }
-                .buttonStyle(.card)
+                TVFilmLink(entry: entry)
             }
             ForEach(shows) { entry in
-                NavigationLink(value: Route.show(entry.id)) {
-                    TVShowCard(entry: entry)
-                }
-                .buttonStyle(.card)
+                TVShowLink(entry: entry)
             }
+        }
+    }
+}
+
+/// A film's poster that opens its page, and holds a menu to make it a
+/// favourite or mark it watched.
+struct TVFilmLink: View {
+    @Environment(AppModel.self) private var app
+    let entry: LibraryEntry
+
+    var body: some View {
+        let isPlayed = app.watchEntry(for: entry.movie)?.isPlayed == true
+        NavigationLink(value: Route.title(entry.id)) {
+            TVPosterCard(entry: entry)
+        }
+        .buttonStyle(.card)
+        .contextMenu {
+            FavouriteMenuItem(movie: entry.movie)
+            Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
+                app.setPlayed(!isPlayed, for: entry.movie)
+            }
+        }
+    }
+}
+
+/// A show's poster that opens its page, with the same menu.
+struct TVShowLink: View {
+    @Environment(AppModel.self) private var app
+    let entry: ShowEntry
+
+    var body: some View {
+        let isWatched = app.isWatched(entry)
+        NavigationLink(value: Route.show(entry.id)) {
+            TVShowCard(entry: entry)
+        }
+        .buttonStyle(.card)
+        .contextMenu {
+            FavouriteMenuItem(show: entry.show)
+            Button(isWatched ? "Mark Show as Unwatched" : "Mark Show as Watched") {
+                app.setPlayed(!isWatched, for: entry.episodes)
+            }
+        }
+    }
+}
+
+/// The favourite films or shows, most recently added first, in a row above
+/// the grid. Nothing is shown when there are none.
+private struct TVFavouritesRow: View {
+    @Environment(AppModel.self) private var app
+    let section: LibrarySection
+
+    var body: some View {
+        let films = section == .films ? app.favouriteFilms : []
+        let shows = section == .shows ? app.favouriteShows : []
+        if !films.isEmpty || !shows.isEmpty {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Favourites")
+                    .font(.headline)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 48) {
+                        ForEach(films) { entry in
+                            TVFilmLink(entry: entry).frame(width: 250)
+                        }
+                        ForEach(shows) { entry in
+                            TVShowLink(entry: entry).frame(width: 250)
+                        }
+                    }
+                }
+                .scrollClipDisabled()
+            }
+            // A row narrower than the screen is missed when moving down from
+            // the far right without this.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
         }
     }
 }
@@ -190,6 +259,9 @@ struct TVPosterCard: View {
                 .overlay(alignment: .topTrailing) {
                     if watch?.isPlayed == true { TVWatchedMark() }
                 }
+                .overlay(alignment: .topLeading) {
+                    if app.isFavourite(entry.movie) { FavouriteMark() }
+                }
                 .overlay(alignment: .bottom) {
                     if let watch, !watch.isPlayed, watch.position > 0, let length = watch.duration ?? entry.movie.runtime,
                        length > 0
@@ -215,6 +287,9 @@ struct TVShowCard: View {
             PosterImage(title: entry.show.title, systemImage: "tv", sources: app.posterSources(for: entry))
                 .overlay(alignment: .topTrailing) {
                     if app.isWatched(entry) { TVWatchedMark() }
+                }
+                .overlay(alignment: .topLeading) {
+                    if app.isFavourite(entry.show) { FavouriteMark() }
                 }
         }
     }
@@ -310,8 +385,10 @@ private struct TVContinueWatchingRow: View {
                             switch item {
                             case let .film(entry, _):
                                 Button("Go to Film") { app.path = [.title(entry.id)] }
+                                FavouriteMenuItem(movie: entry.movie)
                             case let .episode(_, show):
                                 Button("Go to Show") { app.path = [.show(show.id)] }
+                                FavouriteMenuItem(show: show.show)
                             }
                         }
                     }

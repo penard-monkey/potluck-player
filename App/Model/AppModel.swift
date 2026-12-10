@@ -55,6 +55,8 @@ final class AppModel {
     let refresher: CatalogRefresher
     let library: MergedLibrary
     let history: WatchHistoryStore
+    /// The person's favourite films and shows, synced like history.
+    let favourites: FavouritesStore
     /// Brings in what was watched on the servers before or outside the app.
     let importer: WatchHistoryImporter
     let posters: PosterLoader
@@ -70,6 +72,8 @@ final class AppModel {
     private(set) var hasLoadedLibrary = false
     private(set) var showEntries: [ShowEntry] = []
     private(set) var watchEntries: [MovieID: WatchEntry] = [:]
+    /// Every favourite and removal of one, by the name it is kept under.
+    private(set) var favouriteEntries: [FavouriteID: Favourite] = [:]
     /// What to carry on with, most recently watched first.
     var continueWatching: [ContinueItem] = []
     private(set) var syncState: SyncState
@@ -109,6 +113,10 @@ final class AppModel {
         history = WatchHistoryStore(
             file: data.appending(path: "watch-history.json"),
             sync: usesCloudKit ? CloudKitWatchHistorySync(tokenFile: data.appending(path: "cloud-token")) : nil
+        )
+        favourites = FavouritesStore(
+            file: data.appending(path: "favourites.json"),
+            sync: usesCloudKit ? CloudKitFavouritesSync(tokenFile: data.appending(path: "cloud-token-favourites")) : nil
         )
         importer = WatchHistoryImporter(store: store, history: history)
         posters = PosterLoader(
@@ -155,6 +163,11 @@ final class AppModel {
                 for await entries in await history.updates() {
                     watchEntries = Dictionary(entries.map { ($0.id, $0) }) { first, _ in first }
                     refreshContinueWatching()
+                }
+            },
+            Task { [self] in
+                for await all in await favourites.updates() {
+                    favouriteEntries = Dictionary(all.map { ($0.id, $0) }) { first, _ in first }
                 }
             },
             Task { [self] in
@@ -268,8 +281,9 @@ final class AppModel {
                 return
             }
             try await history.synchronize()
+            try await favourites.synchronize()
             syncState = .synced(Date())
-            Log.sync("Synced; \(await history.entries.count) entries here")
+            Log.sync("Synced; \(await history.entries.count) entries and \(await favourites.favourites.count) favourites here")
         } catch {
             Log.sync("Sync failed: \(error)")
             syncState = .failed(Self.describe(error))

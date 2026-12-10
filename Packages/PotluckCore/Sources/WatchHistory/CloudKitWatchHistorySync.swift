@@ -22,77 +22,29 @@ public actor CloudKitWatchHistorySync: WatchHistorySync {
     public static let appContainer = "iCloud.com.penard.potluckplayer"
 
     private static let recordType = "WatchEntry"
-    private let zoneID = CKRecordZone.ID(zoneName: "WatchHistory", ownerName: CKCurrentUserDefaultName)
-    private let database: CKDatabase
-    private let tokenFile: URL?
-    private var zoneExists = false
+    private let zone: CloudKitZone
 
     /// `tokenFile` keeps the place reached in the cloud's list of changes,
     /// so each fetch only brings what is new. With nil, or when the file is
     /// lost, the next fetch brings everything, which is harmless.
     public init(containerIdentifier: String = CloudKitWatchHistorySync.appContainer, tokenFile: URL?) {
-        self.database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
-        self.tokenFile = tokenFile
+        zone = CloudKitZone(name: "WatchHistory", containerIdentifier: containerIdentifier, tokenFile: tokenFile)
     }
 
     public func fetchChanges() async throws -> [WatchEntry] {
-        var entries: [WatchEntry] = []
-        var token = savedToken()
-        while true {
-            let changes: (
-                modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>],
-                deletions: [CKDatabase.RecordZoneChange.Deletion],
-                changeToken: CKServerChangeToken,
-                moreComing: Bool
-            )
-            do {
-                changes = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
-            } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
-                // Nothing has been saved from any device yet.
-                save(token: nil)
-                return []
-            } catch let error as CKError where error.code == .changeTokenExpired {
-                token = nil
-                entries = []
-                continue
-            }
-            for result in changes.modificationResultsByID.values {
-                if let record = try? result.get().record, let entry = Self.entry(from: record) {
-                    entries.append(entry)
-                }
-            }
-            token = changes.changeToken
-            if !changes.moreComing { break }
-        }
-        zoneExists = true
-        save(token: token)
-        return entries
+        try await zone.fetchChangedRecords().compactMap(Self.entry(from:))
     }
 
     public func upload(_ entries: [WatchEntry]) async throws {
-        if !zoneExists {
-            _ = try await database.modifyRecordZones(saving: [CKRecordZone(zoneID: zoneID)], deleting: [])
-            zoneExists = true
-        }
-        // CloudKit takes at most 400 records in one request.
-        var remaining = entries[...]
-        while !remaining.isEmpty {
-            let batch = remaining.prefix(300)
-            remaining = remaining.dropFirst(300)
-            let result = try await database.modifyRecords(
-                saving: batch.map(record(from:)), deleting: [], savePolicy: .allKeys, atomically: false
-            )
-            for saved in result.saveResults.values {
-                _ = try saved.get()
-            }
-        }
+        let zoneID = zone.zoneID
+        try await zone.save(entries.map { Self.record(from: $0, in: zoneID) })
     }
 
     // MARK: Records
 
-    private func record(from entry: WatchEntry) -> CKRecord {
+    private static func record(from entry: WatchEntry, in zoneID: CKRecordZone.ID) -> CKRecord {
         let record = CKRecord(
-            recordType: Self.recordType,
+            recordType: recordType,
             recordID: CKRecord.ID(recordName: entry.id.rawValue, zoneID: zoneID)
         )
         record["position"] = entry.position
@@ -114,26 +66,5 @@ public actor CloudKitWatchHistorySync: WatchHistorySync {
             // Records saved before origins existed were recorded by the app.
             origin: (record["origin"] as? String).flatMap(WatchEntry.Origin.init) ?? .app
         )
-    }
-
-    // MARK: Change token
-
-    private func savedToken() -> CKServerChangeToken? {
-        guard let tokenFile, let data = try? Data(contentsOf: tokenFile) else { return nil }
-        return try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: data)
-    }
-
-    private func save(token: CKServerChangeToken?) {
-        guard let tokenFile else { return }
-        guard let token,
-              let data = try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
-        else {
-            try? FileManager.default.removeItem(at: tokenFile)
-            return
-        }
-        try? FileManager.default.createDirectory(
-            at: tokenFile.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        try? data.write(to: tokenFile, options: .atomic)
     }
 }

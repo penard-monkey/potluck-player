@@ -108,13 +108,16 @@ struct TitleDetailScreen: View {
                 }
             }
 
-            Button {
-                app.setPlayed(watch?.isPlayed != true, for: movie)
-            } label: {
-                Label(
-                    watch?.isPlayed == true ? "Mark as Unwatched" : "Mark as Watched",
-                    systemImage: watch?.isPlayed == true ? "circle" : "checkmark.circle"
-                )
+            HStack(spacing: 20) {
+                Button {
+                    app.setPlayed(watch?.isPlayed != true, for: movie)
+                } label: {
+                    Label(
+                        watch?.isPlayed == true ? "Mark as Unwatched" : "Mark as Watched",
+                        systemImage: watch?.isPlayed == true ? "circle" : "checkmark.circle"
+                    )
+                }
+                FavouriteButton(isFavourite: app.isFavourite(movie)) { app.setFavourite($0, for: movie) }
             }
             .buttonStyle(.borderless)
 

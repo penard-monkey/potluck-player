@@ -115,6 +115,9 @@ struct LibraryScreen: View {
                 if words.isEmpty, !app.continueWatching.isEmpty {
                     ContinueWatchingRow(items: app.continueWatching)
                 }
+                if words.isEmpty {
+                    FavouritesRow(section: app.section)
+                }
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 128, maximum: 190), spacing: 16, alignment: .top)],
                     spacing: 22
@@ -126,6 +129,7 @@ struct LibraryScreen: View {
                                 PosterCard(entry: entry)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu { FavouriteMenuItem(movie: entry.movie) }
                         }
                     case .shows:
                         ForEach(shows) { entry in
@@ -133,6 +137,7 @@ struct LibraryScreen: View {
                                 ShowCard(entry: entry)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu { FavouriteMenuItem(show: entry.show) }
                         }
                     }
                 }
@@ -191,6 +196,9 @@ struct PosterCard: View {
                             .padding(6)
                     }
                 }
+                .overlay(alignment: .topLeading) {
+                    if app.isFavourite(entry.movie) { FavouriteMark() }
+                }
                 .overlay(alignment: .bottom) {
                     if let watch, !watch.isPlayed, watch.position > 0, let length = watch.duration ?? entry.movie.runtime,
                        length > 0
@@ -246,6 +254,9 @@ struct ShowCard: View {
                             .padding(6)
                     }
                 }
+                .overlay(alignment: .topLeading) {
+                    if app.isFavourite(entry.show) { FavouriteMark() }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
 
             Text(entry.show.title)
@@ -293,8 +304,10 @@ private struct ContinueWatchingRow: View {
                             switch item {
                             case let .film(entry, _):
                                 Button("Go to Film") { app.path = [.title(entry.id)] }
+                                FavouriteMenuItem(movie: entry.movie)
                             case let .episode(_, show):
                                 Button("Go to Show") { app.path = [.show(show.id)] }
+                                FavouriteMenuItem(show: show.show)
                             }
                         }
                     }
@@ -415,5 +428,42 @@ private struct ContinueCard: View {
 
     private var left: String {
         place.map { "\(max(0, $0.length - $0.position).formattedAsLength) left" } ?? ""
+    }
+}
+
+/// The favourite films or shows, most recently added first, in a row above
+/// the grid. Nothing is shown when there are none.
+private struct FavouritesRow: View {
+    @Environment(AppModel.self) private var app
+    let section: LibrarySection
+
+    var body: some View {
+        let films = section == .films ? app.favouriteFilms : []
+        let shows = section == .shows ? app.favouriteShows : []
+        if !films.isEmpty || !shows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Favourites")
+                    .font(.title3.weight(.semibold))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(films) { entry in
+                            NavigationLink(value: Route.title(entry.id)) {
+                                PosterCard(entry: entry).frame(width: 120)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { FavouriteMenuItem(movie: entry.movie) }
+                        }
+                        ForEach(shows) { entry in
+                            NavigationLink(value: Route.show(entry.id)) {
+                                ShowCard(entry: entry).frame(width: 120)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu { FavouriteMenuItem(show: entry.show) }
+                        }
+                    }
+                }
+                Divider().padding(.top, 6)
+            }
+        }
     }
 }

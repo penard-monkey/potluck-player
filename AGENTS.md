@@ -105,8 +105,9 @@ playback engines make this a condition of giving the app to anyone.
   `App/PotluckPlayer.entitlements`.
   - `App/Model/`: `AppModel` wires the core together and holds what the
     screens show (`Shows.swift` has its part for shows and the "Continue
-    Watching" row); `Feedback.swift` configures Send Feedback and is the
-    only place with Orfis's keys and addresses; `LoginStorage` picks the
+    Watching" row, `Favourites.swift` its part for favourites);
+    `Feedback.swift` configures Send Feedback and is the only place with
+    Orfis's keys and addresses; `LoginStorage` picks the
     Keychain or, in a debug build without entitlements, a file;
     `PosterLoader` keeps posters on the device.
   - `App/Playback/`: `PlaybackModel` plays the nearest copy and carries on
@@ -539,6 +540,30 @@ Keep to it when changing history:
   as an entry with the ID `import:<remote>` (and `import:shows:<remote>` for
   its episodes), so another device does not import again. It is not a
   film's entry and is not listed with them.
+
+## Favourites
+
+Films and shows can be favourites; single episodes cannot. Like watch
+history they belong to the app: **nothing is imported from a server's own
+favourites and nothing is ever written to a server.**
+
+- `FavouritesStore` (in the `WatchHistory` module) keeps them on the device
+  (`favourites.json` in the data folder) and syncs them through iCloud with
+  `CloudKitFavouritesSync`: record type `Favourite` in its own zone,
+  `Favourites`, in the same container as history.
+- A favourite is keyed by a `FavouriteID`, the title's ID with its kind
+  first (`film/tmdb:10378`, `show/tmdb:1399`), since a film's TMDB number
+  and a show's can be the same. It is looked up under every ID of the
+  merged title, as history is.
+- **Taking a title out of favourites keeps its entry**, with `isFavourite`
+  false, so the removal syncs. Two versions of one favourite: the most
+  recent change wins (`Favourite.winner`); at the same instant, the
+  favourite.
+- In the app: a heart on the film's and the show's page, a Favourites row
+  above the grid for the section on show, a heart on favourite posters, and
+  "Add to / Remove from Favourites" in posters' menus (held on the TV).
+  `POTLUCK_FAVOURITE='Big Buck;Elephants'` makes titles favourites at launch
+  in a debug build.
 
 ## Shows
 

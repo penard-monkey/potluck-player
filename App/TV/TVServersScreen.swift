@@ -50,7 +50,7 @@ struct TVServersScreen: View {
 
             Section {
                 LabeledContent("Servers and logins", value: loginStorageText)
-                LabeledContent("Watch history", value: syncText)
+                LabeledContent("Watch history and favourites", value: syncText)
                 if app.usesCloudKit {
                     Button("Sync Now") { Task { await app.syncHistory() } }
                         .disabled(app.syncState == .syncing)
@@ -58,7 +58,7 @@ struct TVServersScreen: View {
             } header: {
                 Text("iCloud")
             } footer: {
-                Text("Watch history travels between your devices through iCloud.")
+                Text("Watch history and favourites travel between your devices through iCloud.")
             }
 
             Section {
