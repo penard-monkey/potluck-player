@@ -26,7 +26,7 @@ settings:
     # number must go up for every upload of the same version: change it here,
     # or give it to one build with `xcodebuild … CURRENT_PROJECT_VERSION=7`.
     # docs/release.md has the steps.
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
 
 packages:
