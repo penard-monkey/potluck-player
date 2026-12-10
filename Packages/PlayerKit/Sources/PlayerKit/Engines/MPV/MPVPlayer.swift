@@ -20,6 +20,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     private(set) var position: Duration = .zero
     private(set) var subtitleTracks: [PlayerTrack] = []
+    private(set) var audioTracks: [PlayerTrack] = []
+    private(set) var chapters: [PlayerChapter] = []
+    private(set) var rate = 1.0
 
     private let surfaceView = MPVSurfaceView()
     var surface: PlatformView { surfaceView }
@@ -68,6 +71,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         loadedDuration = nil
         isWaitingForFrame = true
         subtitleTracks = []
+        audioTracks = []
+        chapters = []
         recentLog = []
         core.set("pause", "no")
         let start = Double(position.components.seconds) + Double(position.components.attoseconds) / 1e18
@@ -93,6 +98,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         isLoaded = false
         isWaitingForFrame = false
         subtitleTracks = []
+        audioTracks = []
+        chapters = []
         core?.command(["stop"])
         // mpv leaves its last frame, and any subtitle on it, in the layer.
         // The picture comes back with the first frame of the next stream.
@@ -101,7 +108,19 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
         core?.set("sid", id.map(String.init) ?? "no")
-        subtitleTracks = subtitleTracks.map { PlayerTrack(id: $0.id, name: $0.name, isSelected: $0.id == id) }
+        subtitleTracks = subtitleTracks.map { $0.selected($0.id == id) }
+    }
+
+    func selectAudioTrack(_ id: PlayerTrack.ID) {
+        core?.set("aid", String(id))
+        audioTracks = audioTracks.map { $0.selected($0.id == id) }
+    }
+
+    func setRate(_ rate: Double) {
+        self.rate = rate
+        // mpv keeps the speed from one stream to the next, and keeps the
+        // pitch while it is not 1 (its "audio-pitch-correction").
+        core?.set("speed", String(rate))
     }
 
     // MARK: DiagnosablePlayer
@@ -140,10 +159,13 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     private func handle(_ signal: MPVSignal) {
         switch signal {
-        case let .fileLoaded(subtitles, duration):
+        case let .fileLoaded(info):
             isLoaded = true
-            loadedDuration = duration
-            subtitleTracks = subtitles
+            loadedDuration = info.duration
+            subtitleTracks = info.subtitles
+            audioTracks = info.audio
+            chapters = info.chapters
+            continuation.yield(.tracksLoaded)
 
         case .playbackRestart:
             isWaitingForFrame = false

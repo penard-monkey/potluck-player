@@ -11,15 +11,23 @@ import QuartzCore
 
 /// What mpv tells the player, already taken out of mpv's own structures.
 enum MPVSignal: Sendable {
-    /// The stream is open. Its subtitle tracks and its length in seconds
-    /// come with the signal, read on mpv's event queue so that the main
-    /// thread never waits for mpv.
-    case fileLoaded(subtitles: [PlayerTrack], duration: Double?)
+    /// The stream is open. Its tracks, chapters and length in seconds come
+    /// with the signal, read on mpv's event queue so that the main thread
+    /// never waits for mpv.
+    case fileLoaded(MPVStreamInfo)
     /// The first frame after a load or a seek is on screen.
     case playbackRestart
     case time(Double)
     case endFile(reason: mpv_end_file_reason, error: Int32)
     case log(String)
+}
+
+/// What a stream holds, as mpv lists it when the stream opens.
+struct MPVStreamInfo: Sendable {
+    var audio: [PlayerTrack] = []
+    var subtitles: [PlayerTrack] = []
+    var chapters: [PlayerChapter] = []
+    var duration: Double?
 }
 
 /// One mpv instance: options, commands, properties and its event queue.
@@ -156,9 +164,7 @@ private final class EventPump: @unchecked Sendable {
         while !isDestroyed, let event = mpv_wait_event(handle, 0)?.pointee, event.event_id != MPV_EVENT_NONE {
             switch event.event_id {
             case MPV_EVENT_FILE_LOADED:
-                var duration = 0.0
-                let hasDuration = mpv_get_property(handle, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0
-                onSignal(.fileLoaded(subtitles: subtitleTracks(), duration: hasDuration ? duration : nil))
+                onSignal(.fileLoaded(streamInfo()))
             case MPV_EVENT_PLAYBACK_RESTART:
                 onSignal(.playbackRestart)
             case MPV_EVENT_PROPERTY_CHANGE:
@@ -181,27 +187,44 @@ private final class EventPump: @unchecked Sendable {
         }
     }
 
-    private func subtitleTracks() -> [PlayerTrack] {
-        // The readers below wait for mpv's answer. They are only for the
-    // diagnostics, which the debug screens ask for; the player itself never
-    // waits for mpv on the main thread.
-    func string(_ property: String) -> String? {
-            guard let value = mpv_get_property_string(handle, property) else { return nil }
-            defer { mpv_free(value) }
-            return String(cString: value)
-        }
-        guard let count = string("track-list/count").flatMap(Int.init) else { return [] }
-        return (0 ..< count).compactMap { index in
+    private func string(_ property: String) -> String? {
+        guard let value = mpv_get_property_string(handle, property) else { return nil }
+        defer { mpv_free(value) }
+        return String(cString: value)
+    }
+
+    private func streamInfo() -> MPVStreamInfo {
+        var info = MPVStreamInfo()
+        var duration = 0.0
+        if mpv_get_property(handle, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0 { info.duration = duration }
+
+        let count = string("track-list/count").flatMap(Int.init) ?? 0
+        for index in 0 ..< count {
             let prefix = "track-list/\(index)"
-            guard string("\(prefix)/type") == "sub", let id = string("\(prefix)/id").flatMap(Int.init) else { return nil }
-            let name = [string("\(prefix)/title"), string("\(prefix)/lang"), string("\(prefix)/codec")]
-                .compactMap(\.self).joined(separator: ", ")
-            return PlayerTrack(
+            guard let type = string("\(prefix)/type"), type == "audio" || type == "sub",
+                  let id = string("\(prefix)/id").flatMap(Int.init)
+            else { continue }
+            let track = PlayerTrack(
                 id: id,
-                name: name.isEmpty ? "Subtitle \(id)" : name,
-                isSelected: string("\(prefix)/selected") == "yes"
+                title: string("\(prefix)/title"),
+                languageCode: string("\(prefix)/lang"),
+                isForced: string("\(prefix)/forced") == "yes",
+                isDefault: string("\(prefix)/default") == "yes",
+                isSelected: string("\(prefix)/selected") == "yes",
+                fallbackName: type == "sub" ? "Subtitles \(id)" : "Track \(id)"
             )
+            if type == "sub" { info.subtitles.append(track) } else { info.audio.append(track) }
         }
+        info.audio = info.audio.numberingDuplicates()
+        info.subtitles = info.subtitles.numberingDuplicates()
+
+        let chapters = string("chapter-list/count").flatMap(Int.init) ?? 0
+        info.chapters = (0 ..< chapters).compactMap { index in
+            var time = 0.0
+            guard mpv_get_property(handle, "chapter-list/\(index)/time", MPV_FORMAT_DOUBLE, &time) >= 0 else { return nil }
+            return PlayerChapter(start: .milliseconds(Int(max(0, time) * 1000)), title: string("chapter-list/\(index)/title"))
+        }
+        return info
     }
 
     func shutDown() {
