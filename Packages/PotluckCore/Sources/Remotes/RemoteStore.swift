@@ -70,13 +70,12 @@ public actor RemoteStore {
     /// an address where another server answers makes another remote.
     @discardableResult
     public func signIn(
-        host: String,
-        port: Int,
+        address: RemoteAddress,
         username: String,
         password: String,
         timeout: Duration = RemoteConnection.defaultTimeout
     ) async throws -> Remote {
-        let address = RemoteAddress(host: host, port: port)
+        guard !address.needsHTTPS else { throw RemoteError.needsHTTPS }
         // Keep the device ID of a remote the profile already has with this
         // account, so the server sees the same device and replaces its token.
         var deviceIDs: [String: String] = [:]
@@ -84,7 +83,7 @@ public actor RemoteStore {
         where credential.remote.username.caseInsensitiveCompare(username) == .orderedSame {
             deviceIDs[credential.remote.serverID] = credential.remote.deviceID
         }
-        var credential = try await RemoteConnection.signIn(
+        let credential = try await RemoteConnection.signIn(
             address: address,
             username: username,
             password: password,
@@ -92,11 +91,73 @@ public actor RemoteStore {
             deviceIDs: deviceIDs,
             timeout: timeout
         )
-        if var remote = saved[credential.remote.id]?.remote {
-            remote.add(address)
-            remote.serverName = credential.remote.serverName
-            remote.username = credential.remote.username
-            credential.remote = remote
+        return try saveSignIn(credential)
+    }
+
+    /// Signs in at a plain http address: `host:port`.
+    @discardableResult
+    public func signIn(
+        host: String,
+        port: Int,
+        username: String,
+        password: String,
+        timeout: Duration = RemoteConnection.defaultTimeout
+    ) async throws -> Remote {
+        try await signIn(
+            address: RemoteAddress(host: host, port: port), username: username, password: password, timeout: timeout
+        )
+    }
+
+    /// Whether the server at an address offers Quick Connect. Asks with no
+    /// token; false for plain http to the internet, which is not asked.
+    public func quickConnectEnabled(at address: RemoteAddress, timeout: Duration = .seconds(5)) async throws -> Bool {
+        guard !address.needsHTTPS else { return false }
+        return try await RemoteConnection.quickConnectEnabled(at: address, identity: identity, timeout: timeout)
+    }
+
+    /// Asks the server at an address for a Quick Connect code, to sign in
+    /// without a password. `remote`, when signing in to one again, keeps its
+    /// device ID. Show the code, then call `finishQuickConnect`.
+    public func startQuickConnect(
+        at address: RemoteAddress,
+        for remote: RemoteID? = nil,
+        timeout: Duration = RemoteConnection.defaultTimeout
+    ) async throws -> RemoteConnection.QuickConnectRequest {
+        guard !address.needsHTTPS else { throw RemoteError.needsHTTPS }
+        return try await RemoteConnection.startQuickConnect(
+            at: address, identity: identity, deviceID: remote.flatMap { saved[$0]?.remote.deviceID }, timeout: timeout
+        )
+    }
+
+    /// Waits for the code to be approved, then saves the login as a sign-in
+    /// with a password would: the same account on a server the profile has
+    /// is that remote, with the address added. See
+    /// `RemoteConnection.waitForApproval` for what ends the wait.
+    @discardableResult
+    public func finishQuickConnect(
+        _ request: RemoteConnection.QuickConnectRequest,
+        interval: Duration = .seconds(3),
+        expiresAfter: Duration = .seconds(10 * 60)
+    ) async throws -> Remote {
+        let credential = try await RemoteConnection.waitForApproval(
+            of: request, identity: identity, interval: interval, expiresAfter: expiresAfter
+        )
+        return try saveSignIn(credential)
+    }
+
+    /// Saves a new login. One for a remote the profile has replaces its
+    /// token and adds the address, keeping its other addresses.
+    private func saveSignIn(_ new: Credential) throws -> Remote {
+        var credential = new
+        if let existing = saved[new.remote.id]?.remote {
+            var addresses = existing.addresses
+            if !addresses.contains(new.remote.firstAddress) { addresses.append(new.remote.firstAddress) }
+            // The token belongs to the device it was issued to, which a
+            // Quick Connect sign-in may give anew.
+            credential.remote = Remote(
+                addresses: addresses, serverID: existing.serverID, serverName: new.remote.serverName,
+                userID: existing.userID, username: new.remote.username, deviceID: new.remote.deviceID
+            )!
         }
         try save(credential)
         return credential.remote
@@ -125,13 +186,11 @@ public actor RemoteStore {
     /// Throws `RemoteError.differentServer` when another server answers.
     @discardableResult
     public func addAddress(
-        host: String,
-        port: Int,
+        _ address: RemoteAddress,
         to id: RemoteID,
         timeout: Duration = RemoteConnection.defaultTimeout
     ) async throws -> Remote {
         guard saved[id] != nil else { throw RemoteError.unknownRemote }
-        let address = RemoteAddress(host: host, port: port)
         let server = try await RemoteConnection.serverInfo(at: address, identity: identity, timeout: timeout)
         // The remote may have gone or changed while the server was asked.
         guard var credential = saved[id] else { throw RemoteError.unknownRemote }
@@ -142,6 +201,17 @@ public actor RemoteStore {
         guard credential.remote.add(address) else { return credential.remote }
         try save(credential)
         return credential.remote
+    }
+
+    /// Adds a plain http address, `host:port`, to a remote.
+    @discardableResult
+    public func addAddress(
+        host: String,
+        port: Int,
+        to id: RemoteID,
+        timeout: Duration = RemoteConnection.defaultTimeout
+    ) async throws -> Remote {
+        try await addAddress(RemoteAddress(host: host, port: port), to: id, timeout: timeout)
     }
 
     /// Removes one of a remote's addresses. Throws `RemoteError.lastAddress`

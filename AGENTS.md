@@ -270,6 +270,16 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   set the speed, the sleep timer and a chapter once playback starts. The
   languages setting goes in as launch arguments: `-preferredLanguages es,en
   -subtitleMode always` (`off`, `forcedOnly`, `foreignAudio`, `always`).
+- `POTLUCK_REMOTES` also takes addresses with a scheme or a path: an entry
+  that starts with `http://` or `https://` is `<address>|name|password`
+  (`https://demo.example/jellyfin|review|pw`), the old
+  `host:port:name:password` still works, and entries are joined by `;`.
+- `POTLUCK_ADD_SERVER='https://jellyfin.example.com/jellyfin'` opens the
+  add-server form with that in Host, as if pasted. With
+  `POTLUCK_QUICK_CONNECT=1` it starts Quick Connect and shows the code, and
+  `POTLUCK_QUICK_CONNECT_APPROVE='viewer:potluck-dev'` approves it after
+  eight seconds (`POTLUCK_QUICK_CONNECT_APPROVE_DELAY`) in a dev account's
+  sign-in of its own, so the code never leaves the app. Dev servers only.
 - `POTLUCK_SCREEN=about` opens About & Licences, and `=servers` the servers
   screen; `=addresses` the addresses of the first server that has several
   (sign in to server a at `127.0.0.1` and at `localhost` for two).
@@ -537,6 +547,31 @@ A remote can have several addresses: the server's name on the local network
 at home and its Tailscale address away, say. A remote is still the server's
 ID and the account's (`RemoteID`), never an address.
 
+- **An address is a scheme, a host, a port and a path** (`RemoteAddress`):
+  `http` or `https`, and the path Jellyfin is served under behind a reverse
+  proxy (`/jellyfin`), empty for none. An address saved with no scheme is
+  `http`; scheme and path are left out of the saved form when they are the
+  defaults. The same server at http and at https is one remote with two
+  addresses. Everything that builds a URL (connections, posters, streams,
+  the AirPlay stream, health checks) takes them from `RemoteAddress.url`.
+- **The form** (`AddressEntry`, in the core and tested there): a scheme
+  picker, Host, Port (8096 for http, 443 for https, following the scheme
+  until the person changes it) and Path. Host also takes a whole address,
+  typed or pasted (`https://jellyfin.example.com`, `mac-mini.local:8096/jellyfin`,
+  `[fd7a::1]:8096`, a browser's `…/web/#/home.html`); what it holds beyond a
+  host wins over the other fields and is moved into them on a paste, on
+  Return and on sending. The line under the fields says what it connects to.
+  `RemoteAddress.parse` reads it.
+- **Plain http to the internet is refused before anything is sent**
+  (`RemoteAddress.needsHTTPS`: http to an address of kind `.other`), by the
+  form, the store and `RemoteConnection`, so no token goes there: the form
+  says to use https. See "Plain http".
+- **What a failed sign-in says** (`SignInProblem`): a certificate the device
+  does not trust (self-signed: said plainly; there is no way around it in the
+  app, and none is to be added), the wrong scheme (the port is asked again
+  with the other scheme, with no token, and the message says which one
+  answers), something that is not Jellyfin (or Jellyfin under a path not
+  given).
 - **`Remote.addresses` is ordered, the first signed in at first**, and never
   empty. Signing in again to the same server and account at a new address
   adds it (and refreshes the token); signing in where another server answers
@@ -560,15 +595,51 @@ ID and the account's (`RemoteID`), never an address.
   are kept on the device by path, not host, so they survive a change of
   address. A stream that stalls or fails is first carried on from the same
   server at another address, then from another copy as before.
-- **Logins are shared with older builds through iCloud Keychain**, and
-  TestFlight build 10 knows one `address`. So a saved login keeps the first
-  address in `address`, as before, and the others in an optional
-  `otherAddresses` that build 10 ignores; a login with no such field has one
-  address. Keep both directions readable (`RemoteAddressTests`). A device on
-  build 10 that signs in again writes the login back with its first address
-  only.
+- **Logins are shared with older builds through iCloud Keychain.**
+  TestFlight build 10 reads one `address`; build 11 also `otherAddresses`.
+  Both know an address as host and port, always over http. So those two
+  fields hold only the addresses an older build can use as they are (http,
+  no path), in order; when the remote has any other, the whole list goes in
+  `addressList` too, which older builds ignore and this one reads first. A
+  remote with no such address gets `Remote.placeholder`
+  (`update-potluck-player.invalid`) in `address`: App Transport Security
+  stops an older build's requests to it before they leave, so an older build
+  shows the server offline and never sends its token over http to an https
+  address. Keep every direction readable (`RemoteAddressTests`). An older
+  build that signs in again writes back only what it knows, dropping
+  `addressList`; the placeholder is never read back as an address unless
+  nothing else is left.
 - The log names the kind of network a server is reached on, never the
   address it switched to.
+
+## Quick Connect
+
+Jellyfin's Quick Connect (10.8 and later) signs in without a password: the
+app shows a code, and the person approves it in Jellyfin on another device
+where they are signed in (user settings → Quick Connect). It matters most on
+the Apple TV, where typing a password with the remote is slow.
+
+- **Offered when the server says it is on** (`GET /QuickConnect/Enabled`,
+  asked with no token once the address has stayed the same for a moment);
+  the password stays available beside it.
+- **The flow is in the core** (`RemoteConnection.startQuickConnect`,
+  `waitForApproval`, `finishQuickConnect`; `RemoteStore.startQuickConnect`
+  and `finishQuickConnect`), tested against a stand-in server
+  (`QuickConnectTests`) and, with `POTLUCK_DEV_SERVERS=1`, against server a.
+  The code is asked for with the device ID the token will belong to (a
+  remote's own when signing in to it again), the approval checked every
+  three seconds until approved, cancelled (the person leaves the form or
+  presses Cancel: the task is cancelled and the checks stop) or expired
+  (the server forgets the code, or ten minutes), then the token is fetched
+  with the secret and saved like a password sign-in: the same account on a
+  server the profile has is that remote, with the address added.
+- **The code and the secret never go in the log**, nor anywhere but the
+  screen (the code) and the request (the secret).
+- The dev servers have it on (Jellyfin's default). A debug build approves
+  its own code as a dev account with `POTLUCK_QUICK_CONNECT_APPROVE` (see
+  "Driving the app from a terminal"); `RemoteConnection.approveQuickConnect`
+  is what does it. Never approve codes on the virtual machine's or a real
+  server.
 
 ## Chapters, speed, sleep timer and languages
 
@@ -612,7 +683,10 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
 
 ## Plain http
 
-Remotes are reached over plain `http`: the dev servers on localhost, a server
+Remotes are reached over `https` wherever the address says so, which needs
+nothing here: any https server with a certificate the device trusts works.
+Over plain `http` they are reached only on the local network and Tailscale:
+the dev servers on localhost, a server
 on the local network by IP address or `.local` name, and Tailscale's `100.x`
 addresses and MagicDNS names. App Transport Security blocks plain http by
 default, so `project.yml` sets `NSAppTransportSecurity` to let through exactly
@@ -629,7 +703,10 @@ these:
   `*.ts.net` name gets as far as looking the name up, any other name is
   stopped by ATS before that.
 
-Everything else still needs `https`. Do not replace this with
+Everything else needs `https`, and the app does not even try plain http
+there: `RemoteAddress.needsHTTPS` refuses it in the form, the store and
+`RemoteConnection` (the form says "Use https for an address on the
+internet"), and an ATS refusal (-1022) would read the same. Do not replace this with
 `NSAllowsArbitraryLoads`. If remotes ever get host names or addresses outside
 these ranges, add the narrowest entry that covers them. A player engine that
 opens its own connections (VLCKit, MPVKit) is not subject to any of this.

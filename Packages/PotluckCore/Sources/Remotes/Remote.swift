@@ -30,27 +30,112 @@ public struct RemoteID: RawRepresentable, Hashable, Codable, Sendable, Comparabl
     }
 }
 
-/// Where a server is: a raw IP address (or host name) and a port, reached
-/// over plain `http`.
-public struct RemoteAddress: Hashable, Codable, Sendable, CustomStringConvertible {
-    public var host: String
-    public var port: Int
+/// Where a server is: a scheme (`http` or `https`), a host (an IP address or
+/// a name), a port, and the path Jellyfin is served under, if any (a server
+/// behind a reverse proxy at `example.com/jellyfin`).
+///
+/// An address saved before addresses had a scheme or a path is `http` with
+/// none: both are left out of the saved form when they are the defaults, so
+/// such an address is saved exactly as before.
+public struct RemoteAddress: Hashable, Sendable, CustomStringConvertible {
+    public enum Scheme: String, Codable, Sendable, CaseIterable {
+        case http, https
 
-    public init(host: String, port: Int) {
-        self.host = host
-        self.port = port
+        /// The port an address of this scheme gets when none is given:
+        /// Jellyfin's own for `http`, the usual one for `https`, which is
+        /// where a server behind a reverse proxy is.
+        public var defaultPort: Int {
+            switch self {
+            case .http: 8096
+            case .https: 443
+            }
+        }
     }
 
-    /// `http://host:port`, or nil when the host cannot form a URL.
+    public var scheme: Scheme
+    public var host: String
+    public var port: Int
+    /// Empty, or a path from the root with no slash at the end (`/jellyfin`).
+    public var path: String {
+        didSet { path = Self.normalizedPath(path) }
+    }
+
+    public init(scheme: Scheme = .http, host: String, port: Int, path: String = "") {
+        self.scheme = scheme
+        self.host = host
+        self.port = port
+        self.path = Self.normalizedPath(path)
+    }
+
+    /// `scheme://host:port/path`, or nil when the host cannot form a URL. An
+    /// IPv6 address is put in brackets if it has none.
     public var url: URL? {
         var components = URLComponents()
-        components.scheme = "http"
-        components.host = host
+        components.scheme = scheme.rawValue
+        components.host = Self.urlHost(host)
         components.port = port
+        components.path = path
         return components.url
     }
 
-    public var description: String { "\(host):\(port)" }
+    /// The address as a person would type it: `host:port` for plain http,
+    /// as it was always shown, and `https://host` with the port only when it
+    /// is not 443; the path after either.
+    public var description: String {
+        switch scheme {
+        case .http: "\(host):\(port)\(path)"
+        case .https: "https://\(host)\(port == 443 ? "" : ":\(port)")\(path)"
+        }
+    }
+
+    /// True for an address an older version of the app, which knows only a
+    /// host and a port and always uses plain http, reaches as it is.
+    public var isUnderstoodByOlderBuilds: Bool {
+        scheme == .http && path.isEmpty
+    }
+
+    /// True for plain http to an address on the internet. The app does not
+    /// send a login, or anything else, over plain http beyond the local
+    /// network and Tailscale (App Transport Security blocks it too), so such
+    /// an address must use https.
+    public var needsHTTPS: Bool {
+        scheme == .http && network == .other
+    }
+
+    private static func normalizedPath(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        return parts.isEmpty ? "" : "/" + parts.joined(separator: "/")
+    }
+
+    private static func urlHost(_ host: String) -> String {
+        guard !host.hasPrefix("["), host.contains(":") else { return host }
+        // A zone's `%` is written `%25` inside a URL.
+        return "[\(host.replacingOccurrences(of: "%", with: "%25"))]"
+    }
+}
+
+extension RemoteAddress: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case scheme, host, port, path
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            scheme: try container.decodeIfPresent(Scheme.self, forKey: .scheme) ?? .http,
+            host: try container.decode(String.self, forKey: .host),
+            port: try container.decode(Int.self, forKey: .port),
+            path: try container.decodeIfPresent(String.self, forKey: .path) ?? ""
+        )
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(host, forKey: .host)
+        try container.encode(port, forKey: .port)
+        if scheme != .http { try container.encode(scheme, forKey: .scheme) }
+        if !path.isEmpty { try container.encode(path, forKey: .path) }
+    }
 }
 
 extension RemoteAddress {
@@ -93,7 +178,7 @@ extension RemoteAddress {
         return .other
     }
 
-    private static func ipv4Octets(_ name: String) -> [Int]? {
+    static func ipv4Octets(_ name: String) -> [Int]? {
         let parts = name.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return nil }
         let octets = parts.compactMap { part -> Int? in
@@ -104,7 +189,7 @@ extension RemoteAddress {
         return octets.count == 4 ? octets : nil
     }
 
-    private static func ipv6Words(_ name: String) -> [UInt16]? {
+    static func ipv6Words(_ name: String) -> [UInt16]? {
         // A zone (`fe80::1%en0`) does not change the kind.
         let address = name.split(separator: "%", maxSplits: 1).first.map(String.init) ?? name
         guard address.contains(":") else { return nil }
@@ -201,7 +286,7 @@ extension RemoteAddress {
     /// A short name for the address, for when a server gives no readable
     /// name of its own: the first part of a host name (`nas` for
     /// `nas.tailnet.ts.net`), or an IP address as it is. The port is added
-    /// when it is not Jellyfin's usual 8096.
+    /// when it is not the scheme's usual one (8096 for http, 443 for https).
     public var shortName: String {
         var name = host
         if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
@@ -211,7 +296,7 @@ extension RemoteAddress {
         if !isIP, let label = name.split(separator: ".").first, !label.isEmpty {
             name = String(label)
         }
-        return port == 8096 ? name : "\(name):\(port)"
+        return port == scheme.defaultPort ? name : "\(name):\(port)"
     }
 }
 
@@ -243,21 +328,48 @@ extension Remote {
 }
 
 /// Saved logins are shared through iCloud Keychain with devices that may run
-/// an older version of the app, one that knows a single `address`. So the
-/// first address is kept in that field as it always was, and the others go
-/// in a field of their own, which an older version ignores. A login written
-/// by an older version has no such field: its remote has one address.
+/// an older version of the app. TestFlight build 10 knows a single
+/// `address`; build 11 also reads `otherAddresses`. Both know an address as
+/// a host and a port only, and reach it over plain http.
+///
+/// So those two fields hold only the addresses an older build can use as
+/// they are (`isUnderstoodByOlderBuilds`: http, no path), in order, which an
+/// older build reads as it always did. When the remote has any other address
+/// (https, or a path), the whole list, in order, also goes in `addressList`,
+/// which older builds ignore and this one reads first.
+///
+/// A remote with no address an older build can use still needs an
+/// `address`, or an older build could not read the login at all. It gets
+/// `placeholder`, on the reserved `.invalid` domain: App Transport Security
+/// stops an older build's requests to it before they are sent, and the name
+/// never resolves anyway. An older build shows the server offline, and never
+/// sends its token over plain http to an address meant for https.
 extension Remote: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, address, otherAddresses, serverID, serverName, userID, username, deviceID
+        case id, address, otherAddresses, addressList, serverID, serverName, userID, username, deviceID
     }
+
+    /// What an older build finds in `address` when the remote has no address
+    /// it can use. Never one of a remote's addresses once read.
+    public static let placeholder = RemoteAddress(host: "update-potluck-player.invalid", port: 8096)
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let first = try container.decode(RemoteAddress.self, forKey: .address)
-        let others = try container.decodeIfPresent([RemoteAddress].self, forKey: .otherAddresses) ?? []
+        var read: [RemoteAddress]
+        if let list = try container.decodeIfPresent([RemoteAddress].self, forKey: .addressList), !list.isEmpty {
+            read = list
+        } else {
+            let first = try container.decode(RemoteAddress.self, forKey: .address)
+            let others = try container.decodeIfPresent([RemoteAddress].self, forKey: .otherAddresses) ?? []
+            read = [first] + others
+        }
+        // An older build that saved the login again dropped `addressList`
+        // and may have kept the placeholder. It is not an address; only when
+        // nothing else is left is it kept, so the remote is shown, offline.
+        let real = read.filter { $0 != Self.placeholder }
+        if !real.isEmpty { read = real }
         var unique: [RemoteAddress] = []
-        for address in [first] + others where !unique.contains(address) { unique.append(address) }
+        for address in read where !unique.contains(address) { unique.append(address) }
         id = try container.decode(RemoteID.self, forKey: .id)
         addresses = unique
         serverID = try container.decode(String.self, forKey: .serverID)
@@ -270,9 +382,14 @@ extension Remote: Codable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
-        try container.encode(addresses[0], forKey: .address)
-        if addresses.count > 1 {
-            try container.encode(Array(addresses.dropFirst()), forKey: .otherAddresses)
+        // Only what an older build understands goes where it looks.
+        let legacy = addresses.filter(\.isUnderstoodByOlderBuilds).map { RemoteAddress(host: $0.host, port: $0.port) }
+        try container.encode(legacy.first ?? Self.placeholder, forKey: .address)
+        if legacy.count > 1 {
+            try container.encode(Array(legacy.dropFirst()), forKey: .otherAddresses)
+        }
+        if legacy.count < addresses.count {
+            try container.encode(addresses, forKey: .addressList)
         }
         try container.encode(serverID, forKey: .serverID)
         try container.encode(serverName, forKey: .serverName)
@@ -319,4 +436,25 @@ public enum RemoteError: Error, Sendable, Equatable {
     case differentServer(name: String)
     /// A remote cannot lose its only address.
     case lastAddress
+    /// Plain http to an address on the internet, which the app does not
+    /// send (`RemoteAddress.needsHTTPS`).
+    case needsHTTPS
+    /// The server's certificate is not one the device trusts: self-signed,
+    /// from an authority the device does not know, expired or for another
+    /// name. There is no way around it in the app.
+    case untrustedCertificate
+    /// No secure connection could be made: what answers at the port does
+    /// not speak https.
+    case secureConnectionFailed
+    /// The port answers with the other scheme: https was asked of a plain
+    /// http port, or the reverse. `expected` is the one that answered.
+    case wrongScheme(expected: RemoteAddress.Scheme)
+    /// Something answers, but not as a Jellyfin server: another web site,
+    /// or Jellyfin under a path the address does not have.
+    case notJellyfin
+    /// The server has Quick Connect turned off.
+    case quickConnectDisabled
+    /// The Quick Connect code was not approved in time, or the server
+    /// forgot it.
+    case quickConnectExpired
 }

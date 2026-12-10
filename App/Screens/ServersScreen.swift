@@ -158,6 +158,10 @@ struct ServersScreen: View {
                         app.showsAddressesOf = nil
                         addresses = AddressesRequest(id: id)
                     }
+                    if let asked = app.addServerAtLaunch {
+                        app.addServerAtLaunch = nil
+                        signIn = SignInRequest(remote: nil, prefill: asked.text, quickConnect: asked.quickConnect)
+                    }
                 }
             #endif
                 .confirmationDialog(
@@ -205,8 +209,12 @@ private struct FeedbackScreen: View {
 }
 
 /// What the sign-in form is for: a new remote (nil) or repairing one.
+/// `prefill` goes in the address field as if pasted (a launch request), and
+/// `quickConnect` starts Quick Connect at once.
 struct SignInRequest: Hashable, Identifiable {
     let remote: Remote?
+    var prefill: String?
+    var quickConnect = false
     var id: String { remote?.id.rawValue ?? "new" }
 }
 
@@ -263,93 +271,233 @@ private struct ServerRow: View {
     }
 }
 
-/// Adds a remote by address, port and login, or signs in again to one.
+/// Adds a remote by address and login, or signs in again to one. The login
+/// is a name and password, or Quick Connect when the server offers it: a
+/// code approved in Jellyfin on another device.
 private struct SignInForm: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     let request: SignInRequest
 
-    @State private var host = ""
-    @State private var port = "8096"
+    @State private var entry = AddressEntry()
     @State private var username = ""
     @State private var password = ""
     @State private var isWorking = false
     @State private var problem: String?
-
-    private var portNumber: Int? {
-        Int(port.trimmingCharacters(in: .whitespaces)).flatMap { (1 ... 65535).contains($0) ? $0 : nil }
-    }
+    /// Whether the server at the address offers Quick Connect, once asked.
+    @State private var offersQuickConnect = false
+    /// Set to start Quick Connect; nil stops it.
+    @State private var quickConnectRun: UUID?
+    @State private var code: String?
+    /// The form is filled in once, though it may appear more than once.
+    @State private var filledIn = false
 
     private var canSubmit: Bool {
-        !host.trimmingCharacters(in: .whitespaces).isEmpty && portNumber != nil
-            && !username.trimmingCharacters(in: .whitespaces).isEmpty && !isWorking
+        entry.address != nil && !username.trimmingCharacters(in: .whitespaces).isEmpty && !isWorking
+            && quickConnectRun == nil
     }
 
     var body: some View {
         Form {
-            Section {
-                TextField("Address", text: $host, prompt: Text("192.168.1.20"))
-                    .plainEntry()
-                TextField("Port", text: $port, prompt: Text("8096"))
-                    .plainEntry(numeric: true)
-            } header: {
-                Text("Server")
-            } footer: {
-                Text(request.remote == nil
-                    ? "The server's address or name, on your network or on Tailscale. Signing in to a server you already have, at another address, adds that address to it."
-                    : "Any of the server's addresses. A new one is added to the server.")
-            }
+            AddressFields(entry: $entry, onSubmit: {})
 
-            Section("Login") {
-                TextField("Name", text: $username)
-                    .plainEntry()
-                    .textContentType(.username)
-                SecureField("Password", text: $password)
-                    .textContentType(.password)
-                    .onSubmit(submit)
-            }
-
-            Section {
-                Button(action: submit) {
-                    HStack {
-                        Text(request.remote == nil ? "Add Server" : "Sign In")
-                        if isWorking { ProgressView().controlSize(.small) }
+            if let code {
+                Section {
+                    QuickConnectCode(code: code)
+                    Button("Cancel", role: .cancel) { quickConnectRun = nil }
+                } header: {
+                    Text("Quick Connect")
+                }
+            } else {
+                if offersQuickConnect || quickConnectRun != nil {
+                    Section {
+                        Button {
+                            problem = nil
+                            quickConnectRun = UUID()
+                        } label: {
+                            HStack {
+                                Label("Sign In with Quick Connect", systemImage: "qrcode")
+                                if quickConnectRun != nil { ProgressView().controlSize(.small) }
+                            }
+                        }
+                        .disabled(entry.address == nil || quickConnectRun != nil)
+                    } footer: {
+                        Text("No password: approve a code in Jellyfin on another device where you are signed in.")
                     }
                 }
-                .disabled(!canSubmit)
-                .keyboardShortcut(.defaultAction)
+
+                Section(offersQuickConnect ? "Or with a Password" : "Login") {
+                    TextField("Name", text: $username)
+                        .plainEntry()
+                        .textContentType(.username)
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .onSubmit(submit)
+                }
+            }
+
+            Section {
+                if code == nil {
+                    Button(action: submit) {
+                        HStack {
+                            Text(request.remote == nil ? "Add Server" : "Sign In")
+                            if isWorking { ProgressView().controlSize(.small) }
+                        }
+                    }
+                    .disabled(!canSubmit)
+                    .keyboardShortcut(.defaultAction)
+                }
             } footer: {
                 if let problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red)
+                } else {
+                    Text(request.remote == nil
+                        ? "Signing in to a server you already have, at another address, adds that address to it."
+                        : "Any of the server's addresses. A new one is added to the server.")
                 }
             }
         }
         .formStyle(.grouped)
         .navigationTitle(request.remote == nil ? "Add a Server" : "Sign In Again")
+        #if !os(macOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
         .onAppear {
-            guard let remote = request.remote else { return }
-            host = remote.firstAddress.host
-            port = String(remote.firstAddress.port)
-            username = remote.username
+            guard !filledIn else { return }
+            filledIn = true
+            if let remote = request.remote {
+                entry = AddressEntry(remote.firstAddress)
+                username = remote.username
+            } else if let text = request.prefill {
+                entry.host = text
+                entry.split()
+                if request.quickConnect { quickConnectRun = UUID() }
+            }
+        }
+        // Asks whether the server offers Quick Connect once the address has
+        // stayed the same for a moment.
+        .task(id: entry.address) {
+            offersQuickConnect = false
+            guard let address = entry.address else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            offersQuickConnect = await app.quickConnectEnabled(at: address)
+        }
+        // Runs while `quickConnectRun` is set, and stops when the form goes.
+        .task(id: quickConnectRun) {
+            code = nil
+            guard quickConnectRun != nil else { return }
+            // A form that goes at once (SwiftUI may make one twice) never
+            // asks for a code.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let address = entry.address else { return }
+            do {
+                let started = try await app.startQuickConnect(at: address, for: request.remote?.id)
+                code = started.code
+                #if DEBUG
+                app.approveQuickConnectIfAsked(started)
+                #endif
+                try await app.finishQuickConnect(started)
+                dismiss()
+            } catch is CancellationError {
+                // Stopped: the next run, or the form going, clears the code.
+                return
+            } catch {
+                problem = SignInProblem.describe(error, address: address.description)
+            }
+            code = nil
+            quickConnectRun = nil
         }
     }
 
     private func submit() {
-        guard canSubmit, let portNumber else { return }
+        guard canSubmit, let address = entry.address else { return }
+        entry.split()
         isWorking = true
         problem = nil
-        let host = host.trimmingCharacters(in: .whitespaces)
         let username = username.trimmingCharacters(in: .whitespaces)
         Task {
             defer { isWorking = false }
             do {
-                try await app.signIn(host: host, port: portNumber, username: username, password: password)
+                try await app.signIn(address: address, username: username, password: password)
                 dismiss()
             } catch {
-                problem = SignInProblem.describe(error, address: "\(host):\(portNumber)")
+                problem = SignInProblem.describe(error, address: address.description)
             }
         }
+    }
+}
+
+/// The address of a server: http or https, host, port and path. A whole
+/// address pasted or typed in the host field is split into the others, and
+/// the line under them says what it makes.
+private struct AddressFields: View {
+    @Binding var entry: AddressEntry
+    var title = "Server"
+    let onSubmit: () -> Void
+
+    var body: some View {
+        Section {
+            Picker("Connection", selection: $entry.scheme) {
+                Text("http").tag(RemoteAddress.Scheme.http)
+                Text("https").tag(RemoteAddress.Scheme.https)
+            }
+            .pickerStyle(.segmented)
+            TextField("Host", text: $entry.host, prompt: Text("192.168.1.20 or a web address"))
+                .plainEntry()
+                .onChange(of: entry.host) { old, new in
+                    if AddressEntry.isPaste(from: old, to: new) { entry.split() }
+                }
+                .onSubmit {
+                    entry.split()
+                    onSubmit()
+                }
+            TextField("Port", text: Binding(get: { entry.port }, set: { entry.editPort($0) }),
+                      prompt: Text(String(entry.scheme.defaultPort)))
+                .plainEntry(numeric: true)
+                .onSubmit(onSubmit)
+            TextField("Path", text: $entry.path, prompt: Text("Optional, such as /jellyfin"))
+                .plainEntry()
+                .onSubmit(onSubmit)
+        } header: {
+            Text(title)
+        } footer: {
+            if let address = entry.address {
+                Text("Connects to \(address.url?.absoluteString ?? address.description)")
+            } else if let problem = entry.problem.flatMap(SignInProblem.describe) {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(entry.problem == .needsHTTPS ? .orange : .secondary)
+            } else {
+                Text("On your network or Tailscale, http with the server's address or name. On the internet, https. A whole address can be pasted in Host.")
+            }
+        }
+    }
+}
+
+/// A Quick Connect code, large, with where to enter it.
+private struct QuickConnectCode: View {
+    let code: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(code)
+                .font(.system(size: 44, weight: .semibold, design: .monospaced))
+                .tracking(6)
+                .textSelection(.enabled)
+                .accessibilityLabel("Code \(code.map(String.init).joined(separator: " "))")
+            Text(SignInProblem.quickConnectHelp)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for approval…")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
     }
 }
 
@@ -358,17 +506,12 @@ private struct AddressesScreen: View {
     @Environment(AppModel.self) private var app
     let id: RemoteID
 
-    @State private var host = ""
-    @State private var port = "8096"
+    @State private var entry = AddressEntry()
     @State private var isWorking = false
     @State private var problem: String?
 
-    private var portNumber: Int? {
-        Int(port.trimmingCharacters(in: .whitespaces)).flatMap { (1 ... 65535).contains($0) ? $0 : nil }
-    }
-
     private var canAdd: Bool {
-        !host.trimmingCharacters(in: .whitespaces).isEmpty && portNumber != nil && !isWorking
+        entry.address != nil && !isWorking
     }
 
     var body: some View {
@@ -410,12 +553,8 @@ private struct AddressesScreen: View {
                     Text("The server is reached at whichever of these answers, on the local network whenever it can be, and otherwise at the fastest. \(health.summary).")
                 }
 
+                AddressFields(entry: $entry, title: "Add an Address", onSubmit: add)
                 Section {
-                    TextField("Address", text: $host, prompt: Text("192.168.1.20"))
-                        .plainEntry()
-                    TextField("Port", text: $port, prompt: Text("8096"))
-                        .plainEntry(numeric: true)
-                        .onSubmit(add)
                     Button(action: add) {
                         HStack {
                             Text("Add Address")
@@ -423,34 +562,35 @@ private struct AddressesScreen: View {
                         }
                     }
                     .disabled(!canAdd)
-                } header: {
-                    Text("Add an Address")
                 } footer: {
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
                     } else {
-                        Text("Another way to reach \(app.serverName(remote.id)), such as its Tailscale address. It is added once \(app.serverName(remote.id)) answers there.")
+                        Text("Another way to reach \(app.serverName(remote.id)), such as its Tailscale address or its https address on the internet. It is added once \(app.serverName(remote.id)) answers there.")
                     }
                 }
             }
         }
         .formStyle(.grouped)
         .navigationTitle(app.serverName(id))
+        #if !os(macOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
     private func add() {
-        guard canAdd, let portNumber else { return }
+        guard canAdd, let address = entry.address else { return }
+        entry.split()
         isWorking = true
         problem = nil
-        let host = host.trimmingCharacters(in: .whitespaces)
         Task {
             defer { isWorking = false }
             do {
-                try await app.addAddress(host: host, port: portNumber, to: id)
-                self.host = ""
+                try await app.addAddress(address, to: id)
+                entry = AddressEntry()
             } catch {
-                problem = SignInProblem.describe(error, address: "\(host):\(portNumber)")
+                problem = SignInProblem.describe(error, address: address.description)
             }
         }
     }

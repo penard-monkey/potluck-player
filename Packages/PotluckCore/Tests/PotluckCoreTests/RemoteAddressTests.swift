@@ -42,6 +42,26 @@ private enum Build10 {
     """
 }
 
+/// A login as TestFlight build 11 reads it: `address` and `otherAddresses`,
+/// each a host and a port.
+private enum Build11 {
+    struct Remote: Codable, Equatable {
+        let id: String
+        var address: Build10.Address
+        var otherAddresses: [Build10.Address]?
+        let serverID: String
+        var serverName: String
+        let userID: String
+        var username: String
+        let deviceID: String
+    }
+
+    struct Credential: Codable, Equatable {
+        var remote: Remote
+        var token: String
+    }
+}
+
 @Suite struct RemoteAddressTests {
     private static let lan = RemoteAddress(host: "192.168.1.20", port: 8096)
     private static let tailscale = RemoteAddress(host: "100.101.102.103", port: 8096)
@@ -158,6 +178,110 @@ private enum Build10 {
         let old = try JSONDecoder().decode(Build10.Credential.self, from: written)
         let rewritten = try JSONEncoder().encode(old)
         #expect(try JSONDecoder().decode(Credential.self, from: rewritten).remote.addresses == [Self.lan])
+    }
+
+    // MARK: Schemes and paths, shared with builds 10 and 11
+
+    private static let https = RemoteAddress(scheme: .https, host: "jellyfin.example.com", port: 443)
+    private static let proxied = RemoteAddress(host: "media.local", port: 8096, path: "/jellyfin")
+
+    @Test func anHTTPSOnlyLoginShowsOlderBuildsAPlaceholderTheyCannotReach() throws {
+        let credential = Credential(remote: Self.remote([Self.https]), token: "token-1")
+        let written = try JSONEncoder().encode(credential)
+
+        let build10 = try JSONDecoder().decode(Build10.Credential.self, from: written)
+        let build11 = try JSONDecoder().decode(Build11.Credential.self, from: written)
+        let placeholder = Build10.Address(host: Remote.placeholder.host, port: Remote.placeholder.port)
+        #expect(build10.remote.address == placeholder)
+        #expect(build11.remote.address == placeholder && build11.remote.otherAddresses == nil)
+        #expect(build10.token == "token-1" && build10.remote.id == "server1-user1")
+        // The placeholder is not on any network an older build sends plain
+        // http to: App Transport Security stops it there, and it never
+        // resolves.
+        #expect(Remote.placeholder.network == .other && Remote.placeholder.host.hasSuffix(".invalid"))
+
+        #expect(try JSONDecoder().decode(Credential.self, from: written) == credential)
+    }
+
+    @Test func olderBuildsSeeOnlyThePlainHTTPAddresses() throws {
+        let credential = Credential(remote: Self.remote([Self.https, Self.lan, Self.proxied, Self.tailscale]), token: "t")
+        let written = try JSONEncoder().encode(credential)
+
+        let build10 = try JSONDecoder().decode(Build10.Credential.self, from: written)
+        #expect(build10.remote.address == Build10.Address(host: "192.168.1.20", port: 8096))
+        let build11 = try JSONDecoder().decode(Build11.Credential.self, from: written)
+        #expect(build11.remote.otherAddresses == [Build10.Address(host: "100.101.102.103", port: 8096)])
+
+        let new = try JSONDecoder().decode(Credential.self, from: written)
+        #expect(new.remote.addresses == [Self.https, Self.lan, Self.proxied, Self.tailscale])
+        #expect(new.remote.addresses[2].path == "/jellyfin")
+    }
+
+    @Test func aLoginOfPlainHTTPAddressesIsWrittenAsBuild11WroteIt() throws {
+        let written = try JSONEncoder().encode(Credential(remote: Self.remote([Self.lan, Self.tailscale]), token: "t"))
+        let object = try #require(JSONSerialization.jsonObject(with: written) as? [String: Any])
+        let remote = try #require(object["remote"] as? [String: Any])
+        #expect(remote["addressList"] == nil)
+        let address = try #require(remote["address"] as? [String: Any])
+        #expect(Set(address.keys) == ["host", "port"])
+    }
+
+    @Test func build11ReSavingALoginKeepsWhatItKnew() throws {
+        // Build 11 writes back the plain http addresses only.
+        let mixed = try JSONEncoder().encode(Credential(remote: Self.remote([Self.https, Self.lan]), token: "t"))
+        let rewritten = try JSONEncoder().encode(JSONDecoder().decode(Build11.Credential.self, from: mixed))
+        #expect(try JSONDecoder().decode(Credential.self, from: rewritten).remote.addresses == [Self.lan])
+
+        // With none it could use, the placeholder comes back, and stays the
+        // remote's only address: offline, but still listed.
+        let httpsOnly = try JSONEncoder().encode(Credential(remote: Self.remote([Self.https]), token: "t"))
+        let rewrittenOnly = try JSONEncoder().encode(JSONDecoder().decode(Build11.Credential.self, from: httpsOnly))
+        #expect(try JSONDecoder().decode(Credential.self, from: rewrittenOnly).remote.addresses == [Remote.placeholder])
+    }
+
+    @Test func anAddressWithNoSchemeIsHTTP() throws {
+        let address = try JSONDecoder().decode(RemoteAddress.self, from: Data(#"{"host":"media.local","port":8096}"#.utf8))
+        #expect(address == RemoteAddress(scheme: .http, host: "media.local", port: 8096, path: ""))
+        let https = try JSONDecoder().decode(
+            RemoteAddress.self, from: Data(#"{"host":"a.example.com","port":8920,"scheme":"https","path":"/jf"}"#.utf8)
+        )
+        #expect(https == RemoteAddress(scheme: .https, host: "a.example.com", port: 8920, path: "/jf"))
+    }
+
+    @Test func urlsAndNamesCarryTheSchemeAndPath() {
+        #expect(Self.https.url?.absoluteString == "https://jellyfin.example.com:443")
+        #expect(Self.proxied.url?.absoluteString == "http://media.local:8096/jellyfin")
+        #expect(RemoteAddress(host: "fd7a:115c:a1e0::1", port: 8096).url?.absoluteString == "http://[fd7a:115c:a1e0::1]:8096")
+        #expect(Self.https.description == "https://jellyfin.example.com")
+        #expect(RemoteAddress(scheme: .https, host: "a.example.com", port: 8920, path: "jf/").description == "https://a.example.com:8920/jf")
+        #expect(Self.proxied.description == "media.local:8096/jellyfin")
+        #expect(Self.lan.description == "192.168.1.20:8096")
+        #expect(Self.https.shortName == "jellyfin")
+        #expect(RemoteAddress(scheme: .https, host: "nas.tail1234.ts.net", port: 8920).shortName == "nas:8920")
+    }
+
+    @Test func httpsOnTheInternetIsOtherAndHTTPThereIsRefused() {
+        #expect(Self.https.network == .other && !Self.https.needsHTTPS)
+        #expect(RemoteAddress(host: "jellyfin.example.com", port: 80).needsHTTPS)
+        #expect(RemoteAddress(scheme: .https, host: "nas.tail1234.ts.net", port: 443).network == .tailscale)
+        #expect(!Self.lan.needsHTTPS && !Self.tailscale.needsHTTPS && !Self.proxied.needsHTTPS)
+    }
+
+    @Test func theSameServerAtTwoSchemesIsOneRemoteWithTwoAddresses() {
+        var remote = Self.remote([Self.name])
+        let https = RemoteAddress(scheme: .https, host: "media.local", port: 8920)
+        let added = remote.add(https)
+        #expect(added)
+        #expect(remote.addresses == [Self.name, https])
+        #expect(remote.id == RemoteID(serverID: "server1", userID: "user1"))
+    }
+
+    @Test func theLocalNetworkStillWinsOverHTTPS() {
+        let chosen = HealthMonitor.choose(from: [
+            (Self.https, .answered(in: .milliseconds(5)), 0),
+            (Self.lan, .answered(in: .milliseconds(40)), 1),
+        ])
+        #expect(chosen?.address == Self.lan)
     }
 
     // MARK: The store
