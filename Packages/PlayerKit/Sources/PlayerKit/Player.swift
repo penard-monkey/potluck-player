@@ -37,23 +37,132 @@ public protocol Player: AnyObject {
     /// Stops playing and lets go of the stream. `play` can be called again.
     func stop()
 
-    /// The subtitles in the current stream. Empty until playback has started.
+    /// The subtitles in the current stream. Empty until the stream has
+    /// opened (`PlayerEvent.tracksLoaded`).
     var subtitleTracks: [PlayerTrack] { get }
 
     /// Shows the subtitle track with this `id`, or none when `id` is nil.
     func selectSubtitleTrack(_ id: PlayerTrack.ID?)
+
+    /// The sound tracks in the current stream. Empty until the stream has
+    /// opened.
+    var audioTracks: [PlayerTrack] { get }
+
+    /// Plays the sound track with this `id`.
+    func selectAudioTrack(_ id: PlayerTrack.ID)
+
+    /// The stream's own chapters, in order. Empty when it has none, and
+    /// until the stream has opened.
+    var chapters: [PlayerChapter] { get }
+
+    /// The playback speed, 1 being normal. It stays as set when the player
+    /// moves to another stream.
+    var rate: Double { get }
+
+    /// Plays at this speed, keeping the pitch of voices.
+    func setRate(_ rate: Double)
+}
+
+/// What an engine that cannot do these gets: one sound track it does not
+/// list, no chapters, and normal speed only. The screens then leave the
+/// choices out. mpv and VLC give their own.
+extension Player {
+    public var audioTracks: [PlayerTrack] { [] }
+    public func selectAudioTrack(_: PlayerTrack.ID) {}
+    public var chapters: [PlayerChapter] { [] }
+    public var rate: Double { 1 }
+    public func setRate(_: Double) {}
 }
 
 /// One selectable track in a stream. The `id` is the engine's own and only
 /// means something to the player it came from.
 public struct PlayerTrack: Sendable, Equatable, Identifiable {
     public let id: Int
+    /// What a screen shows: the language and the track's own title.
     public let name: String
+    /// The track's language as a two-letter code where there is one ("en"),
+    /// else the stream's own code. Nil when the stream does not say.
+    public let language: String?
+    /// A forced track only has what must be read whatever the language,
+    /// such as signs and dialogue in another language than the rest.
+    public let isForced: Bool
+    /// The stream marks it as the one to play when nothing else is chosen.
+    public let isDefault: Bool
     public let isSelected: Bool
 
-    public init(id: Int, name: String, isSelected: Bool) {
+    public init(
+        id: Int, name: String, language: String? = nil, isForced: Bool = false, isDefault: Bool = false,
+        isSelected: Bool
+    ) {
         self.id = id
         self.name = name
+        self.language = language
+        self.isForced = isForced
+        self.isDefault = isDefault
         self.isSelected = isSelected
     }
+
+    /// A track as an engine describes it: the name is made from the
+    /// language and title, and the language code is made the same for
+    /// every engine and stream.
+    public init(
+        id: Int, title: String?, languageCode: String?, isForced: Bool, isDefault: Bool, isSelected: Bool,
+        fallbackName: String
+    ) {
+        let language = TrackLanguage.code(languageCode)
+        let title = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        // Many files say "Forced" only in the title.
+        let isForced = isForced || title?.localizedCaseInsensitiveContains("forced") == true
+        self.init(
+            id: id,
+            name: TrackLanguage.trackName(title: title, language: language, isForced: isForced) ?? fallbackName,
+            language: language, isForced: isForced, isDefault: isDefault, isSelected: isSelected
+        )
+    }
+
+    /// The same track, selected or not.
+    public func selected(_ isSelected: Bool) -> PlayerTrack {
+        PlayerTrack(
+            id: id, name: name, language: language, isForced: isForced, isDefault: isDefault, isSelected: isSelected
+        )
+    }
+}
+
+extension [PlayerTrack] {
+    /// The same tracks, with a number after names that would otherwise be
+    /// the same ("English", "English 2").
+    public func numberingDuplicates() -> [PlayerTrack] {
+        var seen: [String: Int] = [:]
+        return map { track in
+            let count = (seen[track.name] ?? 0) + 1
+            seen[track.name] = count
+            guard count > 1 else { return track }
+            return PlayerTrack(
+                id: track.id, name: "\(track.name) \(count)", language: track.language,
+                isForced: track.isForced, isDefault: track.isDefault, isSelected: track.isSelected
+            )
+        }
+    }
+}
+
+/// A chapter of a stream: where it starts and its name, if it has one.
+public struct PlayerChapter: Sendable, Equatable {
+    public let start: Duration
+    public let title: String?
+
+    public init(start: Duration, title: String?) {
+        self.start = start
+        self.title = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+    }
+}
+
+extension [PlayerChapter] {
+    /// The index of the chapter that `position` is in, if any.
+    public func index(at position: Duration) -> Int? {
+        lastIndex { $0.start <= position }
+    }
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

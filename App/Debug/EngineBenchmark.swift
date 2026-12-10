@@ -102,8 +102,8 @@ final class EngineBenchmark {
         // Starting: from asking for the film to the first position report.
         var asked = ContinuousClock.now
         player.play(film.direct, from: .zero)
-        switch await events.next(within: .seconds(30), where: { _ in true }) {
-        case .position:
+        switch await events.next(within: .seconds(30), where: { $0 != .tracksLoaded }) {
+        case .position, .tracksLoaded:
             result.startMilliseconds = Self.milliseconds(since: asked)
         case let .failed(failure, _):
             result.failure = "failed to start: \(failure)"

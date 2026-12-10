@@ -1,0 +1,97 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import Foundation
+import PlayerKit
+
+/// The person's languages for sound and subtitles, and when subtitles show.
+/// Kept on this device (`UserDefaults`), and applied by `PlaybackModel` when
+/// a film or an episode starts.
+enum PlaybackSettings {
+    /// The languages as two-letter codes joined by commas ("en,es"). Empty
+    /// means the device's own languages, which is the default.
+    static let languagesKey = "preferredLanguages"
+    static let subtitlesKey = "subtitleMode"
+
+    /// Subtitles show when the sound is not in one of the person's
+    /// languages, and forced subtitles always.
+    static let defaultSubtitles = TrackPreferences.Subtitles.foreignAudio
+
+    static var trackPreferences: TrackPreferences {
+        let defaults = UserDefaults.standard
+        return TrackPreferences(
+            languages: languages(stored: defaults.string(forKey: languagesKey) ?? ""),
+            subtitles: subtitles(stored: defaults.string(forKey: subtitlesKey) ?? "")
+        )
+    }
+
+    /// The languages a stored value stands for.
+    static func languages(stored: String) -> [String] {
+        let chosen = TrackLanguage.codes(stored.split(separator: ",").map(String.init))
+        return chosen.isEmpty ? TrackPreferences.deviceLanguages() : chosen
+    }
+
+    static func stored(_ languages: [String]) -> String {
+        languages.joined(separator: ",")
+    }
+
+    static func subtitles(stored: String) -> TrackPreferences.Subtitles {
+        TrackPreferences.Subtitles(rawValue: stored) ?? defaultSubtitles
+    }
+
+    /// Languages to offer when adding one: every language with a two-letter
+    /// code, by name.
+    static var addableLanguages: [String] {
+        let codes = Locale.LanguageCode.isoLanguageCodes.compactMap { $0.identifier(.alpha2) }
+        return Array(Set(codes)).sorted {
+            TrackLanguage.name(of: $0).localizedStandardCompare(TrackLanguage.name(of: $1)) == .orderedAscending
+        }
+    }
+
+    // MARK: In the player
+
+    /// The speeds offered in the player.
+    static let rates: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+    /// The sleep timer's choices, in minutes.
+    static let sleepMinutes = [15, 30, 45, 60]
+}
+
+extension TrackPreferences.Subtitles {
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .forcedOnly: "Forced Only"
+        case .foreignAudio: "When the Sound Is Not in My Languages"
+        case .always: "Always"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .off: "No subtitles, unless you choose some while watching."
+        case .forcedOnly: "Only forced subtitles: signs, and lines in another language than the rest."
+        case .foreignAudio:
+            "Subtitles in your first language that has some when the sound is in none of your languages. Forced subtitles otherwise."
+        case .always: "Subtitles in your first language that has some, whatever the sound."
+        }
+    }
+}
+
+extension Double {
+    /// A playback speed as the player shows it: "1×", "1.25×".
+    var formattedAsRate: String {
+        "\(formatted(.number.precision(.fractionLength(0 ... 2))))×"
+    }
+}
+
+extension Duration {
+    /// Time left, rounded up to the second: `14:59`.
+    var formattedAsCountdown: String {
+        let (seconds, attoseconds) = components
+        return Duration.seconds(seconds + (attoseconds > 0 ? 1 : 0)).formattedAsTime
+    }
+}

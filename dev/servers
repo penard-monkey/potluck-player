@@ -65,6 +65,8 @@ SOURCES = {
 #   xvid-avi    MPEG-4 ASP (Xvid) and MP3 in AVI, three minutes
 #   vp9-webm    VP9 and Opus in WebM, three minutes
 #   large       the film ten times over with DTS audio: two hours, about 4 GB
+#   languages   three minutes with sound in English, Spanish and French, full
+#               and forced subtitles, and six named chapters
 LIBRARY = {
     "a": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 180p.mp4",
@@ -83,6 +85,8 @@ LIBRARY = {
          "make": "vp9-webm", "source": "tos-720p"},
         {"folder": "Potluck Awkward - Large File", "file": "Potluck Awkward - Large File.mkv",
          "make": "large", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - Languages and Chapters", "file": "Potluck Awkward - Languages and Chapters.mkv",
+         "make": "languages", "source": "tos-720p"},
     ],
     "b": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 360p.m4v",
@@ -284,6 +288,37 @@ HDR10_X265 = ("log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfe
               "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=203,100")
 
 
+# The languages film: every caption names its track and shows its own time,
+# so a picture tells which track is on and whether it is in step.
+LANGUAGE_SUBTITLES = [
+    # (language, title, forced, every, text)
+    ("eng", None, False, 6, "English {time}"),
+    ("eng", "Forced", True, 30, "[Forced] English sign {time}"),
+    ("spa", None, False, 6, "Español {time}"),
+    ("fre", "SDH", False, 6, "Français (SDH) {time}"),
+]
+CHAPTERS = ["Opening", "The Bridge", "Memories", "The Lab", "The Robot", "Credits"]
+
+
+def write_srt(path, length, every, text):
+    def stamp(seconds):
+        return f"00:{seconds // 60:02d}:{seconds % 60:02d},000"
+    cues = []
+    for number, start in enumerate(range(0, length, every), 1):
+        shown = text.format(time=f"{start // 60}:{start % 60:02d}")
+        cues.append(f"{number}\n{stamp(start)} --> {stamp(min(start + 4, length))}\n{shown}\n")
+    path.write_text("\n".join(cues), encoding="utf-8")
+
+
+def write_chapters(path, length):
+    part = length // len(CHAPTERS)
+    lines = [";FFMETADATA1"]
+    for index, title in enumerate(CHAPTERS):
+        lines += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={index * part * 1000}",
+                  f"END={min((index + 1) * part, length) * 1000}", f"title={title}"]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def make_film(server, film):
     folder = HOME / "media" / server / film["folder"]
     target = folder / film["file"]
@@ -347,6 +382,42 @@ def make_film(server, film):
         run(*ffmpeg, "-ss", "60", "-t", "180", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
             "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1", "-b:v", "2500k",
             "-c:a", "libopus", "-b:a", "128k", "-f", "webm", str(partial))
+    elif film["make"] == "languages":
+        say(f"making {film['file']} (three sound tracks, four subtitle tracks, chapters)")
+        length = 180
+        extras = []
+        for index, (_, _, _, every, text) in enumerate(LANGUAGE_SUBTITLES):
+            srt = folder / f".partial-{index}.srt"
+            write_srt(srt, length, every, text)
+            extras.append(srt)
+        chapters = folder / ".partial-chapters.txt"
+        write_chapters(chapters, length)
+        # Spanish and French are the English sound made to sound different
+        # (a low hum, a telephone), so an ear tells the tracks apart.
+        command = [*ffmpeg, "-ss", "60", "-t", str(length), "-i", str(download(film["source"]))]
+        for srt in extras:
+            command += ["-i", str(srt)]
+        command += ["-i", str(chapters), "-filter_complex",
+                    "[0:a:0]asplit=3[en][es0][fr0];"
+                    "sine=frequency=110:duration=180,volume=0.15[hum];[es0][hum]amix=inputs=2:duration=first[es];"
+                    "[fr0]highpass=f=400,lowpass=f=3000[fr]",
+                    "-map", "0:v:0", "-map", "[en]", "-map", "[es]", "-map", "[fr]"]
+        for index in range(len(extras)):
+            command += ["-map", f"{index + 1}:s:0"]
+        command += ["-map_chapters", str(len(extras) + 1), "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-c:s", "srt",
+                    "-metadata:s:a:0", "language=eng", "-disposition:a:0", "default",
+                    "-metadata:s:a:1", "language=spa", "-metadata:s:a:1", "title=Doblaje", "-disposition:a:1", "0",
+                    "-metadata:s:a:2", "language=fre", "-metadata:s:a:2", "title=Version française",
+                    "-disposition:a:2", "0"]
+        for index, (language, title, forced, _, _) in enumerate(LANGUAGE_SUBTITLES):
+            command += [f"-metadata:s:s:{index}", f"language={language}",
+                        f"-disposition:s:{index}", "forced" if forced else "0"]
+            if title:
+                command += [f"-metadata:s:s:{index}", f"title={title}"]
+        run(*command, "-f", "matroska", str(partial))
+        for srt in extras:
+            srt.unlink()
+        chapters.unlink()
     elif film["make"] == "large":
         say(f"making {film['file']} (two hours, about 4 GB)")
         run(*ffmpeg, "-stream_loop", "9", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",

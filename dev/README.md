@@ -30,7 +30,7 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 | Server | Address | Films |
 | --- | --- | --- |
-| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the six "Potluck Awkward" films below |
+| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the seven "Potluck Awkward" films below |
 | b | `http://127.0.0.1:8296` | Big Buck Bunny (360p M4V), Elephants Dream (480p MOV), Potluck Test Pattern (MP4) |
 
 - **Big Buck Bunny is on both**, as two different files, so merging and
@@ -44,7 +44,7 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 ### The awkward films
 
-Server a also has six films that a playback engine finds hard, for comparing
+Server a also has seven films that a playback engine finds hard, for comparing
 engines (docs/player-engines.md). They are made from Tears of Steel with
 ffmpeg and carry no TMDB or IMDb ID, so they never merge with another film.
 
@@ -56,6 +56,7 @@ ffmpeg and carry no TMDB or IMDb ID, so they never merge with another film.
 | Potluck Awkward - Xvid AVI | MPEG-4 ASP (Xvid) and MP3 in AVI. Three minutes. |
 | Potluck Awkward - VP9 WebM | VP9 and Opus in WebM. Three minutes. |
 | Potluck Awkward - Large File | The film ten times over with DTS audio: two hours, 4.6 GB. |
+| Potluck Awkward - Languages and Chapters | Sound in English (default), Spanish ("Doblaje", with a low hum) and French (sounding like a telephone); text subtitles in English, English forced (a caption every 30 seconds), Spanish and French SDH; six named chapters of 30 seconds. Every caption names its track and its time. Three minutes. |
 
 The PGS track is written by `dev/servers` itself, because ffmpeg cannot turn
 text into image subtitles. The HDR10 film is the ordinary picture converted to

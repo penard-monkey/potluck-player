@@ -6,6 +6,10 @@
 
 /// What a `Player` reports while it plays.
 public enum PlayerEvent: Sendable, Equatable {
+    /// The stream has opened: its tracks and chapters can be read. Sent once
+    /// for each stream given to `play`, before its first position.
+    case tracksLoaded
+
     /// The position moved, through playback or a seek. Sent about once a
     /// second while playing.
     case position(Duration)

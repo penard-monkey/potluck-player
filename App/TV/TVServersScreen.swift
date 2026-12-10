@@ -21,6 +21,12 @@ struct TVServersScreen: View {
     @State private var signIn: TVSignInRequest?
     @State private var chosen: Remote?
     @AppStorage(EngineSetting.key) private var engineName = EngineSetting.current.rawValue
+    @AppStorage(PlaybackSettings.languagesKey) private var languages = ""
+    @AppStorage(PlaybackSettings.subtitlesKey) private var subtitleMode = PlaybackSettings.defaultSubtitles.rawValue
+
+    private var languageNames: String {
+        PlaybackSettings.languages(stored: languages).map { TrackLanguage.name(of: $0) }.formatted(.list(type: .and, width: .narrow))
+    }
 
     var body: some View {
         @Bindable var app = app
@@ -83,16 +89,26 @@ struct TVServersScreen: View {
                 """)
             }
 
-            if Engine.available.count > 1 {
-                Section {
+            Section {
+                NavigationLink {
+                    TVLanguagesScreen()
+                } label: {
+                    LabeledContent("Languages", value: languageNames)
+                }
+                Picker("Subtitles", selection: $subtitleMode) {
+                    ForEach(TrackPreferences.Subtitles.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                }
+                if Engine.available.count > 1 {
                     Picker("Player", selection: $engineName) {
                         ForEach(Engine.available) { Text($0.displayName).tag($0.rawValue) }
                     }
-                } header: {
-                    Text("Playback")
-                } footer: {
-                    Text("The engine that plays the films. It applies from the next film you start.")
                 }
+            } header: {
+                Text("Playback")
+            } footer: {
+                Text(PlaybackSettings.subtitles(stored: subtitleMode).explanation
+                    + " You can still change the sound and subtitles while watching: swipe down."
+                    + (Engine.available.count > 1 ? " The player applies from the next film you start." : ""))
             }
 
             Section {

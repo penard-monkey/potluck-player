@@ -28,6 +28,9 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // has shown any of it.
     private var hasOpened = false
     private var hasPlayed = false
+    /// Whether the app asked for a pause, which VLC's own pause at the end
+    /// of a stream is told apart from.
+    private var isPausedOnRequest = false
     /// Set by a load or a seek; the next time report goes out at once.
     private var isWaitingForFrame = false
     /// VLC answers a seek at once with a time report that just repeats the
@@ -62,6 +65,7 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         isWaitingForFrame = true
         hasOpened = false
         hasPlayed = false
+        isPausedOnRequest = false
         seekEcho = nil
         decoder = nil
         recentErrors = []
@@ -77,11 +81,13 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     func resume() {
         guard isLoaded else { return }
+        isPausedOnRequest = false
         player.play()
     }
 
     func pause() {
         guard isLoaded, player.isPlaying else { return }
+        isPausedOnRequest = true
         player.pause()
     }
 
@@ -102,19 +108,75 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     }
 
     var subtitleTracks: [PlayerTrack] {
-        guard isLoaded,
-              let ids = player.videoSubTitlesIndexes as? [NSNumber],
-              let names = player.videoSubTitlesNames as? [String]
-        else { return [] }
-        let current = Int(player.currentVideoSubTitleIndex)
-        return zip(ids, names).compactMap { id, name in
-            // VLC lists "Disable" as a track of its own, with the id -1.
-            id.intValue < 0 ? nil : PlayerTrack(id: id.intValue, name: name, isSelected: id.intValue == current)
-        }
+        guard isLoaded else { return [] }
+        return tracks(
+            ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames,
+            current: player.currentVideoSubTitleIndex, type: VLCMediaTracksInformationTypeText
+        )
     }
 
     func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
         player.currentVideoSubTitleIndex = Int32(id ?? -1)
+    }
+
+    var audioTracks: [PlayerTrack] {
+        guard isLoaded else { return [] }
+        return tracks(
+            ids: player.audioTrackIndexes, names: player.audioTrackNames,
+            current: player.currentAudioTrackIndex, type: VLCMediaTracksInformationTypeAudio
+        )
+    }
+
+    func selectAudioTrack(_ id: PlayerTrack.ID) {
+        player.currentAudioTrackIndex = Int32(id)
+    }
+
+    var chapters: [PlayerChapter] {
+        guard isLoaded else { return [] }
+        let list = player.chapterDescriptions(ofTitle: player.currentTitleIndex) as? [[String: Any]] ?? []
+        return list.compactMap { chapter in
+            guard let offset = chapter[VLCChapterDescriptionTimeOffset] as? NSNumber else { return nil }
+            return PlayerChapter(
+                start: .milliseconds(max(0, offset.intValue)),
+                title: chapter[VLCChapterDescriptionName] as? String
+            )
+        }
+    }
+
+    private(set) var rate = 1.0
+
+    func setRate(_ rate: Double) {
+        self.rate = rate
+        player.rate = Float(rate)
+    }
+
+    /// VLC's list of tracks of one kind, with the language and title from
+    /// the stream's track information, which VLC keeps apart.
+    private func tracks(ids: [Any]?, names: [Any]?, current: Int32, type: String) -> [PlayerTrack] {
+        guard let ids = ids as? [NSNumber], let names = names as? [String] else { return [] }
+        var information: [Int: [String: Any]] = [:]
+        for case let track as [String: Any] in player.media?.tracksInformation ?? [] {
+            if track[VLCMediaTracksInformationType] as? String == type,
+               let id = (track[VLCMediaTracksInformationId] as? NSNumber)?.intValue
+            {
+                information[id] = track
+            }
+        }
+        return zip(ids, names).compactMap { id, name -> PlayerTrack? in
+            // VLC lists "Disable" as a track of its own, with the id -1.
+            guard id.intValue >= 0 else { return nil }
+            let info = information[id.intValue]
+            return PlayerTrack(
+                id: id.intValue,
+                title: info?[VLCMediaTracksInformationDescription] as? String,
+                languageCode: info?[VLCMediaTracksInformationLanguage] as? String,
+                isForced: false, // VLC 3 does not say; a title saying "Forced" still counts
+                isDefault: false,
+                isSelected: id.int32Value == current,
+                fallbackName: name
+            )
+        }
+        .numberingDuplicates()
     }
 
     // MARK: DiagnosablePlayer
@@ -159,7 +221,13 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         if time == seekEcho { return }
         seekEcho = nil
         position = .milliseconds(Int(time))
-        hasPlayed = true
+        if !hasPlayed {
+            hasPlayed = true
+            // VLC lists a stream's tracks once it plays. A new stream may
+            // also have put the speed back.
+            if player.rate != Float(rate) { player.rate = Float(rate) }
+            continuation.yield(.tracksLoaded)
+        }
         if isWaitingForFrame || ContinuousClock.now - lastReport >= .seconds(1) {
             isWaitingForFrame = false
             lastReport = .now
@@ -172,10 +240,22 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         switch state {
         case .opening, .buffering, .playing:
             hasOpened = true
-        case .ended, .stopped:
+        case .paused where isPausedOnRequest:
+            break
+        case .ended, .stopped, .paused:
             // A "stopped" before VLC opened this stream belongs to the one
             // that was playing before it.
             guard hasOpened else { return }
+            // VLCKit plays with "play and pause": at the end of a stream it
+            // pauses on the last frame and never says "ended". A pause
+            // nobody asked for is that end.
+            defer {
+                // It lets go of the stream, as after a real end.
+                if state == .paused {
+                    nonisolated(unsafe) let stopping = player
+                    DispatchQueue.global(qos: .userInitiated).async { stopping.stop() }
+                }
+            }
             isLoaded = false
             // Given something that is not a film, VLC reports no error: it
             // just finishes without ever having shown a frame.

@@ -65,6 +65,12 @@ let package = Package(
             swiftSettings: vlc ? [.define("POTLUCK_VLC")] : [],
             linkerSettings: vlc && mpv ? mpvFirst : []
         ),
-        .testTarget(name: "PlayerKitTests", dependencies: ["PlayerKit", "PlayerKitVLC"]),
+        .testTarget(
+            name: "PlayerKitTests",
+            dependencies: ["PlayerKit", "PlayerKitVLC"],
+            // A four-second file with two sound tracks, two subtitle tracks
+            // and two chapters, for the engines' own tests.
+            resources: [.copy("Resources")]
+        ),
     ]
 )

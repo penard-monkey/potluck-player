@@ -41,7 +41,7 @@ private final class FakePlayer: Player {
     func stop() { isPlaying = false }
 
     func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
-        subtitleTracks = subtitleTracks.map { PlayerTrack(id: $0.id, name: $0.name, isSelected: $0.id == id) }
+        subtitleTracks = subtitleTracks.map { $0.selected($0.id == id) }
     }
 
     func fail(_ failure: PlayerFailure, andFinish finishes: Bool) {
@@ -77,6 +77,16 @@ private final class FakePlayer: Player {
         var received: [PlayerEvent] = []
         for await event in player.events { received.append(event) }
         #expect(received == [.position(.seconds(30)), .position(.seconds(90)), .ended])
+    }
+
+    /// An engine that cannot list sound tracks, chapters or change speed
+    /// still conforms, and says so through the defaults.
+    @Test func anEngineWithoutExtrasGetsTheDefaults() {
+        let player: any Player = FakePlayer()
+        #expect(player.audioTracks.isEmpty)
+        #expect(player.chapters.isEmpty)
+        player.setRate(2)
+        #expect(player.rate == 1)
     }
 
     @Test func failureCarriesTheLastPosition() async {

@@ -66,6 +66,22 @@ final class PlaybackModel: Identifiable {
     /// How long the next episode waits before it starts by itself.
     static let countdown = 10
 
+    /// When the sleep timer pauses playback.
+    enum SleepTimer: Equatable {
+        /// At this time, whatever is playing then.
+        case at(ContinuousClock.Instant)
+        /// When this film or episode ends, instead of going on to the next.
+        case endOfItem
+    }
+
+    /// What a sitting keeps from one episode to the next: the speed, the
+    /// tracks chosen by hand and the sleep timer.
+    struct Carryover {
+        var rate = 1.0
+        var tracks = TrackOverride()
+        var sleepTimer: SleepTimer?
+    }
+
     let item: Item
     /// The film's name, or the show's.
     let title: String
@@ -85,6 +101,15 @@ final class PlaybackModel: Identifiable {
     private(set) var notice: String?
     /// The subtitles in the stream that is playing.
     private(set) var subtitleTracks: [PlayerTrack] = []
+    /// Its sound tracks.
+    private(set) var audioTracks: [PlayerTrack] = []
+    /// Its own chapters, if it has any.
+    private(set) var chapters: [PlayerChapter] = []
+    /// The playback speed, 1 being normal.
+    private(set) var rate: Double
+    private(set) var sleepTimer: SleepTimer?
+    /// How long until the sleep timer pauses, while it runs on time.
+    private(set) var sleepTimeLeft: Duration?
     /// Set once an episode has ended and another one follows it.
     private(set) var ending: Ending?
     private(set) var output: Output = .here
@@ -112,10 +137,15 @@ final class PlaybackModel: Identifiable {
     #endif
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    /// The tracks the person chose by hand during this sitting.
+    @ObservationIgnored private var trackOverride: TrackOverride
     @ObservationIgnored private let screen = ScreenAwake()
 
-    init(item: Item, startAt: Duration, player: any Player, app: AppModel) {
+    init(item: Item, startAt: Duration, player: any Player, app: AppModel, carrying carryover: Carryover = Carryover()) {
         self.item = item
+        rate = carryover.rate
+        trackOverride = carryover.tracks
         switch item {
         case let .film(entry):
             title = entry.movie.title
@@ -133,6 +163,12 @@ final class PlaybackModel: Identifiable {
         position = startAt
         self.app = app
         self.player = player
+        if let timer = carryover.sleepTimer { setSleepTimer(timer) }
+    }
+
+    /// What the next episode keeps from this one.
+    var carryover: Carryover {
+        Carryover(rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer)
     }
 
     var isPaused: Bool { phase == .paused }
@@ -142,6 +178,7 @@ final class PlaybackModel: Identifiable {
     func begin() {
         guard tasks.isEmpty else { return }
         screen.set(true)
+        if rate != 1 { player.setRate(rate) }
         #if !os(tvOS)
         startFollowingAirPlay()
         #endif
@@ -173,6 +210,7 @@ final class PlaybackModel: Identifiable {
         #endif
         noticeTask?.cancel()
         countdownTask?.cancel()
+        sleepTask?.cancel()
         screen.set(false)
         let last = player.position > .zero ? player.position : position
         player.stop()
@@ -221,6 +259,7 @@ final class PlaybackModel: Identifiable {
             player.resume()
             phase = .playing
             lastMovement = .now
+            screen.set(true)
             report(isPaused: false)
         default:
             break
@@ -242,6 +281,78 @@ final class PlaybackModel: Identifiable {
     func selectSubtitles(_ id: PlayerTrack.ID?) {
         player.selectSubtitleTrack(id)
         subtitleTracks = player.subtitleTracks
+        // Kept for another copy and the next episode, by language.
+        let track = subtitleTracks.first { $0.id == id }
+        trackOverride.subtitle = track.map { .track(language: $0.language, isForced: $0.isForced) } ?? .off
+    }
+
+    func selectAudio(_ id: PlayerTrack.ID) {
+        player.selectAudioTrack(id)
+        audioTracks = player.audioTracks
+        if let language = audioTracks.first(where: { $0.id == id })?.language {
+            trackOverride.audioLanguage = language
+        }
+    }
+
+    func setRate(_ rate: Double) {
+        self.rate = rate
+        player.setRate(rate)
+        Log.playback("Speed \(rate.formattedAsRate)")
+    }
+
+    /// The chapter the position is in.
+    var currentChapter: Int? {
+        chapters.index(at: position)
+    }
+
+    func jump(toChapter index: Int) {
+        guard chapters.indices.contains(index) else { return }
+        Log.playback("Chapter \(index + 1) of \(chapters.count)")
+        seek(to: chapters[index].start)
+    }
+
+    /// Sets the sleep timer, or turns it off with nil.
+    func setSleepTimer(_ timer: SleepTimer?) {
+        if timer != sleepTimer { Log.playback(timer == nil ? "Sleep timer off" : "Sleep timer set") }
+        sleepTimer = timer
+        sleepTask?.cancel()
+        sleepTimeLeft = nil
+        guard case let .at(deadline) = timer else { return }
+        sleepTimeLeft = max(.zero, deadline - .now)
+        sleepTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let left = deadline - .now
+                guard left > .zero else { break }
+                self?.sleepTimeLeft = left
+                // Wakes on the second, so the countdown shown ticks evenly.
+                let tick = Duration.milliseconds(Int((left.inSeconds.truncatingRemainder(dividingBy: 1)) * 1000))
+                try? await Task.sleep(for: tick > .zero ? tick : .seconds(1))
+            }
+            if !Task.isCancelled { self?.sleepTimerFired() }
+        }
+    }
+
+    func setSleepTimer(minutes: Int) {
+        setSleepTimer(.at(.now + .seconds(minutes * 60)))
+    }
+
+    /// Pauses, saves the place and lets the screen sleep. Waiting for the
+    /// next episode, it closes the player instead.
+    private func sleepTimerFired() {
+        sleepTimer = nil
+        sleepTimeLeft = nil
+        Log.playback("Sleep timer: pausing")
+        if ending != nil {
+            app.closePlayback()
+            return
+        }
+        if phase == .playing || phase == .loading {
+            player.pause()
+            phase = .paused
+            report(isPaused: true)
+        }
+        screen.set(false)
+        show("Paused by the sleep timer. Your place is saved.")
     }
 
     /// Tries again after every copy failed, when the person asks.
@@ -271,10 +382,14 @@ final class PlaybackModel: Identifiable {
 
     private func handle(_ event: PlayerEvent) async {
         switch event {
+        case .tracksLoaded:
+            chooseTracks()
+
         case let .position(newPosition):
             if newPosition != position { lastMovement = .now }
             position = newPosition
             if player.subtitleTracks != subtitleTracks { subtitleTracks = player.subtitleTracks }
+            if player.audioTracks != audioTracks { audioTracks = player.audioTracks }
             if phase == .loading {
                 phase = .playing
                 Log.playback("Picture from \(serverName) at \(newPosition.formattedAsTime)")
@@ -289,11 +404,38 @@ final class PlaybackModel: Identifiable {
             // The very end counts as played whatever the catalog's length.
             await session?.stopped(at: duration ?? position)
             await app.history.setPlayed(true, for: historyIDs)
-            if !offerNextEpisode() { app.closePlayback() }
+            if sleepTimer == .endOfItem {
+                Log.playback("Sleep timer: stopping at the end")
+                app.closePlayback()
+            } else if !offerNextEpisode() {
+                app.closePlayback()
+            }
 
         case let .failed(failure, failedAt):
             await copyFailed(failure, at: failedAt)
         }
+    }
+
+    /// The stream has opened: plays the sound and subtitles the person's
+    /// languages ask for, or the ones they chose by hand earlier in the
+    /// sitting.
+    private func chooseTracks() {
+        let preferences = PlaybackSettings.trackPreferences
+        let audio = player.audioTracks
+        let subtitles = player.subtitleTracks
+        let choice = preferences.choose(audio: audio, subtitles: subtitles, keeping: trackOverride)
+        if let id = choice.audio, audio.first(where: \.isSelected)?.id != id { player.selectAudioTrack(id) }
+        if subtitles.first(where: \.isSelected)?.id != choice.subtitle { player.selectSubtitleTrack(choice.subtitle) }
+        audioTracks = player.audioTracks
+        subtitleTracks = player.subtitleTracks
+        chapters = player.chapters
+        let sound = audio.first { $0.id == choice.audio }?.language ?? "unknown"
+        let shown = subtitles.first { $0.id == choice.subtitle }.map { ($0.language ?? "unknown") + ($0.isForced ? ", forced" : "") }
+        Log.playback("""
+        Tracks: \(audio.count) sound, \(subtitles.count) subtitles, \(chapters.count) chapters. \
+        Sound \(sound), subtitles \(shown ?? "off") (\(preferences.subtitles.rawValue), \(preferences.languages.joined(separator: " ")))\
+        \(rate == 1 ? "" : ", at \(rate.formattedAsRate)")
+        """)
     }
 
     /// An engine may sit on a dead connection without saying so. When the
@@ -654,6 +796,9 @@ extension PlaybackModel {
     private func adopt(_ sender: AirPlayPlayer) {
         Log.playback("Engine: AVPlayer, for AirPlay")
         player = sender
+        // The speed goes with the film; the tracks are chosen again when
+        // the AirPlay stream says it has opened.
+        if rate != 1 { sender.setRate(rate) }
         sender.onSendingChange = { [weak self, weak sender] sending in
             guard let self, let sender, self.player === sender else { return }
             if sending {
@@ -676,6 +821,7 @@ extension PlaybackModel {
         guard player is AirPlayPlayer, let local = Engine.makePlayer() else { return }
         player.stop()
         player = local
+        if rate != 1 { local.setRate(rate) }
         output = .here
         listen(to: local)
         // While waiting for a server, the next copy starts on this player.

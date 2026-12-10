@@ -20,6 +20,12 @@ struct ServersScreen: View {
     @State private var removing: Remote?
     @State private var addresses: AddressesRequest?
     @AppStorage(EngineSetting.key) private var engineName = EngineSetting.current.rawValue
+    @AppStorage(PlaybackSettings.languagesKey) private var languages = ""
+    @AppStorage(PlaybackSettings.subtitlesKey) private var subtitleMode = PlaybackSettings.defaultSubtitles.rawValue
+
+    private var languageNames: String {
+        PlaybackSettings.languages(stored: languages).map { TrackLanguage.name(of: $0) }.formatted(.list(type: .and, width: .narrow))
+    }
 
     var body: some View {
         @Bindable var app = app
@@ -89,17 +95,27 @@ struct ServersScreen: View {
                     Text("What you watched on a server with its own apps is brought in when the server is added. It only fills gaps: what you watched here always wins, and nothing is written to the servers.")
                 }
 
-                // A release has one engine, and nothing to choose.
-                if Engine.available.count > 1 {
-                    Section {
+                Section {
+                    NavigationLink {
+                        LanguagesScreen()
+                    } label: {
+                        LabeledContent("Languages", value: languageNames)
+                    }
+                    Picker("Subtitles", selection: $subtitleMode) {
+                        ForEach(TrackPreferences.Subtitles.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                    }
+                    // A release has one engine, and nothing to choose.
+                    if Engine.available.count > 1 {
                         Picker("Player", selection: $engineName) {
                             ForEach(Engine.available) { Text($0.displayName).tag($0.rawValue) }
                         }
-                    } header: {
-                        Text("Playback")
-                    } footer: {
-                        Text("The engine that plays the films. It applies from the next film you start.")
                     }
+                } header: {
+                    Text("Playback")
+                } footer: {
+                    Text(PlaybackSettings.subtitles(stored: subtitleMode).explanation
+                        + " You can still change the sound and subtitles while watching."
+                        + (Engine.available.count > 1 ? " The player applies from the next film you start." : ""))
                 }
 
                 Section {
