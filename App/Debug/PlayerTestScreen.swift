@@ -27,6 +27,7 @@ struct PlayerTestScreen: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     Toggle("Play the converted version", isOn: $model.forcesConverted)
+                    Toggle("AirPlay's engine (AVPlayer)", isOn: $model.usesAirPlay)
                 }
                 Section("Stream address") {
                     TextField("http://…", text: $address)
@@ -148,6 +149,9 @@ final class PlayerTestModel {
     var films: [DevFilm] = []
     var problems: [String] = []
     var forcesConverted = false
+    /// Plays on the engine used while sending to an AirPlay device, with
+    /// the stream it is given there (`POTLUCK_PLAY_VERSION=airplay`).
+    var usesAirPlay = false
 
     private(set) var player: (any Player)?
     private(set) var playing: String?
@@ -164,6 +168,7 @@ final class PlayerTestModel {
     private var playback: FallbackPlayback?
     private var listener: Task<Void, Never>?
     private var engine: PlayerEngine?
+    private var engineName = ""
     private var asked = ContinuousClock.now
     private var waitingFor: String?
 
@@ -173,7 +178,8 @@ final class PlayerTestModel {
 
     /// `POTLUCK_PLAY=<part of a film's name>` plays that film at launch, for
     /// taking pictures of the app from a script. `POTLUCK_PLAY_VERSION` is
-    /// `converted` to start with the server's converted version, or `broken`
+    /// `converted` to start with the server's converted version, `airplay`
+    /// to play that on AirPlay's engine (AVPlayer), or `broken`
     /// to give an address that is not a film as the file, which shows the
     /// engine failing and the converted version taking over.
     func playRequestedAtLaunch(on engine: PlayerEngine) {
@@ -185,6 +191,9 @@ final class PlayerTestModel {
         case "converted":
             forcesConverted = true
             play(film, on: engine)
+        case "airplay":
+            usesAirPlay = true
+            play(film, on: engine)
         case "broken":
             let notAFilm = film.direct.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
                 .appending(path: "System/Info/Public")
@@ -195,13 +204,15 @@ final class PlayerTestModel {
     }
 
     func play(_ film: DevFilm, on engine: PlayerEngine) {
-        let versions = forcesConverted ? [film.converted] : [film.direct, film.converted]
+        let versions = forcesConverted || usesAirPlay ? [film.converted] : [film.direct, film.converted]
         play(versions, title: film.name, id: film.id, length: film.length, on: engine)
     }
 
     func play(_ versions: [URL], title: String, id: String, length: Duration?, on engine: PlayerEngine) {
         stop()
-        guard let player = engine.makePlayer() else {
+        let made = usesAirPlay ? AirPlayPlayer() : engine.makePlayer()
+        engineName = usesAirPlay ? "AVPlayer" : engine.displayName
+        guard let player = made else {
             status = "\(engine.displayName) is not built into this copy of the app"
             return
         }
@@ -213,7 +224,7 @@ final class PlayerTestModel {
         playing = id
         lengthSeconds = length.map { Double($0.components.seconds) } ?? 0
         isPaused = false
-        status = "Opening on \(engine.displayName)…"
+        status = "Opening on \(engineName)…"
         waitingFor = "Started"
         asked = .now
         listener = Task { [weak self] in
@@ -260,16 +271,17 @@ final class PlayerTestModel {
     }
 
     private func handle(_ event: PlayerEvent) {
-        guard let player, let engine else { return }
+        guard let player, engine != nil else { return }
         switch event {
         case let .position(now):
             position = now
             if !isScrubbing { scrub = Double(now.components.seconds) }
             subtitles = player.subtitleTracks
-            let version = playback?.versionInUse == 0 && !forcesConverted ? "the file as it is" : "the server's converted version"
+            let version = playback?.versionInUse == 0 && !forcesConverted && !usesAirPlay
+                ? "the file as it is" : "the server's converted version"
             if let waitingFor {
                 let took = (ContinuousClock.now - asked).formatted(.units(allowed: [.seconds, .milliseconds], width: .narrow))
-                status = "\(engine.displayName), \(version). \(waitingFor) in \(took)."
+                status = "\(engineName), \(version). \(waitingFor) in \(took)."
                 self.waitingFor = nil
             }
             if let facts = (player as? any DiagnosablePlayer)?.diagnostics {
@@ -285,9 +297,9 @@ final class PlayerTestModel {
                 ].compactMap(\.self).joined(separator: " · ")
             }
         case .ended:
-            status = "\(engine.displayName): played to the end"
+            status = "\(engineName): played to the end"
         case let .failed(failure, at):
-            status = "\(engine.displayName) failed at \(at.formatted()): \(failure)"
+            status = "\(engineName) failed at \(at.formatted()): \(failure)"
         }
     }
 }

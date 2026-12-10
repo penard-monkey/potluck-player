@@ -44,6 +44,16 @@ final class PlaybackModel: Identifiable {
         case episode(EpisodeEntry, of: ShowEntry)
     }
 
+    /// Where the picture is going.
+    enum Output: Equatable {
+        case here
+        /// A device was chosen and the stream is being readied for it; this
+        /// screen keeps playing until it is.
+        case connecting(String?)
+        /// An AirPlay device, by name when the system says it.
+        case airPlay(String?)
+    }
+
     /// What is offered when an episode has played to its end.
     enum Ending: Equatable {
         /// The episode that starts when the countdown runs out. `note` says
@@ -61,7 +71,9 @@ final class PlaybackModel: Identifiable {
     let title: String
     /// For an episode, its number and name.
     let detail: String?
-    let player: any Player
+    /// The engine playing. It changes when playback is handed over to an
+    /// AirPlay device and back.
+    private(set) var player: any Player
 
     private(set) var phase: Phase = .loading
     private(set) var position: Duration
@@ -75,6 +87,7 @@ final class PlaybackModel: Identifiable {
     private(set) var subtitleTracks: [PlayerTrack] = []
     /// Set once an episode has ended and another one follows it.
     private(set) var ending: Ending?
+    private(set) var output: Output = .here
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let firstCopy: Copy?
@@ -90,6 +103,13 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var lastMovement = ContinuousClock.now
     @ObservationIgnored private var isChangingCopy = false
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    /// Reads the events of the player in use.
+    @ObservationIgnored private var listener: Task<Void, Never>?
+    #if !os(tvOS)
+    /// An AirPlay player readied for a device that may have been chosen.
+    @ObservationIgnored private var candidate: AirPlayPlayer?
+    @ObservationIgnored private var airPlayTask: Task<Void, Never>?
+    #endif
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private let screen = ScreenAwake()
@@ -122,11 +142,11 @@ final class PlaybackModel: Identifiable {
     func begin() {
         guard tasks.isEmpty else { return }
         screen.set(true)
-        let events = player.events
+        #if !os(tvOS)
+        startFollowingAirPlay()
+        #endif
+        listen(to: player)
         tasks = [
-            Task { [weak self] in
-                for await event in events { await self?.handle(event) }
-            },
             Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
@@ -147,6 +167,10 @@ final class PlaybackModel: Identifiable {
     func finish() async {
         for task in tasks { task.cancel() }
         tasks = []
+        listener?.cancel()
+        #if !os(tvOS)
+        stopFollowingAirPlay()
+        #endif
         noticeTask?.cancel()
         countdownTask?.cancel()
         screen.set(false)
@@ -158,7 +182,7 @@ final class PlaybackModel: Identifiable {
 
     private func start(_ copy: Copy) async {
         guard let connection = try? await app.store.connection(for: copy.remoteID),
-              let url = connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+              let url = streamURL(of: copy, from: connection)
         else {
             await copyFailed(.connectionLost, at: position)
             return
@@ -232,6 +256,18 @@ final class PlaybackModel: Identifiable {
     }
 
     // MARK: What the player says
+
+    private func listen(to player: any Player) {
+        listener?.cancel()
+        let events = player.events
+        listener = Task { [weak self] in
+            for await event in events {
+                // A player that was handed over from says nothing more.
+                guard let self, self.player === player else { return }
+                await self.handle(event)
+            }
+        }
+    }
 
     private func handle(_ event: PlayerEvent) async {
         switch event {
@@ -353,6 +389,17 @@ final class PlaybackModel: Identifiable {
         dropped = []
         show("\(app.serverName(next.remoteID)) is back. Carrying on.")
         await start(next)
+    }
+
+    /// What the player in use is given: the file as it is, or for an
+    /// AirPlay device, the server's converted version.
+    private func streamURL(of copy: Copy, from connection: RemoteConnection) -> URL? {
+        #if !os(tvOS)
+        if player is AirPlayPlayer {
+            return connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+        }
+        #endif
+        return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
     }
 
     /// The address a remote answers at now, when it is not `address`. The
@@ -487,3 +534,170 @@ extension PlaybackModel {
         }
     }
 }
+
+#if !os(tvOS)
+// MARK: Sending to an AirPlay device
+
+/// The everyday engines cannot send video over AirPlay. When a device is
+/// chosen, the stream is readied on an `AirPlayPlayer` (AVPlayer, the
+/// server's converted version) while this screen keeps playing; once the
+/// device has taken the picture, playback is handed over at the position
+/// reached. When the device is let go of, it is handed back to the
+/// everyday engine. A device that never takes the picture (a speaker, or
+/// "this Mac" chosen again) changes nothing.
+extension PlaybackModel {
+    /// How long a device has to take the picture before it counts as not
+    /// taking it.
+    private static let airPlayPatience: Duration = .seconds(10)
+
+    /// The playback that AirPlay's changes go to: the one most recently
+    /// begun.
+    @MainActor private static weak var airPlayListener: PlaybackModel?
+
+    fileprivate func startFollowingAirPlay() {
+        let airPlay = AirPlay.shared
+        airPlay.prepareForPlayback()
+        Self.airPlayListener = self
+        airPlay.onRouteChange = { mayHaveChosen in
+            Self.airPlayListener?.airPlayRouteChanged(mayHaveChosen: mayHaveChosen)
+        }
+        // A device is already chosen: the film goes straight to it.
+        guard airPlay.isRouted else { return }
+        Log.playback("An AirPlay device is chosen; starting there")
+        player.stop()
+        let sender = AirPlayPlayer()
+        adopt(sender)
+        output = .connecting(airPlay.deviceName)
+        airPlayTask = Task { [weak self] in await self?.confirmSending(sender) }
+    }
+
+    fileprivate func stopFollowingAirPlay() {
+        airPlayTask?.cancel()
+        candidate?.stop()
+        candidate = nil
+        (player as? AirPlayPlayer)?.onSendingChange = nil
+        if Self.airPlayListener === self {
+            Self.airPlayListener = nil
+            AirPlay.shared.onRouteChange = nil
+        }
+    }
+
+    private func airPlayRouteChanged(mayHaveChosen: Bool) {
+        if let sender = player as? AirPlayPlayer {
+            // Whether the device was let go of shows in the player.
+            sender.refreshSending()
+            return
+        }
+        guard mayHaveChosen, candidate == nil else { return }
+        airPlayTask?.cancel()
+        airPlayTask = Task { [weak self] in await self?.offerToAirPlay() }
+    }
+
+    /// Readies the stream for the device that may have been chosen, and
+    /// hands over once it has taken the picture.
+    private func offerToAirPlay() async {
+        guard let copy, phase == .playing || phase == .paused, !isChangingCopy,
+              let connection = try? await app.store.connection(for: copy.remoteID),
+              let url = connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+        else { return }
+        let sender = AirPlayPlayer()
+        candidate = sender
+        output = .connecting(AirPlay.shared.deviceName)
+        sender.prepare(url, from: position)
+        let sending = await waitUntilSending(sender)
+        guard candidate === sender else { return }
+        candidate = nil
+        guard sending, copy.id == self.copy?.id, phase == .playing || phase == .paused else {
+            sender.stop()
+            output = .here
+            Log.playback("No AirPlay device took the picture; playing on here")
+            return
+        }
+
+        let wasPaused = isPaused
+        player.stop()
+        adopt(sender)
+        listen(to: sender)
+        // This screen played on while the stream was readied.
+        await sender.seek(to: position)
+        if !wasPaused { sender.resume() }
+        lastMovement = .now
+        output = .airPlay(AirPlay.shared.deviceName)
+        Log.playback("Sending to an AirPlay device from \(serverName) at \(position.formattedAsTime)")
+        warnIfOutOfReach(connection.address)
+    }
+
+    /// After starting straight on a device: if it has not taken the picture
+    /// once the stream plays, it was a speaker or is gone, and the film is
+    /// handed back to this screen.
+    private func confirmSending(_ sender: AirPlayPlayer) async {
+        while phase == .loading, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard !Task.isCancelled, player === sender, phase == .playing || phase == .paused else { return }
+        if await waitUntilSending(sender) {
+            if let address = streamAddress { warnIfOutOfReach(address) }
+        } else if !Task.isCancelled, player === sender {
+            Log.playback("The AirPlay device did not take the picture")
+            await handBack()
+        }
+    }
+
+    private func waitUntilSending(_ sender: AirPlayPlayer) async -> Bool {
+        let deadline = ContinuousClock.now + Self.airPlayPatience
+        while !sender.isSendingToDevice, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return sender.isSendingToDevice
+    }
+
+    private func adopt(_ sender: AirPlayPlayer) {
+        Log.playback("Engine: AVPlayer, for AirPlay")
+        player = sender
+        sender.onSendingChange = { [weak self, weak sender] sending in
+            guard let self, let sender, self.player === sender else { return }
+            if sending {
+                self.output = .airPlay(AirPlay.shared.deviceName)
+                return
+            }
+            // A moment without a device can be AVPlayer changing streams.
+            self.airPlayTask?.cancel()
+            self.airPlayTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self, self.player === sender, !sender.isSendingToDevice else { return }
+                Log.playback("The AirPlay device was let go of")
+                await self.handBack()
+            }
+        }
+    }
+
+    /// Carries on here, on the everyday engine, from the position reached.
+    private func handBack() async {
+        guard player is AirPlayPlayer, let local = Engine.makePlayer() else { return }
+        player.stop()
+        player = local
+        output = .here
+        listen(to: local)
+        // While waiting for a server, the next copy starts on this player.
+        guard let copy else { return }
+        guard let connection = try? await app.store.connection(for: copy.remoteID),
+              let url = streamURL(of: copy, from: connection)
+        else {
+            await copyFailed(.connectionLost, at: position)
+            return
+        }
+        Log.playback("Playing here again from \(serverName) at \(position.formattedAsTime)")
+        streamAddress = connection.address
+        phase = .loading
+        lastMovement = .now
+        local.play(url, from: position)
+    }
+
+    /// The device fetches the stream from the server itself, and a TV is
+    /// not on Tailscale.
+    private func warnIfOutOfReach(_ address: RemoteAddress) {
+        guard address.network != .local else { return }
+        show("The TV fetches the film from \(serverName) itself, which is reached \(address.network.phrase): the TV may not reach it.")
+    }
+}
+#endif

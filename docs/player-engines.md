@@ -171,6 +171,79 @@ Two things came out of trying it:
   `main.m3u8` with `ApiKey=`; `master.m3u8` loses the key on its way to the
   next request.
 
+## AirPlay: a third engine, AVPlayer
+
+mpv and VLC cannot send video to an AirPlay device; only Apple's AVPlayer
+can. So PlayerKit has a third `Player`, `AirPlayPlayer`, used **only while
+sending to an AirPlay device** (most LG TVs since 2018, most Rokus,
+Samsungs, an Apple TV). It is never an everyday engine: it is not a
+`PlayerEngine` case, not in the engine picker and not in `EngineSetting`.
+AVFoundation is part of the system, so it changes no licence and is in
+releases. It is not built for the Apple TV, which is a receiver.
+
+How it works (`AirPlay` in PlayerKit, the end of `PlaybackModel.swift`):
+
+- **Choosing a device.** The AirPlay button in the player is the system's
+  (`AVRoutePickerView`). On an iPhone or iPad the device is chosen for the
+  whole system and its name is known (the audio session's route). On the Mac
+  it is chosen for one player, the AVPlayer all `AirPlayPlayer`s share, and
+  macOS does not say which device it is ("Playing on AirPlay").
+- **Hand-over.** When a device may have been chosen, the converted stream is
+  readied on an `AirPlayPlayer`, paused, while the everyday engine plays on.
+  Once AVPlayer says the picture is going to the device
+  (`isExternalPlaybackActive`), the everyday engine stops and the TV starts at
+  the position reached. A device that does not take the picture within 10
+  seconds (a speaker, "this Mac" chosen again, the menu closed) changes
+  nothing. On the Mac every closing of the AirPlay menu readies a stream,
+  since that is the only way to learn whether a device was chosen.
+- **Hand-back.** When the device is let go of (2 seconds without it, so a
+  change of stream is not mistaken for it), the everyday engine carries on
+  from the position, with the file as it is.
+- **Starting on a device.** A film started while a device is chosen goes
+  straight to it; if it does not take the picture, the film is handed back.
+- **Everything else is the same playback**: one `PlaybackModel`, positions
+  saved, watched at the end, failover to another copy (its converted
+  version), the next episode after the countdown.
+
+What the server is asked for (`RemoteConnection.airPlayStreamURL`), stock
+Jellyfin's `master.m3u8` with `ApiKey=` (on 12.4 the key is kept in the
+variant playlist's address; checked with the dev servers):
+
+| Setting | Value | Why | Alternatives |
+| --- | --- | --- | --- |
+| Video | H.264 only | The sender cannot ask a receiver whether it decodes HEVC, and many TVs do not over AirPlay. An H.264 file is copied, not encoded again. | `h264,hevc` in fMP4 segments, once receivers can be told apart |
+| Size | at most 1080p | Every receiver plays it; encoding 4K H.264 is more than most servers keep up with (a 4K HEVC film came back 3840×1602 before the cap). | 4K |
+| Bitrate | 20 Mb/s in all | 1080p from most files is copied as it is; ordinary wifi to a TV keeps up. | 8 Mb/s (2.4 GHz wifi), 40 Mb/s |
+| Sound | AAC, up to 5.1, 384 kb/s | Receivers mix 5.1 down themselves; AAC is what every AirPlay receiver takes. | stereo only |
+| Segments | MPEG-TS | What H.264 HLS has always used; every receiver takes it. | fMP4 |
+
+Limits:
+
+- **The TV fetches the stream from the server itself.** A server reached
+  only over Tailscale, or at `127.0.0.1` (the dev servers), cannot be
+  played on a TV; the player warns when the address is not on the local
+  network. The stream address, with its token, goes to the TV.
+- **Subtitles** only when the converted stream carries them, which
+  Jellyfin's does not unless one is asked for (`SubtitleMethod=Hls` with a
+  `SubtitleStreamIndex`). The catalog does not keep a file's subtitle
+  streams, so none is asked for yet.
+- HDR files arrive as SDR H.264; colours are right only if the server's
+  tone mapping is on.
+- On an iPhone and iPad the app now sets its audio session to long-form
+  video playback when a film starts (needed for AirPlay to offer TVs); mpv
+  set none, so sound now also plays with the silent switch on.
+
+Tried, with no AirPlay TV on the network (the only receivers seen were
+Macs, and no one's device was cast to): `POTLUCK_AIRPLAY` pretends a device
+is chosen, so the hand-over runs with the picture kept here. On the Mac and
+the iPad simulator: the hand-over at the position reached and back, a film
+started straight on the device, a 4K HEVC film converted by the server, and
+a server stopped while sending (carried on from the other server's converted
+version). The player test screen plays any dev-server film on AVPlayer
+(`POTLUCK_PLAY_VERSION=airplay`). Not tried: a real TV, the Mac's route
+picker choosing a device, an AirPlay speaker, the next episode while
+sending (servers a and b have no shows).
+
 ## Problems found in mpv, and fixed here
 
 - **A crash when the Mac's sound devices change** (headphones connecting)

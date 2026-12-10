@@ -518,6 +518,12 @@ struct DevServerTests {
         #expect((response as? HTTPURLResponse)?.statusCode == 206)
         #expect(data.count == 1024)
 
+        // So can the converted version an AirPlay receiver is given.
+        let hls = try #require(connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.sources.first?.id))
+        let (playlist, hlsResponse) = try await URLSession.shared.data(from: hls)
+        #expect((hlsResponse as? HTTPURLResponse)?.statusCode == 200)
+        #expect(String(decoding: playlist, as: UTF8.self).hasPrefix("#EXTM3U"))
+
         let session = PlaybackSession(movie: bunny.movie, copy: copy, connection: connection, history: history, reportInterval: .zero)
         #expect(await session.started(at: .zero))
         #expect(await session.progressed(to: .seconds(20)))

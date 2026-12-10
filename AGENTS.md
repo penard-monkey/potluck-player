@@ -132,7 +132,9 @@ playback engines make this a condition of giving the app to anyone.
   `PlayerView` to show its picture, and `FallbackPlayback` to play the file
   as it is first and the server's converted version second. `PlayerKitVLC`
   has the VLC engine (VLCKit) and `VLCEngine.install()`, which adds it to
-  `PlayerEngine`. Both engines are prebuilt LGPL binaries.
+  `PlayerEngine`. Both engines are prebuilt LGPL binaries. `AirPlay` and
+  `AirPlayPlayer` (`Engines/AVFoundation`) are AirPlay's: the button, the
+  device chosen, and the AVPlayer used while sending (not on the Apple TV).
 - `Packages/OrfisKit/`: the Send Feedback form and what sends it, a copy of
   Orfis's Swift package. Only the app target uses it. Never edited here: see
   "Feedback (Orfis)".
@@ -374,6 +376,15 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
 - **A change to the app's target goes in the `App` template in
   `project.yml`**, which both targets are made from. Only the VLC engine
   may differ between them.
+- **AirPlay has a third engine, AVPlayer (`AirPlayPlayer`), used only
+  while sending to an AirPlay device**: never a `PlayerEngine` case, never
+  in the engine picker. `PlaybackModel` hands over to it when a device takes
+  the picture and back when it is let go of; it plays the server's converted
+  version (`RemoteConnection.airPlayStreamURL`), since the TV fetches it
+  itself. Not on the Apple TV. `POTLUCK_AIRPLAY='Living Room TV'` (and
+  `POTLUCK_AIRPLAY_AT=15:40`) pretends a device in a debug build; never cast
+  to a real receiver on the network without asking its owner.
+  docs/player-engines.md, "AirPlay".
 - **The app asks `Engine.available` for the engines it has**, never
   `PlayerEngine.available`: the first look at it is what installs VLC.
 - **The linker setting `mpvFirst` in `Packages/PlayerKit/Package.swift`
