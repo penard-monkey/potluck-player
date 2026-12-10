@@ -1,0 +1,244 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Takes the App Store screenshots: iPhone 6.9" and iPad 13" from simulators,
+# and the Mac from an ad-hoc debug build, all signed in to the dev servers
+# and driven by launch requests (AGENTS.md, "Driving the app from a
+# terminal"). docs/app-store.md, "Screenshots", says which sizes App Store
+# Connect takes and which screens to show.
+#
+#     scripts/app-store-screenshots <folder> [iphone] [ipad] [mac]
+#
+# With no device named, it takes all three. Pictures go to
+# <folder>/<device>/NN-<screen>.png.
+#
+# - The simulators are made for the run and deleted after it (set
+#   SCREENSHOT_KEEP=1 to keep them), so no one else's simulator and no
+#   Keychain with real logins is touched. Their status bar shows 9:41, full
+#   battery and full Wi-Fi.
+# - The Mac build is checked to be ad-hoc signed before it is started with
+#   the dev servers' logins, and keeps its files in a new folder.
+# - The Mac pictures are drawn by the app itself (POTLUCK_SNAPSHOT), since a
+#   terminal usually may not record the screen: a selected sidebar row comes
+#   out solid black, and a playing film is not drawn at all, so the Mac has
+#   no player picture. SCREENSHOT_MAC=screen takes them with `screencapture`
+#   instead, for a terminal that has the Screen Recording permission. Each
+#   window is then centred on a 2880 x 1800 canvas, a size App Store Connect
+#   takes for the Mac.
+# - The dev servers must be up (dev/servers up). Their films are Blender's
+#   open movies (CC BY) plus test files; the Films grid is filtered to titles
+#   with a year, which leaves the test files out, but Home's rows still show
+#   them. For the store's pictures, point SCREENSHOT_REMOTES at the demo
+#   servers (docs/demo-server.md), which hold Blender's films only.
+#
+# Settings, from the environment:
+#   SCREENSHOT_REMOTES     host:port:name:password;… (default: both dev servers' viewer)
+#   SCREENSHOT_IPHONE      simulator device type (default: iPhone 17 Pro Max, 1320 x 2868)
+#   SCREENSHOT_IPAD        simulator device type (default: iPad Pro 13-inch (M5), 2064 x 2752)
+#   SCREENSHOT_APPEARANCE  dark or light (default: dark)
+#   SCREENSHOT_WAIT        seconds before each picture (default: 12; the first launch waits longer)
+#   SCREENSHOT_MAC         snapshot (default) or screen
+#
+# It builds the app the first time, so run it through the gate slot on a
+# shared machine:
+#     worktrees run --slot gate -- scripts/app-store-screenshots .worktrees-attachments/agent/app-store
+
+set -eu
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+[ $# -ge 1 ] || { sed -n '8,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+shift
+devices=${*:-iphone ipad mac}
+
+remotes=${SCREENSHOT_REMOTES:-127.0.0.1:8196:viewer:potluck-dev;127.0.0.1:8296:viewer:potluck-dev}
+iphone_type=${SCREENSHOT_IPHONE:-com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max}
+ipad_type=${SCREENSHOT_IPAD:-com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB}
+appearance=${SCREENSHOT_APPEARANCE:-dark}
+wait_each=${SCREENSHOT_WAIT:-12}
+mac_mode=${SCREENSHOT_MAC:-snapshot}
+derived=.build/xcode
+bundle=com.penard.potluckplayer
+
+say() { printf '%s\n' "app-store-screenshots: $*"; }
+fail() { say "$*" >&2; exit 1; }
+
+# The screens, in the order they are taken. The player goes first so that
+# the home screen has something in Continue Watching. Each line:
+#   name|seconds to wait (0: SCREENSHOT_WAIT)|launch requests, joined by spaces
+# Values may not hold spaces.
+screens() {
+    cat <<'EOF'
+04-player|20|POTLUCK_OPEN=Tears POTLUCK_AUTOPLAY=1 POTLUCK_START=330
+01-home|0|
+02-film|0|POTLUCK_OPEN=Big
+03-films|0|POTLUCK_TAB=films POTLUCK_FILTERS={"years":{"lower":1900}}
+05-genre|0|POTLUCK_BROWSE=genre:Animation
+06-servers|0|POTLUCK_SCREEN=servers
+EOF
+}
+
+# Favourites for the home screen's row, on every launch (adding one twice
+# changes nothing).
+common="POTLUCK_FAVOURITE=Big;Elephants"
+
+check_servers() {
+    old_ifs=$IFS; IFS=';'
+    for remote in $remotes; do
+        host=${remote%%:*}; rest=${remote#*:}; port=${rest%%:*}
+        curl -sf -m 5 "http://$host:$port/System/Info/Public" >/dev/null \
+            || fail "no server answers at $host:$port; start the dev servers with dev/servers up"
+    done
+    IFS=$old_ifs
+}
+
+build() {
+    [ -d PotluckPlayer.xcodeproj ] || xcodegen generate
+    say "building for $1"
+    case $1 in
+        simulator)
+            xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+                -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" -quiet build ;;
+        mac)
+            # Ad-hoc, with no entitlements: no Keychain, no iCloud, no sandbox.
+            xcodebuild -project PotluckPlayer.xcodeproj -scheme PotluckPlayer \
+                -destination 'platform=macOS' -derivedDataPath "$derived" -quiet \
+                CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build ;;
+    esac
+}
+
+# Fits a picture onto a canvas of the given size, centred, scaling it down
+# first if it is larger.
+fit() { # file width height
+    w=$(sips -g pixelWidth "$1" | awk '/pixelWidth/ {print $2}')
+    h=$(sips -g pixelHeight "$1" | awk '/pixelHeight/ {print $2}')
+    if [ "$w" -gt "$2" ] || [ "$h" -gt "$3" ]; then
+        # The largest scale at which the whole picture fits.
+        size=$(awk -v w="$w" -v h="$h" -v W="$2" -v H="$3" 'BEGIN {
+            s = W / w; if (H / h < s) s = H / h; printf "%d %d", h * s, w * s }')
+        # shellcheck disable=SC2086
+        sips -z $size "$1" >/dev/null
+    fi
+    sips --padToHeightWidth "$3" "$2" --padColor 1C1C1E "$1" >/dev/null 2>&1
+}
+
+size_of() {
+    printf '%sx%s' "$(sips -g pixelWidth "$1" | awk '/pixelWidth/ {print $2}')" \
+        "$(sips -g pixelHeight "$1" | awk '/pixelHeight/ {print $2}')"
+}
+
+shoot_simulator() { # iphone|ipad device-type
+    kind=$1
+    runtime=$(xcrun simctl list runtimes -j | python3 -c '
+import json, sys
+ios = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
+print(ios[-1]["identifier"] if ios else "")')
+    [ -n "$runtime" ] || fail "no iOS simulator runtime; xcodebuild -downloadPlatform iOS installs one"
+    app="$derived/Build/Products/Debug-iphonesimulator/Potluck Player.app"
+    [ -d "$app" ] || build simulator
+
+    udid=$(xcrun simctl create "Potluck Screenshots ($kind)" "$2" "$runtime") \
+        || fail "cannot make a simulator of type $2 (xcrun simctl list devicetypes lists them)"
+    # shellcheck disable=SC2064
+    trap "[ -n \"\${SCREENSHOT_KEEP:-}\" ] || { xcrun simctl shutdown $udid 2>/dev/null; xcrun simctl delete $udid; }" EXIT
+    say "$kind: simulator $udid"
+    xcrun simctl boot "$udid"
+    xcrun simctl bootstatus "$udid" -b >/dev/null
+    xcrun simctl ui "$udid" appearance "$appearance"
+    xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMode active \
+        --wifiBars 3 --cellularMode active --cellularBars 4 --operatorName '' \
+        --batteryState charged --batteryLevel 100
+    xcrun simctl install "$udid" "$app"
+    mkdir -p "$out/$kind"
+
+    first=1
+    screens | while IFS='|' read -r name seconds requests; do
+        [ "$seconds" = 0 ] && seconds=$wait_each
+        [ $first = 1 ] && seconds=$((seconds + 15)) && first=0
+        xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+        # simctl hands the app every variable named SIMCTL_CHILD_.
+        (
+            export SIMCTL_CHILD_POTLUCK_REMOTES="$remotes"
+            for pair in $common $requests; do export "SIMCTL_CHILD_$pair"; done
+            xcrun simctl launch "$udid" "$bundle" >/dev/null
+        )
+        sleep "$seconds"
+        xcrun simctl io "$udid" screenshot --type=png "$out/$kind/$name.png" >/dev/null 2>&1
+        say "$kind: $name.png ($(size_of "$out/$kind/$name.png"))"
+    done
+    xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+}
+
+mac_window_id() { # pid
+    swift - "$1" <<'EOF' 2>/dev/null
+import CoreGraphics
+import Foundation
+let pid = Int32(CommandLine.arguments[1])!
+let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+if let window = windows.first(where: { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }) {
+    print(window[kCGWindowNumber as String] as! Int)
+}
+EOF
+}
+
+shoot_mac() {
+    app="$root/$derived/Build/Products/Debug/Potluck Player.app"
+    [ -d "$app" ] || build mac
+    # Only an ad-hoc build may sign in to servers from here: a team-signed
+    # one would save the logins in the person's iCloud Keychain.
+    codesign -dv "$app" 2>&1 | grep -q '^Signature=adhoc' \
+        || fail "$app is not ad-hoc signed; remove it and run again, and it is built ad-hoc"
+    codesign -dv "$app" 2>&1 | grep -q '^TeamIdentifier=not set' \
+        || fail "$app carries a team identifier; remove it and run again"
+    data=$(mktemp -d "${TMPDIR:-/tmp}/potluck-screenshots.XXXXXX")
+    mkdir -p "$out/mac"
+
+    first=1
+    screens | while IFS='|' read -r name seconds requests; do
+        case $name in *player*) say "mac: $name skipped (the film is not drawn in the app's own picture)"; continue ;; esac
+        [ "$seconds" = 0 ] && seconds=$wait_each
+        [ $first = 1 ] && seconds=$((seconds + 15)) && first=0
+        shot="$out/mac/$name.png"
+        rm -f "$shot"
+        set -- --env "POTLUCK_DATA_DIR=$data" --env "POTLUCK_REMOTES=$remotes"
+        for pair in $common $requests; do set -- "$@" --env "$pair"; done
+        if [ "$mac_mode" = snapshot ]; then
+            set -- "$@" --env "POTLUCK_SNAPSHOT=$shot" --env "POTLUCK_SNAPSHOT_DELAY=$seconds"
+        fi
+        open -n "$@" "$app" --args -ApplePersistenceIgnoreState YES
+        sleep 2
+        pid=$(pgrep -n -f "$app/Contents/MacOS/") || fail "the Mac app did not start"
+        sleep "$seconds"
+        if [ "$mac_mode" = screen ]; then
+            window=$(mac_window_id "$pid")
+            [ -n "$window" ] || fail "no window of the app on screen"
+            screencapture -x -o -l "$window" "$shot" \
+                || fail "screencapture failed: give the terminal Screen Recording permission, or use SCREENSHOT_MAC=snapshot"
+        else
+            for _ in 1 2 3 4 5; do [ -f "$shot" ] && break; sleep 1; done
+        fi
+        kill "$pid" 2>/dev/null || true
+        sleep 1
+        [ -f "$shot" ] || { say "mac: no picture for $name"; continue; }
+        fit "$shot" 2880 1800
+        say "mac: $name.png ($(size_of "$shot"))"
+    done
+    rm -rf "$data"
+}
+
+check_servers
+for device in $devices; do
+    case $device in
+        iphone) ( shoot_simulator iphone "$iphone_type" ) ;;
+        ipad) ( shoot_simulator ipad "$ipad_type" ) ;;
+        mac) shoot_mac ;;
+        *) fail "unknown device $device (iphone, ipad or mac)" ;;
+    esac
+done
+say "done: $out"

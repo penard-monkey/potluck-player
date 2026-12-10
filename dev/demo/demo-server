@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+"""The public demo servers App Review signs in to. See docs/demo-server.md.
+
+    dev/demo/demo-server media <folder>      download the open films into <folder>/a and <folder>/b
+    dev/demo/demo-server setup <url> [...]   first-run setup and the review account, on each server
+    dev/demo/demo-server check <url> [...]   what the review account can and cannot do
+
+Runs on the machine that hosts the servers, against their own addresses
+(http://127.0.0.1:8601 and :8602 in dev/demo/docker-compose.yml). Passwords
+are asked for, or read from DEMO_ADMIN_PASSWORD and DEMO_REVIEW_PASSWORD;
+none is written anywhere. Python standard library only, plus curl and unzip
+for `media`.
+"""
+
+import argparse
+import getpass
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ADMIN = os.environ.get("DEMO_ADMIN", "admin")
+REVIEW = os.environ.get("DEMO_REVIEW", "review")
+AUTH = 'MediaBrowser Client="potluck-demo-setup", Device="script", DeviceId="potluck-demo-setup", Version="1"'
+
+# The review account's limits. A bitrate cap keeps one reviewer from using
+# the whole uplink; the films are 1080p or less, so 20 Mbit/s plays them.
+BITRATE_LIMIT = int(os.environ.get("DEMO_BITRATE_LIMIT", str(20_000_000)))
+MAX_SESSIONS = int(os.environ.get("DEMO_MAX_SESSIONS", "3"))
+LOCKOUT_AFTER = int(os.environ.get("DEMO_LOCKOUT_AFTER", "10"))
+# Caddy's fixed address on the Compose network (dev/demo/docker-compose.yml).
+CADDY_ADDRESS = os.environ.get("DEMO_CADDY_ADDRESS", "172.30.86.2")
+
+BLENDER = "https://download.blender.org"
+
+# Blender Studio's open films, all under Creative Commons Attribution. The
+# folder names carry TMDB IDs so both servers identify a film the same way
+# and the app merges the copies. Big Buck Bunny and Sintel are on both
+# servers, at different sizes, so merging and choosing a copy show.
+# A zip holds one film; the largest file in it is kept. About 2.4 GB in all.
+# (folder, file name, url)
+FILMS = {
+    "a": [
+        ("Big Buck Bunny (2008) [tmdbid-10378]", "Big Buck Bunny (2008) - 720p.mov",
+         f"{BLENDER}/peach/bigbuckbunny_movies/big_buck_bunny_720p_h264.mov.zip"),
+        ("Sintel (2010) [tmdbid-45745]", "Sintel (2010) - 720p.mkv",
+         f"{BLENDER}/durian/movies/Sintel.2010.720p.mkv.zip"),
+        ("Tears of Steel (2012) [tmdbid-133701]", "Tears of Steel (2012) - 720p.mov",
+         f"{BLENDER}/demo/movies/ToS/tears_of_steel_720p.mov"),
+    ],
+    "b": [
+        ("Big Buck Bunny (2008) [tmdbid-10378]", "Big Buck Bunny (2008) - 360p.m4v",
+         f"{BLENDER}/peach/bigbuckbunny_movies/BigBuckBunny_640x360.m4v.zip"),
+        ("Sintel (2010) [tmdbid-45745]", "Sintel (2010) - 1080p.mkv",
+         f"{BLENDER}/durian/movies/Sintel.2010.1080p.mkv"),
+        ("Elephants Dream (2006) [tmdbid-9761]", "Elephants Dream (2006) - 480p.mov",
+         f"{BLENDER}/ED/elephantsdream-480-h264-st-aac.mov"),
+    ],
+}
+
+# An openly licensed series, if docs/demo-server.md names one with working
+# addresses: (show folder, season, episode, file name, url). Left empty
+# until then; the app is fully shown with films alone.
+SHOW = []
+
+
+def say(message):
+    print(message, flush=True)
+
+
+def fail(message):
+    sys.exit(f"demo-server: {message}")
+
+
+def password(variable, prompt):
+    value = os.environ.get(variable) or getpass.getpass(prompt)
+    if len(value) < 16:
+        fail(f"{prompt.strip(': ')} must have 16 characters or more")
+    return value
+
+
+# --- media -----------------------------------------------------------------
+
+
+def cmd_media(args):
+    for tool in ("curl", "unzip"):
+        if shutil.which(tool) is None:
+            fail(f"{tool} is needed")
+    root = Path(args.folder).expanduser().resolve()
+    downloads = root / "downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    for server, films in FILMS.items():
+        for folder, name, url in films:
+            target = root / server / "films" / folder / name
+            if target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            download = downloads / url.rsplit("/", 1)[1]
+            if not download.exists():
+                say(f"downloading {url}")
+                subprocess.run(["curl", "-fL", "--retry", "3", "-o", f"{download}.part", url], check=True)
+                os.replace(f"{download}.part", download)
+            if url.endswith(".zip"):
+                unpacked = downloads / (download.name + ".d")
+                subprocess.run(["unzip", "-o", "-j", "-q", str(download), "-d", str(unpacked)], check=True)
+                largest = max(unpacked.iterdir(), key=lambda path: path.stat().st_size)
+                shutil.copyfile(largest, target)
+            else:
+                shutil.copyfile(download, target)
+            say(f"{server}: {folder}/{name}")
+    for show, season, episode, name, url in SHOW:
+        target = root / "a" / "shows" / show / f"Season {season:02d}" / name
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["curl", "-fL", "--retry", "3", "-o", str(target), url], check=True)
+    for server in FILMS:
+        (root / server / "shows").mkdir(parents=True, exist_ok=True)
+    say(f"done: {root}/a and {root}/b, to mount read-only as each server's /media")
+
+
+# --- the servers -----------------------------------------------------------
+
+
+def api(url, method, path, body=None, token=None, timeout=20):
+    headers = {"Authorization": AUTH + (f', Token="{token}"' if token else "")}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url.rstrip("/") + path, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        raw = response.read()
+    return json.loads(raw) if raw else None
+
+
+def sign_in(url, name, secret):
+    return api(url, "POST", "/Users/AuthenticateByName", {"Username": name, "Pw": secret})["AccessToken"]
+
+
+def set_up(url, admin_password, review_password):
+    info = api(url, "GET", "/System/Info/Public")
+    if not info.get("StartupWizardCompleted"):
+        say(f"{url}: first-time setup")
+        api(url, "POST", "/Startup/Configuration",
+            {"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"})
+        api(url, "GET", "/Startup/User")
+        api(url, "POST", "/Startup/User", {"Name": ADMIN, "Password": admin_password})
+        # Remote access stays on: Caddy reaches the server over Docker's
+        # network, which Jellyfin counts as remote.
+        api(url, "POST", "/Startup/RemoteAccess", {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False})
+        api(url, "POST", "/Startup/Complete")
+    token = sign_in(url, ADMIN, admin_password)
+
+    libraries = {folder["Name"] for folder in api(url, "GET", "/Library/VirtualFolders", token=token)}
+    for name, kind, path in (("Films", "movies", "/media/films"), ("Shows", "tvshows", "/media/shows")):
+        if name not in libraries:
+            query = urllib.parse.urlencode({"name": name, "collectionType": kind, "refreshLibrary": "true"})
+            api(url, "POST", f"/Library/VirtualFolders?{query}",
+                {"LibraryOptions": {"PathInfos": [{"Path": path}]}}, token=token)
+
+    # Server-wide: Quick Connect on, a bitrate cap for everyone outside the
+    # local network, and Caddy trusted as the proxy so a lockout counts the
+    # reviewer's address, not Caddy's.
+    config = api(url, "GET", "/System/Configuration", token=token)
+    config["QuickConnectAvailable"] = True
+    config["RemoteClientBitrateLimit"] = BITRATE_LIMIT
+    api(url, "POST", "/System/Configuration", config, token=token)
+    network = api(url, "GET", "/System/Configuration/network", token=token)
+    network["KnownProxies"] = sorted(set(network.get("KnownProxies") or []) | {CADDY_ADDRESS})
+    api(url, "POST", "/System/Configuration/network", network, token=token)
+    encoding = api(url, "GET", "/System/Configuration/encoding", token=token)
+    encoding["EnableThrottling"] = True          # convert only a little ahead of the player
+    encoding["EnableSegmentDeletion"] = True     # and do not keep what was played
+    encoding["EncodingThreadCount"] = int(os.environ.get("DEMO_ENCODING_THREADS", "2"))
+    api(url, "POST", "/System/Configuration/encoding", encoding, token=token)
+
+    users = {user["Name"]: user for user in api(url, "GET", "/Users", token=token)}
+    if REVIEW not in users:
+        users[REVIEW] = api(url, "POST", "/Users/New", {"Name": REVIEW, "Password": review_password}, token=token)
+    else:
+        # A new password between reviews: the same command again.
+        api(url, "POST", f"/Users/{users[REVIEW]['Id']}/Password",
+            {"NewPw": review_password, "ResetPassword": False}, token=token)
+    review = users[REVIEW]
+    policy = api(url, "GET", f"/Users/{review['Id']}", token=token)["Policy"]
+    policy.update({
+        # Watch, and nothing else.
+        "IsAdministrator": False,
+        "IsHidden": True,
+        "IsDisabled": False,
+        "EnableMediaPlayback": True,
+        "EnableAllFolders": True,
+        "EnableRemoteAccess": True,
+        # The app plays the file first and the server's converted version if
+        # that fails, so conversion stays on, within the limits above.
+        "EnableVideoPlaybackTranscoding": True,
+        "EnableAudioPlaybackTranscoding": True,
+        "EnablePlaybackRemuxing": True,
+        "RemoteClientBitrateLimit": BITRATE_LIMIT,
+        "MaxActiveSessions": MAX_SESSIONS,
+        "LoginAttemptsBeforeLockout": LOCKOUT_AFTER,
+        # Not to administer, delete, download, share or change anything.
+        "EnableContentDeletion": False,
+        "EnableContentDeletionFromFolders": [],
+        "EnableContentDownloading": False,
+        "EnableSyncTranscoding": False,
+        "EnableMediaConversion": False,
+        "EnableCollectionManagement": False,
+        "EnableSubtitleManagement": False,
+        "EnableLyricManagement": False,
+        "EnablePublicSharing": False,
+        "EnableLiveTvAccess": False,
+        "EnableLiveTvManagement": False,
+        "EnableRemoteControlOfOtherUsers": False,
+        "EnableSharedDeviceControl": False,
+        "EnableUserPreferenceAccess": False,
+        "SyncPlayAccess": "None",
+    })
+    api(url, "POST", f"/Users/{review['Id']}/Policy", policy, token=token)
+    api(url, "POST", "/Sessions/Logout", token=token)
+    say(f"{url}: ready ({info.get('ServerName')}, Jellyfin {info.get('Version')}); review account '{REVIEW}'")
+
+
+def cmd_setup(args):
+    admin_password = password("DEMO_ADMIN_PASSWORD", "Administrator's password: ")
+    review_password = password("DEMO_REVIEW_PASSWORD", "Review account's password: ")
+    for url in args.urls:
+        try:
+            set_up(url, admin_password, review_password)
+        except urllib.error.HTTPError as error:
+            fail(f"{url}: {error.code} {error.reason} for {error.url}")
+        except OSError as error:
+            fail(f"{url}: does not answer ({error})")
+
+
+def cmd_check(args):
+    review_password = password("DEMO_REVIEW_PASSWORD", "Review account's password: ")
+    for url in args.urls:
+        token = sign_in(url, REVIEW, review_password)
+        me = api(url, "GET", "/Users/Me", token=token)
+        policy = me["Policy"]
+        query = urllib.parse.urlencode({"Recursive": "true", "IncludeItemTypes": "Movie,Series"})
+        items = api(url, "GET", f"/Users/{me['Id']}/Items?{query}", token=token)["Items"]
+        say(f"{url}: {len(items)} titles: {', '.join(sorted(item['Name'] for item in items))}")
+        for key in ("IsAdministrator", "EnableContentDeletion", "EnableContentDownloading",
+                    "EnableLiveTvAccess", "EnablePublicSharing", "EnableUserPreferenceAccess"):
+            say(f"  {key}: {policy.get(key)}")
+        say(f"  bitrate limit: {policy.get('RemoteClientBitrateLimit')}, sessions: {policy.get('MaxActiveSessions')}, "
+            f"lockout after: {policy.get('LoginAttemptsBeforeLockout')}")
+        try:
+            api(url, "GET", "/System/Configuration", token=token)
+            say("  WARNING: the review account can read the server's configuration")
+        except urllib.error.HTTPError as error:
+            say(f"  server configuration: refused ({error.code}), as it should be")
+        api(url, "POST", "/Sessions/Logout", token=token)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    media = commands.add_parser("media", help="download the open films")
+    media.add_argument("folder")
+    media.set_defaults(run=cmd_media)
+    for name, run, text in (("setup", cmd_setup, "set up the servers and the review account"),
+                            ("check", cmd_check, "sign in as the review account and show what it may do")):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("urls", nargs="+", metavar="url")
+        command.set_defaults(run=run)
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

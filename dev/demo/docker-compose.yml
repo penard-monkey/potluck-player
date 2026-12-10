@@ -1,0 +1,75 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# The public demo for App Review: two stock Jellyfin servers behind Caddy.
+# docs/demo-server.md has the whole setup. Copy this folder to the host,
+# copy .env.example to .env and fill it in, then:
+#
+#     docker compose up -d --build
+#
+# Only Caddy is reachable from outside (ports 80 and 443). The two servers
+# are also published on the host's loopback (8601, 8602), for
+# dev/demo/demo-server and an SSH tunnel; never open those ports.
+
+name: potluck-demo
+
+services:
+  caddy:
+    build: .                       # Caddy with the rate-limit module: see Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"              # HTTP/3
+    environment:
+      DEMO_HOST: ${DEMO_HOST}
+      DEMO_HOST_2: ${DEMO_HOST_2}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data           # certificates
+      - caddy-config:/config
+    networks:
+      demo:
+        ipv4_address: 172.30.86.2  # Jellyfin's KnownProxies (demo-server setup)
+
+  a:
+    image: jellyfin/jellyfin:${JELLYFIN_TAG}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8601:8096"
+    volumes:
+      - ${DEMO_HOME}/state/a/config:/config
+      - ${DEMO_HOME}/state/a/cache:/cache
+      - ${DEMO_HOME}/media/a:/media:ro
+    networks: [demo]
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 2g }
+
+  b:
+    image: jellyfin/jellyfin:${JELLYFIN_TAG}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8602:8096"
+    volumes:
+      - ${DEMO_HOME}/state/b/config:/config
+      - ${DEMO_HOME}/state/b/cache:/cache
+      - ${DEMO_HOME}/media/b:/media:ro
+    networks: [demo]
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 2g }
+
+networks:
+  demo:
+    ipam:
+      config:
+        - subnet: 172.30.86.0/24
+
+volumes:
+  caddy-data:
+  caddy-config:

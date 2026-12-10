@@ -1,0 +1,82 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Caddy in front of the two demo servers. docs/demo-server.md explains each
+# part. The names come from .env (DEMO_HOST, DEMO_HOST_2); Caddy gets their
+# certificates from Let's Encrypt by itself, which needs ports 80 and 443
+# open and both names pointing at this host with DNS only (not proxied).
+#
+# TLS: Caddy 2.10 and later offer the hybrid post-quantum group
+# X25519MLKEM768 first by default, then X25519 and P-256, so nothing is set
+# here. iOS 26 and macOS 26 ask for it by themselves.
+{
+	email {$ACME_EMAIL}
+	# The rate_limit directive comes from the module built in by the
+	# Dockerfile. It runs before anything else.
+	order rate_limit first
+}
+
+(demo) {
+	# Every request per client address, and sign-in attempts on their own:
+	# a catalog fetch and posters are a few hundred requests; ten sign-ins a
+	# minute is more than any person types.
+	rate_limit {
+		zone requests {
+			key {remote_host}
+			events 600
+			window 1m
+		}
+		zone sign_in {
+			match {
+				path_regexp (?i)^/Users/(AuthenticateByName|AuthenticateWithQuickConnect)$
+			}
+			key {remote_host}
+			events 10
+			window 1m
+		}
+	}
+
+	# No crawler has anything to read here, AI or not.
+	@robots path /robots.txt
+	respond @robots "User-agent: *
+Disallow: /
+" 200
+
+	# Known AI crawlers and scrapers that ignore robots.txt: refused outright.
+	@ai_crawlers header_regexp User-Agent (?i)(GPTBot|ChatGPT|OAI-SearchBot|ClaudeBot|Claude-Web|anthropic-ai|CCBot|Bytespider|PerplexityBot|Amazonbot|meta-externalagent|Google-Extended|GoogleOther|cohere|Diffbot|img2dataset|Scrapy|DeepSeekBot|YouBot|Timpibot|ImagesiftBot)
+	respond @ai_crawlers 403
+
+	# Jellyfin's web pages, its dashboard among them, are not offered to the
+	# internet: the app only uses the API. The administrator reaches the
+	# dashboard through an SSH tunnel to 127.0.0.1:8601 or :8602.
+	@web path /web /web/*
+	respond @web 404
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Robots-Tag "noindex, nofollow, noai, noimageai"
+		-Server
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 50MiB
+			roll_keep 5
+		}
+	}
+}
+
+{$DEMO_HOST} {
+	import demo
+	reverse_proxy a:8096
+}
+
+{$DEMO_HOST_2} {
+	import demo
+	reverse_proxy b:8096
+}
