@@ -253,6 +253,10 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   Servers a and b have no shows: use the servers on the virtual machine,
   through `dev/vm-servers tunnel`, and keep their titles out of the
   repository.
+- `POTLUCK_RATE=1.5`, `POTLUCK_SLEEP=<minutes>|end` and `POTLUCK_CHAPTER=3`
+  set the speed, the sleep timer and a chapter once playback starts. The
+  languages setting goes in as launch arguments: `-preferredLanguages es,en
+  -subtitleMode always` (`off`, `forcedOnly`, `foreignAudio`, `always`).
 - `POTLUCK_SCREEN=about` opens About & Licences, and `=servers` the servers
   screen; `=addresses` the addresses of the first server that has several
   (sign in to server a at `127.0.0.1` and at `localhost` for two).
@@ -551,6 +555,46 @@ ID and the account's (`RemoteID`), never an address.
   only.
 - The log names the kind of network a server is reached on, never the
   address it switched to.
+
+## Chapters, speed, sleep timer and languages
+
+The player has the stream's chapters, its sound and subtitle tracks, the
+speed and a sleep timer, on every platform: menus in the top bar on the
+Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
+
+- **Through the `Player` protocol only**: `audioTracks`, `chapters`,
+  `rate`, the track's `language` and `isForced`, and the event
+  `tracksLoaded`, sent once a stream has opened. Each has a default in
+  `extension Player`, so an engine that cannot do it still conforms and
+  the screens leave the choice out.
+- **Chapters are the file's own**, as the engine reads them, not the
+  server's list: Jellyfin reads the same ones from the file, there is no
+  extra request, and they follow the copy that is playing after a server
+  stops. No chapter pictures.
+- **The person's languages and when subtitles show** are a setting in the
+  servers screen (`PlaybackSettings`, kept on the device in
+  `UserDefaults`). Until changed, the languages are the device's own, and
+  subtitles show "when the sound is in none of my languages".
+  `TrackPreferences.choose` (PlayerKit, tested with `swift test`) picks the
+  tracks when `tracksLoaded` arrives. Two rules to keep: sound with no
+  language said counts as the person's, and a forced track only goes with
+  sound in its own language.
+- **What the person picks by hand while watching wins for the rest of the
+  sitting**, by language: on another copy after a server stops and in the
+  next episode (`PlaybackModel.Carryover`). So do the speed and a sleep
+  timer on time. Nothing of it is remembered once the player closes.
+- **The sleep timer** counts on the clock. When it runs out it pauses,
+  saves the place and lets the screen sleep; "end of this episode" closes
+  the player instead of starting the next one.
+- **VLCKit pauses at the end of a stream** instead of saying it ended
+  ("play and pause"). `VLCPlayer` takes a pause the app did not ask for as
+  the end; `EngineTrackTests` plays a four-second file with two sound
+  tracks, two subtitle tracks and two chapters to its end on both engines.
+- **VLC names languages** ("English") where mpv gives codes;
+  `TrackLanguage.code` makes both a two-letter code.
+- The dev film "Potluck Awkward - Languages and Chapters" (server a) has
+  three sound tracks, full and forced subtitles and six chapters, each
+  caption naming its track and its time.
 
 ## Plain http
 
