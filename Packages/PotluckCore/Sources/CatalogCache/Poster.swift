@@ -11,28 +11,29 @@ extension MovieCopy {
     /// The address of this copy's poster on the remote that holds it, or nil
     /// when the server has no poster for it. `remote` must be the copy's own
     /// remote. A Jellyfin server hands out images without a token, so the
-    /// address carries none.
-    public func posterURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+    /// address carries none. `address` is the one of the remote's addresses
+    /// to use, by default its first.
+    public func posterURL(on remote: Remote, at address: RemoteAddress? = nil, maxHeight: Int? = nil) -> URL? {
         guard remote.id == remoteID else { return nil }
-        return remote.imageURL(itemID: itemID, tag: posterTag, maxHeight: maxHeight)
+        return remote.imageURL(at: address, itemID: itemID, tag: posterTag, maxHeight: maxHeight)
     }
 }
 
 extension ShowCopy {
     /// The address of the show's poster on the remote that holds this copy,
     /// under the same conditions as a film's.
-    public func posterURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+    public func posterURL(on remote: Remote, at address: RemoteAddress? = nil, maxHeight: Int? = nil) -> URL? {
         guard remote.id == remoteID else { return nil }
-        return remote.imageURL(itemID: itemID, tag: posterTag, maxHeight: maxHeight)
+        return remote.imageURL(at: address, itemID: itemID, tag: posterTag, maxHeight: maxHeight)
     }
 }
 
 extension EpisodeCopy {
     /// The address of the episode's still image on the remote that holds
     /// this file, under the same conditions as a film's poster.
-    public func imageURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+    public func imageURL(on remote: Remote, at address: RemoteAddress? = nil, maxHeight: Int? = nil) -> URL? {
         guard remote.id == remoteID else { return nil }
-        return remote.imageURL(itemID: itemID, tag: imageTag, maxHeight: maxHeight)
+        return remote.imageURL(at: address, itemID: itemID, tag: imageTag, maxHeight: maxHeight)
     }
 }
 
@@ -53,8 +54,8 @@ extension Remote {
     }
 
     /// The address of an item's main image, or nil when it has none.
-    fileprivate func imageURL(itemID: String, tag: String?, maxHeight: Int?) -> URL? {
-        guard let tag, let base = address.url else { return nil }
+    fileprivate func imageURL(at address: RemoteAddress?, itemID: String, tag: String?, maxHeight: Int?) -> URL? {
+        guard let tag, let base = (address ?? firstAddress).url else { return nil }
         var components = URLComponents(
             url: base.appending(path: "Items/\(itemID)/Images/Primary"), resolvingAgainstBaseURL: false
         )

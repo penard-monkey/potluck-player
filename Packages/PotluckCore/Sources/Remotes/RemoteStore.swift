@@ -14,8 +14,13 @@ public actor RemoteStore {
     private let credentials: any CredentialStore
     private let identity: ClientIdentity
     private var saved: [RemoteID: Credential] = [:]
-    private var connections: [RemoteID: RemoteConnection] = [:]
+    /// Connections by remote, then by address.
+    private var connections: [RemoteID: [RemoteAddress: RemoteConnection]] = [:]
+    /// The address each remote is used at, as the health checks chose it.
+    /// A remote missing here is used at its first address.
+    private var inUse: [RemoteID: RemoteAddress] = [:]
     private let changes = Broadcast<[Remote]>()
+    private let addressChanges = Broadcast<[RemoteID: RemoteAddress]>()
 
     public init(credentials: any CredentialStore, identity: ClientIdentity = .current) {
         self.credentials = credentials
@@ -48,14 +53,21 @@ public actor RemoteStore {
         for (id, credential) in before where saved[id] != credential {
             connections[id] = nil
         }
-        if saved != before { changes.send(remotes) }
+        if saved != before {
+            changes.send(remotes)
+            forgetAddressesNoLongerSaved()
+        }
     }
+
+    // MARK: Signing in and out
 
     /// Signs in to a server and saves the login.
     ///
-    /// Signing in again with the same account on the same server replaces
-    /// that remote's token and address, which is how a remote that needs
-    /// sign-in is repaired.
+    /// A remote is the account on the server, whatever the address. Signing
+    /// in again with the same account on the same server, at any address,
+    /// replaces that remote's token, which is how a remote that needs sign-in
+    /// is repaired; an address it did not have is added to it. Signing in at
+    /// an address where another server answers makes another remote.
     @discardableResult
     public func signIn(
         host: String,
@@ -65,23 +77,28 @@ public actor RemoteStore {
         timeout: Duration = RemoteConnection.defaultTimeout
     ) async throws -> Remote {
         let address = RemoteAddress(host: host, port: port)
-        // Keep the device ID when this looks like a sign-in to a remote the
-        // profile already has, so the server sees the same device.
-        let existing = saved.values.first {
-            $0.remote.address == address && $0.remote.username.caseInsensitiveCompare(username) == .orderedSame
+        // Keep the device ID of a remote the profile already has with this
+        // account, so the server sees the same device and replaces its token.
+        var deviceIDs: [String: String] = [:]
+        for credential in saved.values
+        where credential.remote.username.caseInsensitiveCompare(username) == .orderedSame {
+            deviceIDs[credential.remote.serverID] = credential.remote.deviceID
         }
-        let credential = try await RemoteConnection.signIn(
+        var credential = try await RemoteConnection.signIn(
             address: address,
             username: username,
             password: password,
             identity: identity,
-            deviceID: existing?.remote.deviceID ?? UUID().uuidString,
+            deviceIDs: deviceIDs,
             timeout: timeout
         )
-        try credentials.save(credential)
-        saved[credential.remote.id] = credential
-        connections[credential.remote.id] = nil
-        changes.send(remotes)
+        if var remote = saved[credential.remote.id]?.remote {
+            remote.add(address)
+            remote.serverName = credential.remote.serverName
+            remote.username = credential.remote.username
+            credential.remote = remote
+        }
+        try save(credential)
         return credential.remote
     }
 
@@ -95,15 +112,111 @@ public actor RemoteStore {
         saved[id] = nil
         connections[id] = nil
         changes.send(remotes)
+        forgetAddressesNoLongerSaved()
         try? await connection?.signOut(timeout: .seconds(5))
     }
 
-    /// A connection to a remote, using its saved token.
+    // MARK: Addresses
+
+    /// Adds an address to a remote, once the server there has answered as
+    /// the remote's own server. The token is the server's, not the address's,
+    /// so no sign-in is needed.
+    ///
+    /// Throws `RemoteError.differentServer` when another server answers.
+    @discardableResult
+    public func addAddress(
+        host: String,
+        port: Int,
+        to id: RemoteID,
+        timeout: Duration = RemoteConnection.defaultTimeout
+    ) async throws -> Remote {
+        guard saved[id] != nil else { throw RemoteError.unknownRemote }
+        let address = RemoteAddress(host: host, port: port)
+        let server = try await RemoteConnection.serverInfo(at: address, identity: identity, timeout: timeout)
+        // The remote may have gone or changed while the server was asked.
+        guard var credential = saved[id] else { throw RemoteError.unknownRemote }
+        guard server.Id == credential.remote.serverID else {
+            throw RemoteError.differentServer(name: server.ServerName ?? address.description)
+        }
+        guard credential.remote.add(address) else { return credential.remote }
+        try save(credential)
+        return credential.remote
+    }
+
+    /// Removes one of a remote's addresses. Throws `RemoteError.lastAddress`
+    /// for its only one.
+    public func removeAddress(_ address: RemoteAddress, from id: RemoteID) throws {
+        guard var credential = saved[id] else { throw RemoteError.unknownRemote }
+        guard credential.remote.addresses.contains(address) else { return }
+        guard credential.remote.remove(address) else { throw RemoteError.lastAddress }
+        try save(credential)
+    }
+
+    /// The address a remote is used at now: the one the health checks
+    /// chose, or its first before they have.
+    public func currentAddress(of id: RemoteID) -> RemoteAddress? {
+        guard let remote = saved[id]?.remote else { return nil }
+        if let address = inUse[id], remote.addresses.contains(address) { return address }
+        return remote.firstAddress
+    }
+
+    /// Every remote's address in use now.
+    public var currentAddresses: [RemoteID: RemoteAddress] {
+        Dictionary(uniqueKeysWithValues: saved.keys.compactMap { id in currentAddress(of: id).map { (id, $0) } })
+    }
+
+    /// The addresses in use now, then again each time one changes.
+    public func addressUpdates() -> AsyncStream<[RemoteID: RemoteAddress]> {
+        addressChanges.stream(startingWith: currentAddresses)
+    }
+
+    /// Uses a remote at one of its addresses from now on. The health checks
+    /// call it when another address answers better.
+    public func use(_ address: RemoteAddress, for id: RemoteID) {
+        guard let remote = saved[id]?.remote, remote.addresses.contains(address) else { return }
+        let before = currentAddress(of: id)
+        inUse[id] = address
+        if before != address { addressChanges.send(currentAddresses) }
+    }
+
+    // MARK: Connections
+
+    /// A connection to a remote at the address in use, with its saved token.
     public func connection(for id: RemoteID) throws -> RemoteConnection {
-        if let connection = connections[id] { return connection }
+        guard let address = currentAddress(of: id) else { throw RemoteError.unknownRemote }
+        return try connection(for: id, at: address)
+    }
+
+    /// A connection to a remote at one of its addresses, in use or not. The
+    /// health checks use it to try each one.
+    public func connection(for id: RemoteID, at address: RemoteAddress) throws -> RemoteConnection {
+        if let connection = connections[id]?[address] { return connection }
         guard let credential = saved[id] else { throw RemoteError.unknownRemote }
-        let connection = try RemoteConnection(credential: credential, identity: identity)
-        connections[id] = connection
+        guard credential.remote.addresses.contains(address) else { throw RemoteError.invalidAddress }
+        let connection = try RemoteConnection(credential: credential, identity: identity, address: address)
+        connections[id, default: [:]][address] = connection
         return connection
+    }
+
+    // MARK: Saving
+
+    private func save(_ credential: Credential) throws {
+        try credentials.save(credential)
+        let id = credential.remote.id
+        saved[id] = credential
+        connections[id] = nil
+        changes.send(remotes)
+        forgetAddressesNoLongerSaved()
+    }
+
+    /// Drops a chosen address that is no longer one of its remote's, so the
+    /// remote goes back to its first until the health checks choose again.
+    private func forgetAddressesNoLongerSaved() {
+        var changed = false
+        for (id, address) in inUse where saved[id]?.remote.addresses.contains(address) != true {
+            inUse[id] = nil
+            changed = true
+        }
+        if changed { addressChanges.send(currentAddresses) }
     }
 }

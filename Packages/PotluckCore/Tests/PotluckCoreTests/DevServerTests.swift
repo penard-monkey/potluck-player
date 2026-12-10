@@ -179,6 +179,108 @@ struct DevServerTests {
         for remote in remotes { try await store.signOut(remote.id) }
     }
 
+    // MARK: Several addresses
+
+    /// This Mac's own name on the local network, read at run time: it is the
+    /// person's, and never goes in the repository.
+    private static var localName: String? {
+        let name = ProcessInfo.processInfo.hostName.lowercased()
+        if name.hasSuffix(".local") { return name }
+        guard let short = name.split(separator: ".").first, !short.isEmpty, short != "localhost" else { return nil }
+        return "\(short).local"
+    }
+
+    @Test func signingInAtAnotherAddressAddsItToTheSameRemote() async throws {
+        let credentials = InMemoryCredentialStore()
+        let store = RemoteStore(credentials: credentials, identity: ClientIdentity(name: "Potluck Player Tests", deviceName: "tests"))
+        let first = try await store.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        let second = try await store.signIn(
+            host: "localhost", port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        #expect(second.id == first.id)
+        #expect(second.deviceID == first.deviceID)
+        #expect(second.addresses == [
+            RemoteAddress(host: DevServers.host, port: DevServers.portA),
+            RemoteAddress(host: "localhost", port: DevServers.portA),
+        ])
+        #expect(await store.remotes.count == 1)
+        #expect(credentials.all().first?.remote.addresses == second.addresses)
+        // The new token works at either address.
+        for address in second.addresses {
+            try await store.connection(for: second.id, at: address).checkToken(timeout: .seconds(5))
+        }
+
+        // Server b at the same host is another server: another remote.
+        try await store.signIn(host: "localhost", port: DevServers.portB, username: DevServers.viewer, password: DevServers.password)
+        #expect(await store.remotes.count == 2)
+        for remote in await store.remotes { try await store.signOut(remote.id) }
+    }
+
+    @Test func anAddressIsAddedOnlyWhenTheSameServerAnswersThere() async throws {
+        let store = RemoteStore(credentials: InMemoryCredentialStore(), identity: ClientIdentity(deviceName: "tests"))
+        let remote = try await store.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        do {
+            try await store.addAddress(host: "localhost", port: DevServers.portB, to: remote.id, timeout: .seconds(3))
+            Issue.record("server b's address should not be added to server a")
+        } catch let error as RemoteError {
+            guard case .differentServer = error else {
+                Issue.record("expected differentServer, got \(error)")
+                return
+            }
+        }
+        do {
+            try await store.addAddress(host: DevServers.host, port: 9, to: remote.id, timeout: .seconds(3))
+            Issue.record("a dead address should not be added")
+        } catch let error as RemoteError {
+            guard case .unreachable = error else {
+                Issue.record("expected unreachable, got \(error)")
+                return
+            }
+        }
+        var added = try await store.addAddress(host: "localhost", port: DevServers.portA, to: remote.id, timeout: .seconds(3))
+        if let name = Self.localName {
+            // The Mac's own name answers only once the terminal may use the
+            // local network; leave it out when it does not.
+            if let withName = try? await store.addAddress(host: name, port: DevServers.portA, to: remote.id, timeout: .seconds(3)) {
+                added = withName
+                #expect(added.addresses.count == 3)
+            }
+        }
+        #expect(added.addresses.first == RemoteAddress(host: DevServers.host, port: DevServers.portA))
+        #expect(added.addresses.contains(RemoteAddress(host: "localhost", port: DevServers.portA)))
+        try await store.signOut(remote.id)
+    }
+
+    @Test func aDeadAddressFallsBackToOneThatAnswers() async throws {
+        let credentials = InMemoryCredentialStore()
+        let signedIn = RemoteStore(credentials: credentials, identity: ClientIdentity(deviceName: "tests"))
+        let remote = try await signedIn.signIn(
+            host: DevServers.host, port: DevServers.portA, username: DevServers.viewer, password: DevServers.password
+        )
+        // A login whose first address is dead: nothing listens on port 9.
+        let dead = RemoteAddress(host: DevServers.host, port: 9)
+        let live = RemoteAddress(host: "localhost", port: DevServers.portA)
+        var credential = try #require(credentials.all().first)
+        credential.remote = try #require(Remote(
+            addresses: [dead, live], serverID: remote.serverID, serverName: remote.serverName,
+            userID: remote.userID, username: remote.username, deviceID: remote.deviceID
+        ))
+        credentials.save(credential)
+
+        let store = RemoteStore(credentials: credentials, identity: ClientIdentity(deviceName: "tests"))
+        let health = HealthMonitor(store: store, settings: .init(interval: .seconds(1), timeout: .seconds(2)))
+        #expect(await store.currentAddress(of: remote.id) == dead)
+        let snapshot = await health.checkAll()
+        #expect(snapshot[remote.id]?.isOnline == true)
+        #expect(await store.currentAddress(of: remote.id) == live)
+        #expect(try await store.connection(for: remote.id).address == live)
+        try await store.signOut(remote.id)
+    }
+
     // MARK: Catalog and merge
 
     @Test func bothServersMergeIntoOneCatalog() async throws {

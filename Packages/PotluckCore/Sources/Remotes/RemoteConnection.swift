@@ -18,13 +18,18 @@ import JellyfinAPI
 /// Every failure is thrown as a `RemoteError`.
 public final class RemoteConnection: Sendable {
     public let remote: Remote
+    /// The address this connection talks to, one of the remote's.
+    public let address: RemoteAddress
     private let client: JellyfinClient
 
     public static let defaultTimeout: Duration = .seconds(15)
 
-    public init(credential: Credential, identity: ClientIdentity) throws {
-        guard let url = credential.remote.address.url else { throw RemoteError.invalidAddress }
+    /// A connection to one of the remote's addresses, by default its first.
+    public init(credential: Credential, identity: ClientIdentity, address: RemoteAddress? = nil) throws {
+        let address = address ?? credential.remote.firstAddress
+        guard let url = address.url else { throw RemoteError.invalidAddress }
         self.remote = credential.remote
+        self.address = address
         self.client = JellyfinClient(
             configuration: .init(
                 url: url,
@@ -40,7 +45,36 @@ public final class RemoteConnection: Sendable {
 
     // MARK: Signing in and out
 
+    /// The server's own ID and name, as it reports them to anyone.
+    public struct ServerInfo: Decodable, Sendable, Hashable {
+        public let Id: String
+        public let ServerName: String?
+    }
+
+    /// Asks the server at an address who it is. Needs no token.
+    public static func serverInfo(
+        at address: RemoteAddress,
+        identity: ClientIdentity,
+        timeout: Duration = defaultTimeout
+    ) async throws -> ServerInfo {
+        guard let url = address.url else { throw RemoteError.invalidAddress }
+        let client = JellyfinClient(
+            configuration: .init(
+                url: url,
+                client: identity.name,
+                deviceName: identity.deviceName,
+                deviceID: UUID().uuidString,
+                version: identity.version
+            ),
+            sessionConfiguration: .ephemeral
+        )
+        return try await decoded(client, Paths.getPublicSystemInfo, timeout: timeout)
+    }
+
     /// Signs in with a name and password and returns the login to save.
+    ///
+    /// `deviceIDs` gives the device ID to sign in as by server ID, for a
+    /// server the profile already has; any other server gets a new one.
     ///
     /// Throws `RemoteError.unauthorized` when the server refuses them.
     public static func signIn(
@@ -48,10 +82,12 @@ public final class RemoteConnection: Sendable {
         username: String,
         password: String,
         identity: ClientIdentity,
-        deviceID: String,
+        deviceIDs: [String: String] = [:],
         timeout: Duration = defaultTimeout
     ) async throws -> Credential {
         guard let url = address.url else { throw RemoteError.invalidAddress }
+        let server = try await serverInfo(at: address, identity: identity, timeout: timeout)
+        let deviceID = deviceIDs[server.Id] ?? UUID().uuidString
         let client = JellyfinClient(
             configuration: .init(
                 url: url,
@@ -63,10 +99,6 @@ public final class RemoteConnection: Sendable {
             sessionConfiguration: .ephemeral
         )
 
-        struct ServerInfo: Decodable {
-            let Id: String
-            let ServerName: String?
-        }
         struct Authentication: Decodable {
             struct User: Decodable {
                 let Id: String
@@ -77,7 +109,6 @@ public final class RemoteConnection: Sendable {
             let User: User
         }
 
-        let server: ServerInfo = try await decoded(client, Paths.getPublicSystemInfo, timeout: timeout)
         let authentication: Authentication = try await decoded(
             client,
             Paths.authenticateUserByName(.init(pw: password, username: username)),
