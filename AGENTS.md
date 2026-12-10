@@ -114,9 +114,11 @@ playback engines make this a condition of giving the app to anyone.
     from another when it fails; `Engine.swift` is where the app's screens get
     a player and its picture, on the engine chosen in the servers screen
     (`EngineSetting`, mpv unless changed).
-  - `App/Screens/`: the grid of films or shows, a film's page, a show's page
-    with its seasons and episodes, the servers screen, the player,
-    About & Licences. Screens say "server" where the code says "remote".
+  - `App/Screens/`: the home screen's rows, the grids of films, shows and
+    search with their filters, the genre, person and collection pages, a
+    film's page, a show's page with its seasons and episodes, the servers
+    screen, the player, About & Licences. See "Browsing". Screens say
+    "server" where the code says "remote".
   - `App/Assets.xcassets`: the app icon, a placeholder drawn by
     `scripts/make-placeholder-icon`. `App/PrivacyInfo.xcprivacy`: the privacy
     manifest App Store Connect asks for.
@@ -610,7 +612,7 @@ favourites and nothing is ever written to a server.**
   recent change wins (`Favourite.winner`); at the same instant, the
   favourite.
 - In the app: a heart on the film's and the show's page, a Favourites row
-  above the grid for the section on show, a heart on favourite posters, and
+  on the home screen, a heart on favourite posters, and
   "Add to / Remove from Favourites" in posters' menus (held on the TV).
   `POTLUCK_FAVOURITE='Big Buck;Elephants'` makes titles favourites at launch
   in a debug build.
@@ -644,7 +646,7 @@ round.
 ## Shows
 
 The core knows shows as well as films, and the app shows them beside films:
-the grid's Films / Shows switch, a show's page (`ShowDetailScreen`), and the
+the Films and Shows tabs, a show's page (`ShowDetailScreen`), and the
 same player.
 Films' types and behaviour are unchanged, and shows sit beside them:
 `RemoteCatalog.shows`, `ShowMerger`, `MergedLibrary.shows()`, and history
@@ -758,9 +760,47 @@ or sorts goes through it; do not filter `entries` by hand.
   5,000 titles. In a release build (`swift test -c release --filter
   SearchPerformance`) a query takes a few milliseconds and preparing the
   catalog about 130 ms, which the app does away from the main thread.
-- The grid's sort is kept per section in `UserDefaults`
-  (`AppModel.sorts`); its default is by name, A to Z.
-  `POTLUCK_SEARCH` and `POTLUCK_SORT` drive both from a terminal.
+- The grids' sorts are kept per section in `UserDefaults`
+  (`AppModel.sorts`, and `searchSort` for the Search tab); the default is
+  by name, A to Z. Their filters are kept the same way
+  (`AppModel.browseFilters`, one `LibraryFilters` per `BrowseScope`).
+  `POTLUCK_SEARCH`, `POTLUCK_SORT` and `POTLUCK_FILTERS` drive them from a
+  terminal.
+
+## Browsing
+
+The Mac, iPad and iPhone app (not the Apple TV's, which has its own
+screens) opens on a home screen of rows.
+
+- **Navigation is one `TabView` with `.sidebarAdaptable`**: a sidebar on
+  the Mac and the iPad (Home, Films, Shows, Genres, Collections, Search),
+  a tab bar on the iPhone and in a narrow iPad window (Home, Films, Shows,
+  Search; genres and collections are reached from the home screen). Each
+  tab has its own `NavigationStack` (`AppModel.paths`); `AppModel.path` is
+  the tab on show's, and the Apple TV's only one.
+- **Home** (`HomeScreen`): Continue Watching, Favourites, Recently Added
+  Films, New Episodes, one row per large genre (`BrowseSnapshot.genreRows`:
+  the eight with the most titles, three titles at least, each row by
+  audience score), Collections, and the genres as buttons. A row with more
+  than it shows has "See All". The rows are worked out once per catalog,
+  away from the main thread (`BrowseSnapshot`).
+- **Films, Shows and Search** are one grid (`LibraryScreen(scope:)`) with
+  words, a Sort menu, and filters in an inspector beside it (a sheet on
+  the iPhone). Search lists films and shows together and waits for words
+  or a filter.
+- **Pages**: a genre (from a title's genre buttons, a home row or the
+  Genres list, with its own Sort menu for the session), a person (from the
+  cast row or a director's or writer's name: their picture, their films and
+  shows by part, newest first), a collection ("Part of …" on a title, or
+  the Collections list, members in the collection's order).
+- **More Like This** on a title's page is `LibraryIndex.related(to:)` in
+  the `Search` module: shared genres first, then shared people and
+  collections, then the same kind, then the audience score.
+- Every route is a `Route` case; the Apple TV's navigation shows nothing
+  for the new ones until it has screens for them.
+- `POTLUCK_TAB`, `POTLUCK_BROWSE` (`genre:<name>`, `person:<name>`,
+  `collection:<part of a name>`, `genres`, `collections`, `recentlyAdded`,
+  `newEpisodes`) and `POTLUCK_FILTER_PANEL=1` drive them from a terminal.
 
 ## Dev servers
 

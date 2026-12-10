@@ -23,13 +23,13 @@ extension AppModel {
     /// catalog has been made ready.
     func films(matching text: String) -> [LibraryEntry] {
         guard let searchCatalog else { return entries }
-        return searchCatalog.movies(LibraryQuery(text: text, sort: sort(for: .films)), context: queryContext)
+        return searchCatalog.movies(LibraryQuery(text: text, sort: sort(for: LibrarySection.films)), context: queryContext)
     }
 
     /// The shows the words find, in the shows' order.
     func shows(matching text: String) -> [ShowEntry] {
         guard let searchCatalog else { return showEntries }
-        return searchCatalog.shows(LibraryQuery(text: text, sort: sort(for: .shows)), context: queryContext)
+        return searchCatalog.shows(LibraryQuery(text: text, sort: sort(for: LibrarySection.shows)), context: queryContext)
     }
 
     // MARK: Kept between launches

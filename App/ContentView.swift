@@ -11,20 +11,44 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var hasSidebar: Bool { sizeClass == .regular }
+    #else
+    private let hasSidebar = true
+    #endif
 
     var body: some View {
         @Bindable var app = app
         ZStack {
-            NavigationStack(path: $app.path) {
-                LibraryScreen()
-                    .navigationDestination(for: Route.self) { route in
-                        switch route {
-                        case let .title(id):
-                            TitleDetailScreen(id: id)
-                        case let .show(id):
-                            ShowDetailScreen(id: id)
-                                    }
+            TabView(selection: $app.tab) {
+                Tab("Home", systemImage: "house", value: AppTab.home) {
+                    root(.home) { HomeScreen() }
+                }
+                Tab("Films", systemImage: "film", value: AppTab.films) {
+                    root(.films) { LibraryScreen(scope: .films) }
+                }
+                Tab("Shows", systemImage: "tv", value: AppTab.shows) {
+                    root(.shows) { LibraryScreen(scope: .shows) }
+                }
+                // In the sidebar only. Where there is no room for one (the
+                // iPhone, a narrow iPad window) they are reached from the
+                // home screen, which keeps the tab bar to four.
+                if hasSidebar {
+                    Tab("Genres", systemImage: "theatermasks", value: AppTab.genres) {
+                        root(.genres) { GenresScreen() }
                     }
+                    Tab("Collections", systemImage: "square.stack", value: AppTab.collections) {
+                        root(.collections) { CollectionsScreen() }
+                    }
+                }
+                Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
+                    root(.search) { LibraryScreen(scope: .search) }
+                }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+            .onChange(of: hasSidebar) { _, hasSidebar in
+                if !hasSidebar, app.tab == .genres || app.tab == .collections { app.tab = .home }
             }
             .sheet(isPresented: $app.showsServers) { ServersScreen() }
             #if os(macOS)
@@ -48,6 +72,33 @@ struct ContentView: View {
         .task { app.start() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { app.becameActive() }
+        }
+    }
+
+    /// A tab's own navigation, with every page it can open.
+    private func root(_ tab: AppTab, @ViewBuilder content: () -> some View) -> some View {
+        @Bindable var app = app
+        return NavigationStack(path: Binding { app.paths[tab] ?? [] } set: { app.paths[tab] = $0 }) {
+            content()
+                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+        }
+    }
+}
+
+/// The page a route opens.
+private struct RouteScreen: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case let .title(id): TitleDetailScreen(id: id)
+        case let .show(id): ShowDetailScreen(id: id)
+        case let .genre(name): GenreScreen(name: name)
+        case let .person(name): PersonScreen(name: name)
+        case let .collection(id): CollectionScreen(id: id)
+        case .genres: GenresScreen()
+        case .collections: CollectionsScreen()
+        case .recentlyAdded, .newEpisodes: TitleListScreen(route: route)
         }
     }
 }

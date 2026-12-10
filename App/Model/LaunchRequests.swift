@@ -41,7 +41,17 @@ import WatchHistory
 ///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
 ///   seconds, to reach past what the engine has buffered.
 /// - `POTLUCK_SECTION=shows`: show the grid of shows (`=films` for films).
-/// - `POTLUCK_SEARCH`: type this in the grid's search field.
+/// - `POTLUCK_TAB=search`: open this tab (`AppTab`: home, films, shows,
+///   genres, collections, search). Not on the Apple TV.
+/// - `POTLUCK_SEARCH`: type this in the search field (the Search tab's,
+///   which it opens; the grid's on the Apple TV).
+/// - `POTLUCK_FILTERS='{"genres":["Animation"]}'`: set these filters
+///   (`LibraryFilters` as JSON) on the section's grid, or with
+///   `POTLUCK_TAB=search` on the Search tab's. `POTLUCK_FILTER_PANEL=1` opens
+///   the filters beside it.
+/// - `POTLUCK_BROWSE=genre:<name>`: open a page once the catalog is in:
+///   `person:<name>`, `collection:<part of its name>`, `genres`,
+///   `collections`, `recentlyAdded` or `newEpisodes`.
 /// - `POTLUCK_SORT=dateAdded`: sort the grid's section by this field
 ///   (`LibrarySort.Field`), in its usual direction; `dateAdded:asc` or
 ///   `:desc` sets the direction.
@@ -113,6 +123,21 @@ extension AppModel {
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
         if let wanted = environment["POTLUCK_SECTION"], let section = LibrarySection(rawValue: wanted.capitalized) {
             self.section = section
+            tab = section == .films ? .films : .shows
+        }
+        if let wanted = environment["POTLUCK_TAB"] {
+            if let tab = AppTab(rawValue: wanted) { self.tab = tab } else { Log.app("POTLUCK_TAB: no such tab") }
+        }
+        if let json = environment["POTLUCK_FILTERS"] {
+            let scope: BrowseScope = tab == .search ? .search : section == .films ? .films : .shows
+            if let filters = try? JSONDecoder().decode(LibraryFilters.self, from: Data(json.utf8)) {
+                browseFilters[scope] = filters
+            } else {
+                Log.app("POTLUCK_FILTERS: cannot read it (want LibraryFilters as JSON)")
+            }
+        }
+        if environment["POTLUCK_FILTER_PANEL"] != nil {
+            filterPanels.insert(tab == .search ? .search : section == .films ? .films : .shows)
         }
         if let wanted = environment["POTLUCK_SORT"] {
             let parts = wanted.split(separator: ":").map(String.init)
@@ -123,7 +148,13 @@ extension AppModel {
                 Log.app("POTLUCK_SORT: no such field")
             }
         }
-        if let text = environment["POTLUCK_SEARCH"] { searchText = text }
+        if let text = environment["POTLUCK_SEARCH"] {
+            searchText = text
+            #if !os(tvOS)
+            tab = .search
+            #endif
+        }
+        if let wanted = environment["POTLUCK_BROWSE"] { await openBrowsePage(wanted) }
         if let wanted = environment["POTLUCK_OPEN_SHOW"] {
             await openShow(named: wanted, environment: environment)
             return
@@ -154,6 +185,29 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.app("POTLUCK_OPEN: no title containing \"\(wanted)\"")
+    }
+
+    private func openBrowsePage(_ wanted: String) async {
+        // Wait for the catalog.
+        for _ in 0 ..< 240 where index == nil {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        let (kind, name) = wanted.firstIndex(of: ":").map {
+            (String(wanted[..<$0]), String(wanted[wanted.index(after: $0)...]))
+        } ?? (wanted, "")
+        let route: Route? = switch kind {
+        case "genre": .genre(name)
+        case "person": .person(name)
+        case "collection": browse.collections
+            .first { $0.displayName.localizedCaseInsensitiveContains(name) }
+            .map { .collection($0.id) }
+        case "genres": .genres
+        case "collections": .collections
+        case "recentlyAdded": .recentlyAdded
+        case "newEpisodes": .newEpisodes
+        default: nil
+        }
+        if let route { path.append(route) } else { Log.app("POTLUCK_BROWSE: cannot open \"\(wanted)\"") }
     }
 
     private func addFavourites(named names: [String]) async {

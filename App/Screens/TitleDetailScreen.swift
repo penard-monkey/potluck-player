@@ -7,6 +7,7 @@
 import CatalogCache
 import HealthChecks
 import Merging
+import Search
 import SwiftUI
 import WatchHistory
 
@@ -25,23 +26,28 @@ struct TitleDetailScreen: View {
         Group {
             if let entry {
                 ScrollView {
-                    Group {
-                        // Side by side when there is room, stacked on a
-                        // narrow window or a phone.
-                        if width >= 640 {
-                            HStack(alignment: .top, spacing: 28) {
-                                poster(entry).frame(width: 240)
-                                details(entry).frame(maxWidth: 640, alignment: .leading)
-                                Spacer(minLength: 0)
-                            }
-                        } else {
-                            VStack(alignment: .leading, spacing: 20) {
-                                poster(entry).frame(maxWidth: 200)
-                                details(entry)
+                    VStack(alignment: .leading, spacing: 28) {
+                        Group {
+                            // Side by side when there is room, stacked on a
+                            // narrow window or a phone.
+                            if width >= 640 {
+                                HStack(alignment: .top, spacing: 28) {
+                                    poster(entry).frame(width: 240)
+                                    details(entry).frame(maxWidth: 640, alignment: .leading)
+                                    Spacer(minLength: 0)
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 20) {
+                                    poster(entry).frame(maxWidth: 200)
+                                    details(entry)
+                                }
                             }
                         }
+                        .padding([.horizontal, .top])
+                        CastRow(metadata: entry.movie.metadata)
+                        MoreLikeThisRow(id: .movie(entry.id))
                     }
-                    .padding()
+                    .padding(.bottom)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -76,8 +82,7 @@ struct TitleDetailScreen: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(movie.title)
                     .font(.largeTitle.bold())
-                Text(facts(movie, watch: watch))
-                    .foregroundStyle(.secondary)
+                TitleFactsLine(facts: facts(movie, watch: watch), metadata: movie.metadata, video: movie.video)
             }
 
             if let reason = entry.unavailableReason(serverName: app.serverName) {
@@ -126,6 +131,10 @@ struct TitleDetailScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            CollectionMembership(collections: app.collections(containing: movie))
+
+            TitleDetails(title: movie.title, metadata: movie.metadata, isShow: false)
+
             VStack(alignment: .leading, spacing: 8) {
                 Text(entry.copies.count == 1 ? "On one server" : "On \(entry.copies.count) servers")
                     .font(.headline)
@@ -137,12 +146,12 @@ struct TitleDetailScreen: View {
         }
     }
 
-    private func facts(_ movie: MergedMovie, watch: WatchEntry?) -> String {
+    private func facts(_ movie: MergedMovie, watch: WatchEntry?) -> [String] {
         var facts: [String] = []
         if let year = movie.year { facts.append(String(year)) }
         if let runtime = movie.runtime { facts.append(runtime.formattedAsLength) }
         if watch?.isPlayed == true { facts.append("Watched") }
-        return facts.joined(separator: " · ")
+        return facts
     }
 }
 
@@ -178,6 +187,7 @@ private struct CopyRow: View {
         var facts: [String] = []
         if let container = source.container { facts.append(container.uppercased()) }
         if let size = source.sizeInBytes { facts.append(size.formatted(.byteCount(style: .file))) }
+        if let picture = source.video?.label { facts.append(picture) }
         return facts
     }
 }

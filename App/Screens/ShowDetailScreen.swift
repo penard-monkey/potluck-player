@@ -7,6 +7,7 @@
 import CatalogCache
 import HealthChecks
 import Merging
+import Search
 import SwiftUI
 import WatchHistory
 
@@ -50,8 +51,12 @@ struct ShowDetailScreen: View {
                         episodes(entry, next: next)
                         servers(entry)
                     }
-                    .padding()
+                    .padding([.horizontal, .top])
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    CastRow(metadata: entry.show.metadata)
+                        .padding(.top, 28)
+                    MoreLikeThisRow(id: .show(entry.id))
+                        .padding(.vertical, 28)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .navigationTitle(entry.show.title)
@@ -86,8 +91,7 @@ struct ShowDetailScreen: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(show.title)
                     .font(.largeTitle.bold())
-                Text(facts(entry, isWatched: isWatched))
-                    .foregroundStyle(.secondary)
+                TitleFactsLine(facts: facts(entry, isWatched: isWatched), metadata: show.metadata, video: entry.video)
             }
 
             if let reason = entry.unavailableReason(health: { app.health(of: $0) }, serverName: app.serverName) {
@@ -117,6 +121,10 @@ struct ShowDetailScreen: View {
                 Text(overview)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            CollectionMembership(collections: app.collections(containing: show))
+
+            TitleDetails(title: show.title, metadata: show.metadata, isShow: true)
         }
     }
 
@@ -153,7 +161,7 @@ struct ShowDetailScreen: View {
         }
     }
 
-    private func facts(_ entry: ShowEntry, isWatched: Bool) -> String {
+    private func facts(_ entry: ShowEntry, isWatched: Bool) -> [String] {
         var facts: [String] = []
         if let year = entry.show.year { facts.append(String(year)) }
         let seasons = entry.seasons.count(where: { !$0.isSpecials })
@@ -163,7 +171,7 @@ struct ShowDetailScreen: View {
             facts.append("\(entry.playableCount) available now")
         }
         if isWatched { facts.append("Watched") }
-        return facts.joined(separator: " · ")
+        return facts
     }
 
     // MARK: Seasons and episodes
