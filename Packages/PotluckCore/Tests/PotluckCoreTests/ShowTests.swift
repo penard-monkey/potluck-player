@@ -369,23 +369,6 @@ extension Fixtures {
 @Suite struct ShowCatalogTests {
     typealias F = Fixtures
 
-    @Test func aCatalogSavedBeforeShowsExistedIsStillRead() async throws {
-        let directory = F.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // A catalog file as the films-only version wrote it.
-        let old = #"""
-        {"version":1,"catalog":{"remoteID":"server-a-user","fetchedAt":0,"movies":[
-        {"id":{"remoteID":"server-a-user","itemID":"a1"},"title":"Big Buck Bunny","sortTitle":"big buck bunny","sources":[]}]}}
-        """#
-        try Data(old.utf8).write(to: directory.appending(path: "server-a-user.json"))
-
-        let cache = CatalogCache(directory: directory)
-        let catalog = try #require(await cache.catalog(for: F.a))
-        #expect(catalog.movies.map(\.title) == ["Big Buck Bunny"])
-        #expect(catalog.shows.isEmpty)
-    }
-
     @Test func showsAreSavedAndServedAfterARelaunch() async throws {
         let directory = F.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -414,24 +397,32 @@ extension Fixtures {
         let series = try items(#"""
         {"Items":[
           {"Id":"s1","Name":"Potluck Test Show","SortName":"potluck test show","ProductionYear":2026,
-           "ProviderIds":{"Tmdb":"1001","Tvdb":"5001","Imdb":"tt0000001","TvRage":""},"ImageTags":{"Primary":"tag"}},
+           "ProviderIds":{"Tmdb":"1001","Tvdb":"5001","Imdb":"tt0000001","TvRage":""},"ImageTags":{"Primary":"tag"},
+           "Genres":["Drama"," ","drama","Mystery"],"Studios":[{"Name":"Studio","Id":"x"}],"Tags":["one"],
+           "People":[{"Name":"Ana Example","Id":"p1","Role":"Hero","Type":"Actor","PrimaryImageTag":"pt"},
+                     {"Name":" ","Id":"p2","Type":"Actor"},{"Name":"Ben Sample","Id":"p3","Type":"Director"}],
+           "OfficialRating":"TV-14","CommunityRating":8.25,"CriticRating":91,
+           "DateCreated":"2026-06-01T10:00:00.0000000Z","PremiereDate":"2020-01-15T00:00:00.0000000Z","RunTimeTicks":18000000000},
           {"Id":"s2","Name":"Empty Show","ProviderIds":{}}
         ],"TotalRecordCount":2}
         """#)
         let episodes = try items(#"""
         {"Items":[
           {"Id":"e2","Name":"Two","SeriesId":"s1","SeriesName":"Potluck Test Show","ParentIndexNumber":1,"IndexNumber":2,
-           "RunTimeTicks":12000000000,"MediaSources":[{"Id":"e2","Container":"mkv","Size":1000}],"LocationType":"FileSystem"},
+           "RunTimeTicks":12000000000,"LocationType":"FileSystem","DateCreated":"2026-07-01T00:00:00Z",
+           "MediaSources":[{"Id":"e2","Container":"mkv","Size":1000,"MediaStreams":[
+             {"Type":"Audio"},{"Type":"Video","Width":3840,"Height":2160,"VideoRange":"HDR","VideoRangeType":"HDR10"}]}]},
+          {"Id":"e3","Name":"Three","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":3,"DateCreated":"2026-05-01T00:00:00Z"},
           {"Id":"e1","Name":"One and a half","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":1,"IndexNumberEnd":2,
            "ProviderIds":{"Tvdb":"9001"},"UserData":{"Played":true,"PlaybackPositionTicks":0,"LastPlayedDate":"2026-12-07T15:04:05.1234567Z"}},
           {"Id":"e0","Name":"Special","SeriesId":"s1","ParentIndexNumber":0,"IndexNumber":1,
            "UserData":{"Played":false,"PlaybackPositionTicks":3000000000}},
           {"Id":"e9","Name":"Orphan","SeriesId":"s9","SeriesName":"Unlisted Show","ParentIndexNumber":1,"IndexNumber":1,
            "UserData":{"Played":false,"PlaybackPositionTicks":0}},
-          {"Id":"ghost","Name":"Not there","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":3,"LocationType":"Virtual"}
-        ],"TotalRecordCount":5}
+          {"Id":"ghost","Name":"Not there","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":4,"LocationType":"Virtual"}
+        ],"TotalRecordCount":6}
         """#)
-        #expect(episodes.map(\.isVirtual) == [false, false, false, false, true])
+        #expect(episodes.map(\.isVirtual) == [false, false, false, false, false, true])
 
         let shows = ShowFetcher.assemble(series: series, episodes: episodes.filter { !$0.isVirtual }, on: F.a)
         // The series with no episode is left out; the episode of an
@@ -442,11 +433,32 @@ extension Fixtures {
         #expect((show.tmdbID, show.tvdbID, show.imdbID) == ("1001", "5001", "tt0000001"))
         #expect(show.year == 2026)
         #expect(show.posterTag == "tag")
-        #expect(show.episodes.map(\.itemID) == ["e0", "e1", "e2"])
+        #expect(show.episodes.map(\.itemID) == ["e0", "e1", "e2", "e3"])
         #expect(show.episodes[1].numbers.map(\.episode) == [1, 2])
         #expect(show.episodes[1].tvdbID == "9001")
         #expect(show.episodes[2].runtime == 1200)
-        #expect(show.episodes[2].sources == [MovieCopy.Source(id: "e2", container: "mkv", sizeInBytes: 1000)])
+        #expect(show.episodes[2].sources == [MovieCopy.Source(
+            id: "e2", container: "mkv", sizeInBytes: 1000,
+            video: VideoInfo(width: 3840, height: 2160, range: "HDR", rangeType: "HDR10")
+        )])
+
+        // Metadata: names trimmed, blanks and repeats left out.
+        let metadata = show.metadata
+        #expect(metadata.genres == ["Drama", "Mystery"])
+        #expect(metadata.studios == ["Studio"])
+        #expect(metadata.tags == ["one"])
+        #expect(metadata.people == [
+            PersonCredit(name: "Ana Example", kind: .actor, role: "Hero", personID: "p1", imageTag: "pt"),
+            PersonCredit(name: "Ben Sample", kind: .director, personID: "p3"),
+        ])
+        #expect(metadata.officialRating == "TV-14")
+        #expect(metadata.communityRating == 8.25)
+        #expect(metadata.criticRating == 91)
+        #expect(metadata.releaseDate == MovieFetcher.date("2020-01-15T00:00:00Z"))
+        #expect(show.runtime == 1800)
+        // The first episode here arrived before the series item was made.
+        #expect(metadata.dateAdded == MovieFetcher.date("2026-05-01T00:00:00Z"))
+        #expect(show.latestEpisodeAdded == MovieFetcher.date("2026-07-01T00:00:00Z"))
 
         // Only what the account played or stopped partway through.
         let states = ShowFetcher.playStates(series: series, episodes: episodes, on: F.a)

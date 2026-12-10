@@ -28,12 +28,21 @@ public struct MovieCopy: Codable, Sendable, Hashable, Identifiable {
         public var name: String?
         public var container: String?
         public var sizeInBytes: Int64?
+        /// The file's picture, when the server has read the file.
+        public var video: VideoInfo?
 
-        public init(id: String, name: String? = nil, container: String? = nil, sizeInBytes: Int64? = nil) {
+        public init(
+            id: String,
+            name: String? = nil,
+            container: String? = nil,
+            sizeInBytes: Int64? = nil,
+            video: VideoInfo? = nil
+        ) {
             self.id = id
             self.name = name
             self.container = container
             self.sizeInBytes = sizeInBytes
+            self.video = video
         }
     }
 
@@ -51,6 +60,12 @@ public struct MovieCopy: Codable, Sendable, Hashable, Identifiable {
     /// The tag of the poster image on the server, for building its address.
     public var posterTag: String?
     public var sources: [Source]
+    /// The ID at The Movie Database of the collection the film belongs to
+    /// (`TmdbCollection`), when the server knows it. Servers know it even
+    /// when they have made no collection of it.
+    public var tmdbCollectionID: String?
+    /// Genres, people, ratings, date added and the rest.
+    public var metadata: CatalogMetadata
 
     public init(
         remoteID: RemoteID,
@@ -63,7 +78,9 @@ public struct MovieCopy: Codable, Sendable, Hashable, Identifiable {
         runtime: TimeInterval? = nil,
         overview: String? = nil,
         posterTag: String? = nil,
-        sources: [Source] = []
+        sources: [Source] = [],
+        tmdbCollectionID: String? = nil,
+        metadata: CatalogMetadata = CatalogMetadata()
     ) {
         self.id = CopyID(remoteID: remoteID, itemID: itemID)
         self.title = title
@@ -75,6 +92,8 @@ public struct MovieCopy: Codable, Sendable, Hashable, Identifiable {
         self.overview = overview
         self.posterTag = posterTag
         self.sources = sources
+        self.tmdbCollectionID = tmdbCollectionID
+        self.metadata = metadata
     }
 }
 
@@ -85,12 +104,21 @@ public struct RemoteCatalog: Codable, Sendable, Equatable {
     /// The remote's shows, each with the episodes the remote holds. Empty
     /// in a catalog saved before shows were fetched.
     public var shows: [ShowCopy]
+    /// The remote's collections (BoxSets). Empty when it has made none.
+    public var collections: [CollectionCopy]
     public var fetchedAt: Date
 
-    public init(remoteID: RemoteID, movies: [MovieCopy], shows: [ShowCopy] = [], fetchedAt: Date) {
+    public init(
+        remoteID: RemoteID,
+        movies: [MovieCopy],
+        shows: [ShowCopy] = [],
+        collections: [CollectionCopy] = [],
+        fetchedAt: Date
+    ) {
         self.remoteID = remoteID
         self.movies = movies
         self.shows = shows
+        self.collections = collections
         self.fetchedAt = fetchedAt
     }
 
@@ -99,6 +127,7 @@ public struct RemoteCatalog: Codable, Sendable, Equatable {
         remoteID = try values.decode(RemoteID.self, forKey: .remoteID)
         movies = try values.decode([MovieCopy].self, forKey: .movies)
         shows = try values.decodeIfPresent([ShowCopy].self, forKey: .shows) ?? []
+        collections = try values.decodeIfPresent([CollectionCopy].self, forKey: .collections) ?? []
         fetchedAt = try values.decode(Date.self, forKey: .fetchedAt)
     }
 }

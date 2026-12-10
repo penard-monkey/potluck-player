@@ -91,6 +91,8 @@ public struct MergedEpisode: Identifiable, Sendable, Hashable {
     /// The files, in a stable order. Never empty. A file holding several
     /// episodes is among the copies of each of them.
     public let copies: [EpisodeCopy]
+    /// When the first remote added a file of it: the earliest of its files.
+    public let dateAdded: Date?
 
     public init(
         id: MovieID,
@@ -99,7 +101,8 @@ public struct MergedEpisode: Identifiable, Sendable, Hashable {
         title: String,
         runtime: TimeInterval?,
         overview: String?,
-        copies: [EpisodeCopy]
+        copies: [EpisodeCopy],
+        dateAdded: Date? = nil
     ) {
         self.id = id
         self.allIDs = allIDs
@@ -108,6 +111,7 @@ public struct MergedEpisode: Identifiable, Sendable, Hashable {
         self.runtime = runtime
         self.overview = overview
         self.copies = copies
+        self.dateAdded = dateAdded
     }
 
     /// True for an episode of season 0.
@@ -161,6 +165,11 @@ public struct MergedShow: Identifiable, Sendable, Hashable {
     /// Episodes whose season or episode number no server knows. Each is its
     /// own entry and belongs to no season.
     public let unnumbered: [MergedEpisode]
+    /// An episode's usual length in seconds.
+    public let runtime: TimeInterval?
+    /// The series' genres, people, ratings, dates, merged from the copies.
+    /// `dateAdded` is when the show first arrived on any remote.
+    public let metadata: MergedMetadata
 
     public init(
         id: ShowID,
@@ -171,7 +180,9 @@ public struct MergedShow: Identifiable, Sendable, Hashable {
         overview: String?,
         copies: [ShowCopy],
         seasons: [MergedSeason],
-        unnumbered: [MergedEpisode] = []
+        unnumbered: [MergedEpisode] = [],
+        runtime: TimeInterval? = nil,
+        metadata: MergedMetadata = MergedMetadata()
     ) {
         self.id = id
         self.allIDs = allIDs
@@ -182,6 +193,15 @@ public struct MergedShow: Identifiable, Sendable, Hashable {
         self.copies = copies
         self.seasons = seasons
         self.unnumbered = unnumbered
+        self.runtime = runtime
+        self.metadata = metadata
+    }
+
+    /// When the newest episode arrived: the latest of the episodes' dates
+    /// added, each episode counting from its first file on any remote. For
+    /// "new episodes".
+    public var latestEpisodeAdded: Date? {
+        (episodes + unnumbered).compactMap(\.dateAdded).max()
     }
 
     /// The remotes that hold any of it.

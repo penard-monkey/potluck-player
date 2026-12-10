@@ -59,6 +59,9 @@ public struct MergedMovie: Identifiable, Sendable, Hashable {
     public let overview: String?
     /// The copies, in a stable order. Never empty.
     public let copies: [MovieCopy]
+    /// Genres, people, ratings, dates, merged from the copies. See
+    /// `MergedMetadata` for the rules.
+    public let metadata: MergedMetadata
 
     public init(
         id: MovieID,
@@ -68,7 +71,8 @@ public struct MergedMovie: Identifiable, Sendable, Hashable {
         year: Int?,
         runtime: TimeInterval?,
         overview: String?,
-        copies: [MovieCopy]
+        copies: [MovieCopy],
+        metadata: MergedMetadata = MergedMetadata()
     ) {
         self.id = id
         self.allIDs = allIDs
@@ -78,6 +82,20 @@ public struct MergedMovie: Identifiable, Sendable, Hashable {
         self.runtime = runtime
         self.overview = overview
         self.copies = copies
+        self.metadata = metadata
+    }
+
+    /// The best picture among every copy's files.
+    public var video: VideoSummary {
+        VideoSummary(copies.flatMap(\.sources))
+    }
+
+    /// The TMDB IDs of the collection the film belongs to, as its copies
+    /// give them. Usually one; empty when no server knows.
+    public var tmdbCollectionIDs: [String] {
+        var seen: Set<String> = []
+        return copies.compactMap { $0.tmdbCollectionID?.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     /// The remotes that hold a copy.

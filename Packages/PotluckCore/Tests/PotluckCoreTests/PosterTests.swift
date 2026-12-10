@@ -6,6 +6,7 @@
 
 import CatalogCache
 import Foundation
+import Merging
 import Remotes
 import Testing
 
@@ -48,5 +49,20 @@ import Testing
         #expect(bare.imageURL(on: remote) == nil)
         let elsewhere = ShowCopy(remoteID: Fixtures.b, itemID: "series", title: "A Show", posterTag: "tag2")
         #expect(elsewhere.posterURL(on: remote) == nil)
+    }
+
+    @Test func peopleAndCollectionsHavePictureAddresses() {
+        let person = PersonCopy(remoteID: remote.id, personID: "p1", imageTag: "tag4")
+        #expect(
+            person.imageURL(on: remote, maxHeight: 300)?.absoluteString
+                == "http://192.0.2.7:8196/Items/p1/Images/Primary?tag=tag4&quality=90&maxHeight=300"
+        )
+        #expect(PersonCopy(remoteID: remote.id, personID: "p1", imageTag: nil).imageURL(on: remote) == nil)
+        #expect(PersonCopy(remoteID: Fixtures.b, personID: "p1", imageTag: "tag4").imageURL(on: remote) == nil)
+        let collection = CollectionCopy(remoteID: remote.id, itemID: "box", name: "Saga", posterTag: "tag5")
+        #expect(
+            collection.posterURL(on: remote)?.absoluteString
+                == "http://192.0.2.7:8196/Items/box/Images/Primary?tag=tag5&quality=90"
+        )
     }
 }

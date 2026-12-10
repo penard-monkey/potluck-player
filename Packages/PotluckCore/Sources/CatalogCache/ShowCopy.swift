@@ -78,6 +78,8 @@ public struct EpisodeCopy: Codable, Sendable, Hashable, Identifiable, CatalogCop
     /// The tag of the episode's still image on the server.
     public var imageTag: String?
     public var sources: [MovieCopy.Source]
+    /// When the server added the file (`DateCreated`).
+    public var dateAdded: Date?
 
     public init(
         remoteID: RemoteID,
@@ -92,7 +94,8 @@ public struct EpisodeCopy: Codable, Sendable, Hashable, Identifiable, CatalogCop
         runtime: TimeInterval? = nil,
         overview: String? = nil,
         imageTag: String? = nil,
-        sources: [MovieCopy.Source] = []
+        sources: [MovieCopy.Source] = [],
+        dateAdded: Date? = nil
     ) {
         self.id = CopyID(remoteID: remoteID, itemID: itemID)
         self.title = title
@@ -106,6 +109,7 @@ public struct EpisodeCopy: Codable, Sendable, Hashable, Identifiable, CatalogCop
         self.overview = overview
         self.imageTag = imageTag
         self.sources = sources
+        self.dateAdded = dateAdded
     }
 
     /// Every episode the file holds, in order. Empty when the server does
@@ -142,8 +146,14 @@ public struct ShowCopy: Codable, Sendable, Hashable, Identifiable {
     public var overview: String?
     /// The tag of the poster image on the server, for building its address.
     public var posterTag: String?
+    /// An episode's usual length in seconds, as the server gives it for the
+    /// series.
+    public var runtime: TimeInterval?
     /// The episodes this remote holds, in season and episode order.
     public var episodes: [EpisodeCopy]
+    /// Genres, people, ratings and the rest, of the series. `dateAdded` is
+    /// when the series or, if earlier, its first episode here was added.
+    public var metadata: CatalogMetadata
 
     public var remoteID: RemoteID { id.remoteID }
     public var itemID: String { id.itemID }
@@ -159,7 +169,9 @@ public struct ShowCopy: Codable, Sendable, Hashable, Identifiable {
         imdbID: String? = nil,
         overview: String? = nil,
         posterTag: String? = nil,
-        episodes: [EpisodeCopy] = []
+        runtime: TimeInterval? = nil,
+        episodes: [EpisodeCopy] = [],
+        metadata: CatalogMetadata = CatalogMetadata()
     ) {
         self.id = CopyID(remoteID: remoteID, itemID: itemID)
         self.title = title
@@ -170,6 +182,14 @@ public struct ShowCopy: Codable, Sendable, Hashable, Identifiable {
         self.imdbID = imdbID
         self.overview = overview
         self.posterTag = posterTag
+        self.runtime = runtime
         self.episodes = episodes
+        self.metadata = metadata
+    }
+
+    /// When the most recently added episode here was added, for "new
+    /// episodes".
+    public var latestEpisodeAdded: Date? {
+        episodes.compactMap(\.dateAdded).max()
     }
 }

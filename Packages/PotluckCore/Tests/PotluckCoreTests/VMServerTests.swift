@@ -138,6 +138,39 @@ struct VMServerTests {
         #expect(!split.isEmpty)
     }
 
+    @Test func metadataMergesAcrossServers() async throws {
+        let core = try await VMCore()
+        defer { Task { await core.cleanUp() } }
+        let index = await core.library.index()
+        let titles = index.movies.map(\.movie.metadata) + index.shows.map(\.show.metadata)
+        let copies = index.movies.flatMap { $0.movie.copies.map(\.metadata) } + index.shows.flatMap { $0.show.copies.map(\.metadata) }
+        #expect(!titles.isEmpty)
+
+        // What any copy knows, the merged title knows.
+        for movie in index.movies.map(\.movie) {
+            #expect(Set(movie.copies.flatMap(\.metadata.genres).map { MatchName($0) }) == Set(movie.metadata.genres.map { MatchName($0) }))
+            #expect(movie.metadata.dateAdded == movie.copies.compactMap(\.metadata.dateAdded).min())
+            if movie.copies.contains(where: { !$0.metadata.people.isEmpty }) { #expect(!movie.metadata.people.isEmpty) }
+        }
+        // Every copy says when it was added; every show its newest episode.
+        #expect(copies.allSatisfy { $0.dateAdded != nil })
+        #expect(index.shows.allSatisfy { $0.show.latestEpisodeAdded != nil })
+        // A person on several servers is one person with each server's ID.
+        let shared = titles.flatMap(\.people).filter { Set($0.copies.map(\.remoteID)).count > 1 }
+        #expect(!shared.isEmpty)
+        for title in titles {
+            let ids = title.people.map(\.id)
+            #expect(Set(ids).count == ids.count)
+        }
+        // Every genre counted is found again by name.
+        for genre in index.genres {
+            #expect(index.movies(inGenre: genre.name).count == genre.movieCount)
+            #expect(index.shows(inGenre: genre.name).count == genre.showCount)
+        }
+        // Each film's files say what picture they hold.
+        #expect(index.movies.allSatisfy { $0.movie.video.width != nil })
+    }
+
     @Test func availabilityFollowsTheServerHoldingEachEpisode() async throws {
         let core = try await VMCore()
         defer { Task { await core.cleanUp() } }

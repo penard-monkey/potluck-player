@@ -36,7 +36,22 @@ extension EpisodeCopy {
     }
 }
 
+extension CollectionCopy {
+    /// The address of the collection's poster on its remote, under the same
+    /// conditions as a film's.
+    public func posterURL(on remote: Remote, maxHeight: Int? = nil) -> URL? {
+        guard remote.id == remoteID else { return nil }
+        return remote.imageURL(itemID: itemID, tag: posterTag, maxHeight: maxHeight)
+    }
+}
+
 extension Remote {
+    /// The address of a person's picture on this remote: `personID` and
+    /// `tag` as this remote gave them in a credit. Nil with no tag.
+    public func personImageURL(personID: String, tag: String?, maxHeight: Int? = nil) -> URL? {
+        imageURL(itemID: personID, tag: tag, maxHeight: maxHeight)
+    }
+
     /// The address of an item's main image, or nil when it has none.
     fileprivate func imageURL(itemID: String, tag: String?, maxHeight: Int?) -> URL? {
         guard let tag, let base = address.url else { return nil }

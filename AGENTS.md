@@ -593,6 +593,43 @@ In the app:
   out with the reason; marking watched works on an episode, a season or the
   whole show, and never writes to a server.
 
+## Metadata
+
+The catalog keeps, for films and shows (series level), genres, people,
+studios, tags, age rating, community and critic scores, date added and
+release date (`CatalogMetadata`), and for every file its picture size and
+HDR (`VideoInfo`). Episodes keep their date added and picture only.
+Collections are the servers' BoxSets (`CollectionCopy`), with films'
+`TmdbCollection` IDs. All of it is read from stock Jellyfin in the same
+requests as before, plus one for BoxSets and one per BoxSet for its members.
+
+Merging (`MergedMetadata`, `CollectionMerger`) follows these rules:
+
+- **Genres, studios and tags**: the union, matched by `MatchName` (case,
+  accents and spacing set aside); the first spelling met is kept.
+- **People** match by name and kind (actor, director…), never by person ID,
+  which each server numbers itself. A merged person keeps every server's
+  person ID and picture tag (`PersonCopy`), so a picture comes from
+  whichever server is online.
+- **Age rating**: the one most copies give, the first copy's on a tie; "not
+  rated" only when nothing else is given. **Scores**: the average of the
+  copies that have one.
+- **Date added**: the earliest copy's; a title arriving on a second server
+  is not new. An episode counts from its first file; a show's
+  `latestEpisodeAdded` is its newest episode's, for "new episodes".
+  **Release date**: the day most copies give, else the earliest.
+- **Collections** match by TMDB collection ID, else by name. Members are
+  merged titles; a film carrying the collection's TMDB ID joins it even on
+  a server that made no collection. Two or more films sharing a TMDB
+  collection no server made form a collection with no name.
+
+`MergedLibrary.index()` (`LibraryIndex`) is what screens group by: genres
+with counts, titles by genre, by person, by collection, recently added.
+The catalog file's version (`CatalogCache.version`) goes up whenever what
+is saved changes; a file of another version is fetched again, never read.
+`potluck-catalog --stats` measures fetch time and cache size and counts the
+metadata without printing a title.
+
 ## Dev servers
 
 ```sh

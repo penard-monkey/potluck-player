@@ -70,7 +70,8 @@ public enum ShowMerger {
                 let id = MovieID.unmatched(file.id)
                 unnumbered.append(MergedEpisode(
                     id: id, allIDs: [id], number: nil,
-                    title: file.title, runtime: file.runtime, overview: file.overview, copies: [file]
+                    title: file.title, runtime: file.runtime, overview: file.overview, copies: [file],
+                    dateAdded: file.dateAdded
                 ))
             }
             for number in numbers { numbered[number, default: []].append(file) }
@@ -87,7 +88,8 @@ public enum ShowMerger {
                 title: described[0].title,
                 runtime: described.lazy.compactMap(\.runtime).first,
                 overview: described.lazy.compactMap(\.overview).first,
-                copies: files
+                copies: files,
+                dateAdded: files.compactMap(\.dateAdded).min()
             )
         }
         let seasons = Dictionary(grouping: episodes) { $0.number?.season ?? 0 }
@@ -106,7 +108,9 @@ public enum ShowMerger {
             overview: copies.lazy.compactMap(\.overview).first,
             copies: copies,
             seasons: seasons,
-            unnumbered: unnumbered
+            unnumbered: unnumbered,
+            runtime: copies.lazy.compactMap(\.runtime).first,
+            metadata: .merge(copies.map { ($0.remoteID, $0.metadata) })
         )
     }
 }

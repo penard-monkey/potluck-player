@@ -26,10 +26,10 @@ public enum ShowFetcher {
         timeout: Duration = .seconds(30)
     ) async throws -> [ShowCopy] {
         async let series = items(
-            .series, from: connection, fields: [.providerIDs, .sortName, .overview], userData: false, timeout: timeout
+            .series, from: connection, fields: [.providerIDs, .sortName, .overview] + metadataFields, userData: false, timeout: timeout
         )
         async let episodes = items(
-            .episode, from: connection, fields: [.providerIDs, .mediaSources, .overview], userData: false, timeout: timeout
+            .episode, from: connection, fields: [.providerIDs, .mediaSources, .overview, .dateCreated], userData: false, timeout: timeout
         )
         return try await assemble(series: series, episodes: episodes, on: connection.remote.id)
     }
@@ -64,6 +64,10 @@ public enum ShowFetcher {
             .filter { !$0.episodes.isEmpty }
             .map { show in
                 var show = show
+                let firstEpisode = show.episodes.compactMap(\.dateAdded).min()
+                if let firstEpisode, show.metadata.dateAdded.map({ firstEpisode < $0 }) ?? true {
+                    show.metadata.dateAdded = firstEpisode
+                }
                 show.episodes.sort {
                     ($0.season ?? .max, $0.episode ?? .max, $0.itemID) < ($1.season ?? .max, $1.episode ?? .max, $1.itemID)
                 }
@@ -198,14 +202,7 @@ public struct RemoteEpisodePlayState: Sendable, Hashable {
 
 /// The few fields of the server's answer that the app keeps, for a series
 /// or an episode.
-struct ShowItem: Decodable {
-    struct Source: Decodable {
-        let Id: String?
-        let Name: String?
-        let Container: String?
-        let Size: Int64?
-    }
-
+struct ShowItem: Decodable, ServerMetadataItem {
     struct PlayState: Decodable {
         let Played: Bool?
         let PlaybackPositionTicks: Int64?
@@ -220,7 +217,16 @@ struct ShowItem: Decodable {
     var RunTimeTicks: Int64?
     var Overview: String?
     var ImageTags: [String: String]?
-    var MediaSources: [Source]?
+    var MediaSources: [ServerSource]?
+    var Genres: [String]?
+    var People: [ServerPerson]?
+    var Studios: [ServerNamed]?
+    var Tags: [String]?
+    var OfficialRating: String?
+    var CommunityRating: Double?
+    var CriticRating: Double?
+    var DateCreated: String?
+    var PremiereDate: String?
     var LocationType: String?
     var UserData: PlayState?
     // Episodes only.
@@ -253,7 +259,9 @@ struct ShowItem: Decodable {
             tvdbID: providerID("tvdb"),
             imdbID: providerID("imdb"),
             overview: Overview,
-            posterTag: ImageTags?["Primary"]
+            posterTag: ImageTags?["Primary"],
+            runtime: runtime,
+            metadata: metadata
         )
     }
 
@@ -271,11 +279,8 @@ struct ShowItem: Decodable {
             runtime: runtime,
             overview: Overview,
             imageTag: ImageTags?["Primary"],
-            sources: (MediaSources ?? []).compactMap { source in
-                source.Id.map {
-                    MovieCopy.Source(id: $0, name: source.Name, container: source.Container, sizeInBytes: source.Size)
-                }
-            }
+            sources: (MediaSources ?? []).compactMap(\.source),
+            dateAdded: MovieFetcher.date(DateCreated)
         )
     }
 }
