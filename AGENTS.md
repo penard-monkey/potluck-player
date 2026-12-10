@@ -719,7 +719,8 @@ or sorts goes through it; do not filter `entries` by hand.
   by name come first, then by a person, then the rest; the query's sort
   applies within each group.
 - **Filters and sorts that read history or favourites** take them from a
-  `QueryContext`, never from a server. Play count is 1 or 0 for a film
+  `QueryContext` (the app passes `favouriteEntries`, settled by
+  `FavouritesStore.resolve`), never from a server. Play count is 1 or 0 for a film
   (history keeps whether it was played, not how often) and the number of
   played episodes for a show.
 - **Missing values always sort last**, whichever the direction; equal

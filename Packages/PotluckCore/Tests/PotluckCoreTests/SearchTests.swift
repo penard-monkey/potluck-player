@@ -267,7 +267,14 @@ enum SearchFixtures {
     }
 
     @Test func favourites() {
-        let context = QueryContext(favouriteMovies: [.tmdb("557")], favouriteShows: [.tmdb("2")])
+        let now = S.day("2025-01-01")
+        let context = QueryContext(history: [], favourites: [
+            Favourite(id: .film(.tmdb("557")), updatedAt: now),
+            Favourite(id: .show(.tmdb("2")), updatedAt: now),
+            Favourite(id: .film(.tmdb("603")), updatedAt: now),
+            // Taken out again later: no longer a favourite.
+            Favourite(id: .film(.tmdb("603")), isFavourite: false, updatedAt: now.addingTimeInterval(60)),
+        ])
         #expect(titles(LibraryFilters(favouritesOnly: true), context) == ["Other Show", "Spider-Man"])
         #expect(titles(LibraryFilters(favouritesOnly: true)).isEmpty)
     }

@@ -50,34 +50,32 @@ public struct QueryContext: Sendable {
     /// The app's history, by ID. A title's entry is looked up under every
     /// ID it is known by and settled by `WatchEntry.winner`.
     public var history: [MovieID: WatchEntry]
-    public var favouriteMovies: Set<MovieID>
-    public var favouriteShows: Set<ShowID>
+    /// Every favourite and removal of one, by the name it is kept under.
+    /// A title's is looked up under every name it may be kept under and
+    /// settled by `FavouritesStore.resolve`.
+    public var favourites: [FavouriteID: Favourite]
     /// What `LibrarySort.Field.random` shuffles by. The same seed gives the
     /// same order; pick a new one per session.
     public var randomSeed: UInt64
 
     public init(
         history: [MovieID: WatchEntry] = [:],
-        favouriteMovies: Set<MovieID> = [],
-        favouriteShows: Set<ShowID> = [],
+        favourites: [FavouriteID: Favourite] = [:],
         randomSeed: UInt64 = 0
     ) {
         self.history = history
-        self.favouriteMovies = favouriteMovies
-        self.favouriteShows = favouriteShows
+        self.favourites = favourites
         self.randomSeed = randomSeed
     }
 
     public init(
         history: [WatchEntry],
-        favouriteMovies: Set<MovieID> = [],
-        favouriteShows: Set<ShowID> = [],
+        favourites: [Favourite] = [],
         randomSeed: UInt64 = 0
     ) {
         self.init(
             history: Dictionary(history.map { ($0.id, $0) }, uniquingKeysWith: WatchEntry.winner),
-            favouriteMovies: favouriteMovies,
-            favouriteShows: favouriteShows,
+            favourites: Dictionary(favourites.map { ($0.id, $0) }, uniquingKeysWith: Favourite.winner),
             randomSeed: randomSeed
         )
     }
@@ -452,9 +450,8 @@ final class Title: @unchecked Sendable {
     }
 
     func isFavourite(in context: QueryContext) -> Bool {
-        isShow
-            ? showIDs.contains(where: context.favouriteShows.contains)
-            : movieIDs.contains(where: context.favouriteMovies.contains)
+        let names = isShow ? showIDs.map(FavouriteID.show) : movieIDs.map(FavouriteID.film)
+        return FavouritesStore.resolve(names.compactMap { context.favourites[$0] })?.isFavourite == true
     }
 
     // MARK: Sorting

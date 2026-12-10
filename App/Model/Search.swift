@@ -12,7 +12,7 @@ import Search
 extension AppModel {
     /// The app's own history and favourites, as queries read them.
     var queryContext: QueryContext {
-        QueryContext(history: watchEntries, randomSeed: randomSeed)
+        QueryContext(history: watchEntries, favourites: favouriteEntries, randomSeed: randomSeed)
     }
 
     func sort(for section: LibrarySection) -> LibrarySort {
