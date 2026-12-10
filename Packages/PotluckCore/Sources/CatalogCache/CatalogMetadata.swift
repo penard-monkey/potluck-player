@@ -57,6 +57,9 @@ public struct PersonCredit: Codable, Sendable, Hashable {
 /// screens sort, filter and group by. Every field may be empty; a server
 /// that has not fetched metadata knows none of it.
 public struct CatalogMetadata: Codable, Sendable, Hashable {
+    /// The title in the original language (`OriginalTitle`), when the
+    /// server has one.
+    public var originalTitle: String?
     public var genres: [String]
     /// In the server's order, which is billing order for actors.
     public var people: [PersonCredit]
@@ -75,6 +78,7 @@ public struct CatalogMetadata: Codable, Sendable, Hashable {
     public var releaseDate: Date?
 
     public init(
+        originalTitle: String? = nil,
         genres: [String] = [],
         people: [PersonCredit] = [],
         studios: [String] = [],
@@ -85,6 +89,7 @@ public struct CatalogMetadata: Codable, Sendable, Hashable {
         dateAdded: Date? = nil,
         releaseDate: Date? = nil
     ) {
+        self.originalTitle = originalTitle
         self.genres = genres
         self.people = people
         self.studios = studios

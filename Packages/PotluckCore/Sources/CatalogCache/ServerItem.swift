@@ -12,7 +12,7 @@ import JellyfinAPI
 
 /// The `Fields` that bring the metadata of a film or series. The ratings
 /// come without asking.
-let metadataFields: [ItemFields] = [.genres, .people, .studios, .tags, .dateCreated]
+let metadataFields: [ItemFields] = [.originalTitle, .genres, .people, .studios, .tags, .dateCreated]
 
 /// One file of an item, with its streams.
 struct ServerSource: Decodable {
@@ -56,6 +56,7 @@ struct ServerNamed: Decodable {
 
 /// An item of the server's answer that may carry metadata.
 protocol ServerMetadataItem {
+    var OriginalTitle: String? { get }
     var Genres: [String]? { get }
     var People: [ServerPerson]? { get }
     var Studios: [ServerNamed]? { get }
@@ -70,6 +71,7 @@ protocol ServerMetadataItem {
 extension ServerMetadataItem {
     var metadata: CatalogMetadata {
         CatalogMetadata(
+            originalTitle: OriginalTitle?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
             genres: cleaned(Genres ?? []),
             people: (People ?? []).compactMap { person in
                 guard let name = person.Name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty

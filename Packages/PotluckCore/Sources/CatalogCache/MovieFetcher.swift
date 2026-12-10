@@ -133,6 +133,7 @@ private struct ItemsPage: Decodable {
         let UserData: PlayState?
         let Name: String?
         let SortName: String?
+        let OriginalTitle: String?
         let ProductionYear: Int?
         let ProviderIds: [String: String?]?
         let RunTimeTicks: Int64?

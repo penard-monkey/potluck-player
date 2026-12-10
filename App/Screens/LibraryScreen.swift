@@ -8,6 +8,7 @@ import CatalogCache
 import HealthChecks
 import Merging
 import Remotes
+import Search
 import SwiftUI
 import WatchHistory
 
@@ -16,19 +17,14 @@ import WatchHistory
 /// itself when a server holding it comes back.
 struct LibraryScreen: View {
     @Environment(AppModel.self) private var app
-    @State private var search = ""
 
-    private var words: String { search.trimmingCharacters(in: .whitespaces) }
+    private var words: String { app.searchText.trimmingCharacters(in: .whitespaces) }
 
-    private var films: [LibraryEntry] {
-        guard !words.isEmpty else { return app.entries }
-        return app.entries.filter { $0.movie.title.localizedCaseInsensitiveContains(words) }
-    }
+    /// Found by title, original title, people, genres, studios,
+    /// collections, tags and overview, in the section's order.
+    private var films: [LibraryEntry] { app.films(matching: words) }
 
-    private var shows: [ShowEntry] {
-        guard !words.isEmpty else { return app.showEntries }
-        return app.showEntries.filter { $0.show.title.localizedCaseInsensitiveContains(words) }
-    }
+    private var shows: [ShowEntry] { app.shows(matching: words) }
 
     private var isEmpty: Bool { app.entries.isEmpty && app.showEntries.isEmpty }
 
@@ -75,7 +71,7 @@ struct LibraryScreen: View {
                     description: Text("None of your servers has any.")
                 )
             } else if nothingFound {
-                ContentUnavailableView.search(text: search)
+                ContentUnavailableView.search(text: app.searchText)
             } else {
                 grid
             }
@@ -84,7 +80,7 @@ struct LibraryScreen: View {
         #if !os(macOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .searchable(text: $search, prompt: "Search")
+        .searchable(text: $app.searchText, prompt: "Titles, people, genres")
         .toolbar {
             if !isEmpty {
                 ToolbarItem(placement: .principal) {
@@ -93,6 +89,11 @@ struct LibraryScreen: View {
                     }
                     .pickerStyle(.segmented)
                     .fixedSize()
+                }
+            }
+            if !sectionIsEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    SortMenu(sort: sortBinding)
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -104,6 +105,12 @@ struct LibraryScreen: View {
                 .help("Servers")
             }
         }
+    }
+
+    /// The section's order, kept in the app model.
+    private var sortBinding: Binding<LibrarySort> {
+        let section = app.section
+        return Binding { app.sort(for: section) } set: { app.sorts[section] = $0 }
     }
 
     private var grid: some View {
@@ -148,6 +155,37 @@ struct LibraryScreen: View {
 }
 
 /// Says which servers are away, above the grid. Opens the servers screen.
+/// The grid's order: a field, and which way.
+private struct SortMenu: View {
+    @Binding var sort: LibrarySort
+
+    var body: some View {
+        Menu {
+            Picker("Sort By", selection: field) {
+                ForEach(LibrarySort.Field.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
+            if sort.field != .random {
+                let labels = sort.field.directionLabels
+                Picker("Order", selection: $sort.ascending) {
+                    Text(labels.ascending).tag(true)
+                    Text(labels.descending).tag(false)
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
+        .help("Sort by \(sort.field.label)")
+    }
+
+    /// Choosing a field starts it in its usual direction: names from A,
+    /// dates from the newest, scores from the highest.
+    private var field: Binding<LibrarySort.Field> {
+        Binding { sort.field } set: { sort = LibrarySort($0) }
+    }
+}
+
 private struct ServerTroubleBanner: View {
     @Environment(AppModel.self) private var app
     let remotes: [Remote]

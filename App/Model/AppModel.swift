@@ -12,6 +12,7 @@ import Merging
 import Network
 import Observation
 import Remotes
+import Search
 import WatchHistory
 
 /// Where the app's navigation can go. Titles are named by their catalog ID,
@@ -74,6 +75,16 @@ final class AppModel {
     /// False until the merged catalog has been read once.
     private(set) var hasLoadedLibrary = false
     private(set) var showEntries: [ShowEntry] = []
+    /// The catalog made ready for queries; nil until it has been read once.
+    private(set) var searchCatalog: SearchCatalog?
+    /// What the grid's search field holds.
+    var searchText = ""
+    /// The grid's order, per section, kept between launches.
+    var sorts: [LibrarySection: LibrarySort] = AppModel.savedSorts() {
+        didSet { AppModel.saveSorts(sorts) }
+    }
+    /// What a random order shuffles by: one order per launch.
+    @ObservationIgnored let randomSeed = UInt64.random(in: 0 ... .max)
     private(set) var watchEntries: [MovieID: WatchEntry] = [:]
     /// Every favourite and removal of one, by the name it is kept under.
     private(set) var favouriteEntries: [FavouriteID: Favourite] = [:]
@@ -143,15 +154,14 @@ final class AppModel {
                 }
             },
             Task { [self] in
-                for await entries in library.updates() {
-                    self.entries = entries
+                // Films, shows and collections merged in one go, and made
+                // ready for search away from the main thread.
+                for await index in library.indexUpdates() {
+                    let catalog = await Task.detached(priority: .userInitiated) { SearchCatalog(index) }.value
+                    entries = index.movies
+                    showEntries = index.shows
+                    searchCatalog = catalog
                     hasLoadedLibrary = true
-                    refreshContinueWatching()
-                }
-            },
-            Task { [self] in
-                for await shows in library.showUpdates() {
-                    showEntries = shows
                     refreshContinueWatching()
                 }
             },

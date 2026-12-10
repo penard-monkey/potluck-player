@@ -501,8 +501,9 @@ private struct TVContinueCard: View {
     }
 }
 
-/// Films and shows by name. Typing with a remote is slow, so it finds as
-/// each letter is entered.
+/// Films and shows by name, original title, people, genres, studios,
+/// collections, tags and overview. Typing with a remote is slow, so it
+/// finds as each letter is entered.
 struct TVSearchScreen: View {
     @Environment(AppModel.self) private var app
     @State private var search = ""
@@ -510,11 +511,11 @@ struct TVSearchScreen: View {
     private var words: String { search.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        let films = app.entries.filter { $0.movie.title.localizedCaseInsensitiveContains(words) }
-        let shows = app.showEntries.filter { $0.show.title.localizedCaseInsensitiveContains(words) }
+        let films = words.isEmpty ? [] : app.films(matching: words)
+        let shows = words.isEmpty ? [] : app.shows(matching: words)
         ScrollView {
             if words.isEmpty {
-                Text("Search films and shows by name.")
+                Text("Search films and shows by title, person or genre.")
                     .foregroundStyle(.secondary)
                     .padding(.top, 60)
             } else if films.isEmpty, shows.isEmpty {

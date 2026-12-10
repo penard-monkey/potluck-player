@@ -86,6 +86,7 @@ public struct MergedPerson: Hashable, Sendable, Identifiable {
 
 /// A film's or show's metadata, merged from its copies.
 ///
+/// - **Original titles**: every copy's, matched by `MatchName`.
 /// - **Genres, studios and tags**: every copy's, matched by `MatchName`,
 ///   in the order first seen; the first spelling met is kept.
 /// - **People**: matched by name and kind (person IDs differ between
@@ -99,6 +100,8 @@ public struct MergedPerson: Hashable, Sendable, Identifiable {
 ///   not new.
 /// - **Release date**: the day most copies give; on a tie, the earliest.
 public struct MergedMetadata: Hashable, Sendable {
+    /// Every copy's original title, the first spelling of each kept.
+    public let originalTitles: [String]
     public let genres: [String]
     public let people: [MergedPerson]
     public let studios: [String]
@@ -112,6 +115,7 @@ public struct MergedMetadata: Hashable, Sendable {
     public let releaseDate: Date?
 
     public init(
+        originalTitles: [String] = [],
         genres: [String] = [],
         people: [MergedPerson] = [],
         studios: [String] = [],
@@ -122,6 +126,7 @@ public struct MergedMetadata: Hashable, Sendable {
         dateAdded: Date? = nil,
         releaseDate: Date? = nil
     ) {
+        self.originalTitles = originalTitles
         self.genres = genres
         self.people = people
         self.studios = studios
@@ -154,6 +159,7 @@ public struct MergedMetadata: Hashable, Sendable {
     public static func merge(_ copies: [(remoteID: RemoteID, metadata: CatalogMetadata)]) -> MergedMetadata {
         let all = copies.map(\.metadata)
         return MergedMetadata(
+            originalTitles: union(all.map { $0.originalTitle.map { [$0] } ?? [] }),
             genres: union(all.map(\.genres)),
             people: people(copies),
             studios: union(all.map(\.studios)),

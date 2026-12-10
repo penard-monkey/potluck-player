@@ -9,6 +9,7 @@ import CatalogCache
 import Foundation
 import Merging
 import Remotes
+import Search
 import WatchHistory
 
 /// Things a debug build does at launch when asked through its environment,
@@ -40,6 +41,10 @@ import WatchHistory
 ///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
 ///   seconds, to reach past what the engine has buffered.
 /// - `POTLUCK_SECTION=shows`: show the grid of shows (`=films` for films).
+/// - `POTLUCK_SEARCH`: type this in the grid's search field.
+/// - `POTLUCK_SORT=dateAdded`: sort the grid's section by this field
+///   (`LibrarySort.Field`), in its usual direction; `dateAdded:asc` or
+///   `:desc` sets the direction.
 /// - `POTLUCK_OPEN_SHOW`: open the first show whose name contains this.
 ///   `POTLUCK_EPISODE=s1e3` names an episode of it, and with
 ///   `POTLUCK_AUTOPLAY=1` that episode is played once it is playable (with no
@@ -109,6 +114,16 @@ extension AppModel {
         if let wanted = environment["POTLUCK_SECTION"], let section = LibrarySection(rawValue: wanted.capitalized) {
             self.section = section
         }
+        if let wanted = environment["POTLUCK_SORT"] {
+            let parts = wanted.split(separator: ":").map(String.init)
+            if let field = LibrarySort.Field(rawValue: parts[0]) {
+                let ascending = parts.count > 1 ? parts[1] == "asc" : nil
+                sorts[section] = LibrarySort(field, ascending: ascending)
+            } else {
+                Log.app("POTLUCK_SORT: no such field")
+            }
+        }
+        if let text = environment["POTLUCK_SEARCH"] { searchText = text }
         if let wanted = environment["POTLUCK_OPEN_SHOW"] {
             await openShow(named: wanted, environment: environment)
             return
