@@ -50,6 +50,8 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     private var hasPlayed = false
     private var startAt: Duration = .zero
     private var legible: AVMediaSelectionGroup?
+    private var audible: AVMediaSelectionGroup?
+    public private(set) var rate = 1.0
     private var externalObservation: NSKeyValueObservation?
     private var statusObservation: NSKeyValueObservation?
 
@@ -117,11 +119,45 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     }
 
     public var subtitleTracks: [PlayerTrack] {
-        guard let legible, let item else { return [] }
-        let selected = item.currentMediaSelection.selectedMediaOption(in: legible)
-        return legible.options.enumerated().map { index, option in
-            PlayerTrack(id: index, name: option.displayName, isSelected: option == selected)
+        tracks(in: legible, fallback: "Subtitles")
+    }
+
+    public var audioTracks: [PlayerTrack] {
+        tracks(in: audible, fallback: "Track")
+    }
+
+    public func selectAudioTrack(_ id: PlayerTrack.ID) {
+        guard let audible, let item, audible.options.indices.contains(id) else { return }
+        item.select(audible.options[id], in: audible)
+    }
+
+    // Chapters: the converted version AirPlay plays has none, so the
+    // default (no chapters) stands.
+
+    public func setRate(_ rate: Double) {
+        self.rate = rate
+        // `play()` starts at the default rate; a stream already playing
+        // changes now. The device may not follow every speed.
+        player.defaultRate = Float(rate)
+        if player.rate != 0 { player.rate = Float(rate) }
+    }
+
+    /// AVFoundation's options of one kind, with their languages.
+    private func tracks(in group: AVMediaSelectionGroup?, fallback: String) -> [PlayerTrack] {
+        guard let group, let item else { return [] }
+        let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+        return group.options.enumerated().map { index, option in
+            PlayerTrack(
+                id: index,
+                title: option.displayName,
+                languageCode: option.extendedLanguageTag ?? option.locale?.identifier,
+                isForced: option.hasMediaCharacteristic(.containsOnlyForcedSubtitles),
+                isDefault: group.defaultOption == option,
+                isSelected: option == selected,
+                fallbackName: "\(fallback) \(index + 1)"
+            )
         }
+        .numberingDuplicates()
     }
 
     public func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
@@ -199,6 +235,7 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         isReady = false
         hasPlayed = false
         legible = nil
+        audible = nil
     }
 
     // MARK: What AVPlayer says
@@ -223,8 +260,11 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         }
         guard ready === item else { return }
         legible = try? await ready.asset.loadMediaSelectionGroup(for: .legible)
+        audible = try? await ready.asset.loadMediaSelectionGroup(for: .audible)
         guard ready === item else { return }
         if let legible { ready.select(nil, in: legible) }
+        // The app chooses the tracks from the person's languages now.
+        continuation.yield(.tracksLoaded)
         refreshSending()
         if wantsToPlay { player.play() }
     }

@@ -171,6 +171,7 @@ targets:
           - Screens/ShowDetailScreen.swift
           - Screens/PlayerScreen.swift
           - Screens/ServersScreen.swift
+          - Screens/LanguagesScreen.swift
           - Screens/AboutScreen.swift
           - Debug/DebugMenu.swift
           - Debug/DevServers.swift

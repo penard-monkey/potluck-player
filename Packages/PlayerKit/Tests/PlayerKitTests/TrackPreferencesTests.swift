@@ -57,6 +57,14 @@ import Testing
         #expect(choice(["de", "pt"], .foreignAudio) == TrackChoice(audio: 1, subtitle: nil))
     }
 
+    @Test func forcedSubtitlesOnlyGoWithTheirOwnSound() {
+        // Spanish dub, and only an English forced track: it is for the
+        // English version, so nothing is shown.
+        let preferences = TrackPreferences(languages: ["es", "en"], subtitles: .foreignAudio)
+        let choice = preferences.choose(audio: audio, subtitles: [track(11, "eng", forced: true)])
+        #expect(choice == TrackChoice(audio: 2, subtitle: nil))
+    }
+
     @Test func foreignSoundGetsFullSubtitles() {
         let preferences = TrackPreferences(languages: ["es"], subtitles: .foreignAudio)
         let choice = preferences.choose(audio: [track(1, "eng")], subtitles: subtitles)

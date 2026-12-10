@@ -452,15 +452,21 @@ final class AppModel {
         await model.finish()
         guard playback === model else { return }
         playback = nil
-        play(episode, of: show)
+        // The speed, the tracks chosen by hand and the sleep timer go on.
+        begin(.episode(episode, of: show), at: resumePosition(for: episode.episode), carrying: model.carryover)
     }
 
-    private func begin(_ item: PlaybackModel.Item, at position: TimeInterval) {
+    private func begin(
+        _ item: PlaybackModel.Item, at position: TimeInterval,
+        carrying carryover: PlaybackModel.Carryover = PlaybackModel.Carryover()
+    ) {
         guard let player = Engine.makePlayer() else {
             Log.playback("No playback engine was built into this copy of the app")
             return
         }
-        let model = PlaybackModel(item: item, startAt: .seconds(position), player: player, app: self)
+        let model = PlaybackModel(
+            item: item, startAt: .seconds(position), player: player, app: self, carrying: carryover
+        )
         playback = model
         model.begin()
     }

@@ -120,11 +120,13 @@ extension TrackPreferences {
         return nil
     }
 
-    /// A forced track, which goes with the sound: in its language first,
-    /// then in the person's.
+    /// A forced track goes with the sound in its own language: it holds the
+    /// lines of that version that are in another language, or signs. An
+    /// English one over the Spanish dub would be the wrong lines. With no
+    /// language said for the sound, the person's first that has one.
     private func forced(in tracks: [PlayerTrack], audioLanguage: String?) -> PlayerTrack? {
         let forced = tracks.filter(\.isForced)
-        for language in [audioLanguage].compactMap(\.self) + languages {
+        for language in audioLanguage.map { [$0] } ?? languages {
             if let track = best(forced.filter { $0.language == language }) { return track }
         }
         return nil

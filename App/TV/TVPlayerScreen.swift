@@ -9,9 +9,10 @@ import SwiftUI
 /// The player on a TV: the picture, driven by the remote.
 ///
 /// While a film plays there is one thing in focus, the picture itself:
-/// pressing it pauses, left and right skip, down chooses subtitles, and the
-/// back button hides what is shown over the picture and then closes the
-/// player. The buttons of a message (a server that stopped, the next
+/// pressing it pauses, left and right skip, down opens the panel of
+/// chapters, sound, subtitles, speed and the sleep timer, and the back
+/// button closes the panel, hides what is shown over the picture and then
+/// closes the player. The buttons of a message (a server that stopped, the next
 /// episode) take the focus while they are up.
 struct TVPlayerScreen: View {
     @Environment(AppModel.self) private var app
@@ -19,8 +20,13 @@ struct TVPlayerScreen: View {
 
     @State private var showsControls = true
     @State private var hideTask: Task<Void, Never>?
-    @State private var choosesSubtitles = false
+    /// The panel down opens, on this tab; nil while it is closed.
+    @State private var panel: PanelTab?
     @FocusState private var focus: Target?
+    @FocusState private var focusedTab: PanelTab?
+    /// The card in focus, as "tab/index", so that moving down from the
+    /// tabs can land on the chosen one rather than the nearest.
+    @FocusState private var focusedChoice: String?
 
     private enum Target {
         case picture, message
@@ -48,14 +54,19 @@ struct TVPlayerScreen: View {
             }
             .buttonStyle(TVPictureStyle())
             .focused($focus, equals: .picture)
-            .disabled(hasMessage)
+            .disabled(hasMessage || panel != nil)
             .onMoveCommand(perform: move)
             .ignoresSafeArea()
 
             status
 
-            if showsControls || !isPlaying, !hasMessage {
+            if showsControls || !isPlaying, !hasMessage, panel == nil {
                 controls.transition(.opacity)
+            }
+
+            if let panel, !hasMessage {
+                panelView(panel)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if let ending = playback.ending {
@@ -76,6 +87,7 @@ struct TVPlayerScreen: View {
         }
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.2), value: showsControls)
+        .animation(.easeInOut(duration: 0.2), value: panel)
         .animation(.easeInOut(duration: 0.25), value: playback.notice)
         .onPlayPauseCommand {
             guard canControl else { return }
@@ -83,21 +95,13 @@ struct TVPlayerScreen: View {
             revealControls()
         }
         .onExitCommand {
-            if showsControls, isPlaying {
+            if panel != nil {
+                closePanel()
+            } else if showsControls, isPlaying {
                 hideTask?.cancel()
                 showsControls = false
             } else {
                 app.closePlayback()
-            }
-        }
-        .confirmationDialog("Subtitles", isPresented: $choosesSubtitles, titleVisibility: .visible) {
-            Button(playback.subtitleTracks.contains(where: \.isSelected) ? "Off" : "Off (chosen)") {
-                playback.selectSubtitles(nil)
-            }
-            ForEach(playback.subtitleTracks) { track in
-                Button(track.isSelected ? "\(track.name) (chosen)" : track.name) {
-                    playback.selectSubtitles(track.id)
-                }
             }
         }
         .onAppear {
@@ -105,7 +109,12 @@ struct TVPlayerScreen: View {
             revealControls()
         }
         .onChange(of: hasMessage) { _, hasMessage in
+            if hasMessage { panel = nil }
             focus = hasMessage ? .message : .picture
+        }
+        .onChange(of: focusedTab) { _, tab in
+            // Moving along the tabs shows each one's choices.
+            if let tab { panel = tab }
         }
         .onDisappear { hideTask?.cancel() }
     }
@@ -131,8 +140,8 @@ struct TVPlayerScreen: View {
             playback.skip(by: playback.isPaused ? .zero - Self.leap : Self.back)
         case .right where canControl:
             playback.skip(by: playback.isPaused ? Self.leap : Self.forward)
-        case .down where !playback.subtitleTracks.isEmpty:
-            choosesSubtitles = true
+        case .down:
+            openPanel()
         default:
             break
         }
@@ -255,6 +264,7 @@ struct TVPlayerScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topTrailing) { indicators }
             .background(alignment: .top) { shade(from: .top) }
 
             Spacer()
@@ -275,7 +285,7 @@ struct TVPlayerScreen: View {
         var parts = playback.isPaused
             ? ["Press to play", "Left and right: 5 minutes"]
             : ["Press to pause", "Left: back 10 seconds", "Right: forward 30 seconds"]
-        if !playback.subtitleTracks.isEmpty { parts.append("Down: subtitles") }
+        parts.append(playback.chapters.isEmpty ? "Down: subtitles, speed, sleep timer" : "Down: chapters and more")
         return parts.joined(separator: "  ·  ")
     }
 
@@ -301,6 +311,217 @@ struct TVPlayerScreen: View {
             }
         }
         .font(.callout)
+    }
+
+    /// The speed when it is not normal, and the sleep timer while it runs.
+    private var indicators: some View {
+        HStack(spacing: 30) {
+            if playback.rate != 1 {
+                Label(playback.rate.formattedAsRate, systemImage: "gauge.with.needle")
+            }
+            if let text = sleepText {
+                Label(text, systemImage: "moon.zzz.fill")
+                    .monospacedDigit()
+            }
+        }
+        .font(.callout)
+    }
+
+    private var sleepText: String? {
+        if let left = playback.sleepTimeLeft { return left.formattedAsCountdown }
+        return playback.sleepTimer == .endOfItem ? "At the end" : nil
+    }
+
+    // MARK: The panel
+
+    enum PanelTab: Hashable {
+        case chapters, sound, subtitles, speed, sleep
+
+        var title: String {
+            switch self {
+            case .chapters: "Chapters"
+            case .sound: "Sound"
+            case .subtitles: "Subtitles"
+            case .speed: "Speed"
+            case .sleep: "Sleep Timer"
+            }
+        }
+    }
+
+    private var tabs: [PanelTab] {
+        var tabs: [PanelTab] = []
+        if !playback.chapters.isEmpty { tabs.append(.chapters) }
+        if playback.audioTracks.count > 1 { tabs.append(.sound) }
+        if !playback.subtitleTracks.isEmpty { tabs.append(.subtitles) }
+        return tabs + [.speed, .sleep]
+    }
+
+    private func openPanel() {
+        guard !hasMessage else { return }
+        let first = tabs.contains(.subtitles) && !tabs.contains(.chapters) ? .subtitles : tabs[0]
+        panel = first
+        Task {
+            // Once the panel is on screen, its tab can take the focus.
+            try? await Task.sleep(for: .milliseconds(50))
+            focusedTab = first
+        }
+    }
+
+    private func closePanel() {
+        panel = nil
+        focus = .picture
+        revealControls()
+    }
+
+    private func panelView(_ tab: PanelTab) -> some View {
+        VStack {
+            Spacer()
+            VStack(alignment: .leading, spacing: 30) {
+                HStack(spacing: 20) {
+                    ForEach(tabs, id: \.self) { item in
+                        Button(item.title) { panel = item }
+                            .buttonStyle(.bordered)
+                            .tint(item == tab ? .white : nil)
+                            .focused($focusedTab, equals: item)
+                    }
+                }
+                .focusSection()
+
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 24) { choices(for: tab) }
+                            // A new row for each tab, not the last one's cards.
+                            .id(tab)
+                            .padding(.vertical, 20)
+                            .padding(.horizontal, 4)
+                    }
+                    .scrollClipDisabled()
+                    // Only as tall as its cards: the panel stays at the bottom.
+                    .frame(height: 170)
+                    .onAppear { scrollToChosen(tab, reader) }
+                    .onChange(of: tab) { _, tab in scrollToChosen(tab, reader) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
+                .defaultFocus($focusedChoice, chosenKey(tab), priority: .userInitiated)
+            }
+            .padding(50)
+            .frame(maxWidth: .infinity)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 30))
+
+            .padding(.horizontal, 20)
+        }
+        .foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private func choices(for tab: PanelTab) -> some View {
+        switch tab {
+        case .chapters:
+            let current = playback.currentChapter
+            ForEach(Array(playback.chapters.enumerated()), id: \.offset) { index, chapter in
+                choice(
+                    chapter.title ?? "Chapter \(index + 1)", detail: chapter.start.formattedAsTime,
+                    isChosen: index == current, key: "chapters/\(index)"
+                ) {
+                    playback.jump(toChapter: index)
+                    closePanel()
+                }
+                .id(index)
+            }
+        case .sound:
+            ForEach(playback.audioTracks) { track in
+                choice(track.name, isChosen: track.isSelected, key: "sound/\(track.id)") { playback.selectAudio(track.id) }
+                    .id(track.id)
+            }
+        case .subtitles:
+            choice("Off", isChosen: !playback.subtitleTracks.contains(where: \.isSelected), key: "subtitles/off") {
+                playback.selectSubtitles(nil)
+            }
+                .id(-1)
+            ForEach(playback.subtitleTracks) { track in
+                choice(track.name, isChosen: track.isSelected, key: "subtitles/\(track.id)") {
+                    playback.selectSubtitles(track.id)
+                }
+                    .id(track.id)
+            }
+        case .speed:
+            ForEach(PlaybackSettings.rates, id: \.self) { rate in
+                choice(
+                    rate.formattedAsRate, detail: rate == 1 ? "Normal" : nil, isChosen: playback.rate == rate,
+                    key: "speed/\(rate)"
+                ) {
+                    playback.setRate(rate)
+                }
+            }
+        case .sleep:
+            choice("Off", isChosen: playback.sleepTimer == nil, key: "sleep/off") { playback.setSleepTimer(nil) }
+            ForEach(PlaybackSettings.sleepMinutes, id: \.self) { minutes in
+                choice("\(minutes) min", isChosen: false, key: "sleep/\(minutes)") {
+                    playback.setSleepTimer(minutes: minutes)
+                }
+            }
+            choice(
+                "End of This \(isEpisode ? "Episode" : "Film")", detail: sleepText,
+                isChosen: playback.sleepTimer == .endOfItem, key: "sleep/end"
+            ) { playback.setSleepTimer(.endOfItem) }
+        }
+    }
+
+    private var isEpisode: Bool {
+        if case .episode = playback.item { true } else { false }
+    }
+
+    private func choice(
+        _ title: String, detail: String? = nil, isChosen: Bool, key: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    if isChosen { Image(systemName: "checkmark") }
+                    Text(title)
+                        .lineLimit(1)
+                }
+                .font(.callout.weight(isChosen ? .semibold : .regular))
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .frame(minWidth: 140, maxWidth: 420, alignment: .leading)
+            .padding(.horizontal, 26)
+            .padding(.vertical, 16)
+        }
+        .buttonStyle(.card)
+        .focused($focusedChoice, equals: key)
+    }
+
+    /// The key of the card that is chosen on a tab.
+    private func chosenKey(_ tab: PanelTab) -> String? {
+        switch tab {
+        case .chapters: playback.currentChapter.map { "chapters/\($0)" }
+        case .sound: playback.audioTracks.first(where: \.isSelected).map { "sound/\($0.id)" }
+        case .subtitles: "subtitles/" + (playback.subtitleTracks.first(where: \.isSelected).map { "\($0.id)" } ?? "off")
+        case .speed: "speed/\(playback.rate)"
+        case .sleep:
+            switch playback.sleepTimer {
+            case nil: "sleep/off"
+            case .endOfItem: "sleep/end"
+            case .at: nil
+            }
+        }
+    }
+
+    /// Brings the chapter playing, or the track in use, into view.
+    private func scrollToChosen(_ tab: PanelTab, _ reader: ScrollViewProxy) {
+        switch tab {
+        case .chapters: if let current = playback.currentChapter { reader.scrollTo(current, anchor: .leading) }
+        case .sound: if let id = playback.audioTracks.first(where: \.isSelected)?.id { reader.scrollTo(id, anchor: .leading) }
+        case .subtitles: reader.scrollTo(playback.subtitleTracks.first(where: \.isSelected)?.id ?? -1, anchor: .leading)
+        case .speed, .sleep: break
+        }
     }
 
     private func shade(from edge: UnitPoint) -> some View {

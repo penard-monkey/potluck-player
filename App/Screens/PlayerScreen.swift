@@ -236,30 +236,7 @@ struct PlayerScreen: View {
                 .padding(.top, 4)
                 Spacer()
                 AirPlayButton()
-                if !playback.subtitleTracks.isEmpty {
-                    Menu {
-                        Button("Off") { playback.selectSubtitles(nil) }
-                        ForEach(playback.subtitleTracks) { track in
-                            Button {
-                                playback.selectSubtitles(track.id)
-                            } label: {
-                                if track.isSelected {
-                                    Label(track.name, systemImage: "checkmark")
-                                } else {
-                                    Text(track.name)
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "captions.bubble")
-                            .font(.title3)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .accessibilityLabel("Subtitles")
-                }
+                extras
             }
             .padding(.horizontal)
             .padding(.top, 8)
@@ -290,6 +267,124 @@ struct PlayerScreen: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
+    }
+
+    // MARK: Chapters, tracks, speed and the sleep timer
+
+    @ViewBuilder
+    private var extras: some View {
+        HStack(spacing: 4) {
+            if !playback.chapters.isEmpty {
+                menu("list.bullet", label: "Chapters") { chapterItems }
+            }
+            if playback.audioTracks.count > 1 || !playback.subtitleTracks.isEmpty {
+                menu("captions.bubble", label: "Sound and Subtitles") { trackItems }
+            }
+            menu("gauge.with.needle", label: "Speed", text: playback.rate == 1 ? nil : playback.rate.formattedAsRate) {
+                Picker("Speed", selection: Binding(get: { playback.rate }, set: { playback.setRate($0) })) {
+                    ForEach(PlaybackSettings.rates, id: \.self) { Text($0.formattedAsRate).tag($0) }
+                }
+                .pickerStyle(.inline)
+            }
+            menu(
+                playback.sleepTimer == nil ? "moon.zzz" : "moon.zzz.fill", label: "Sleep Timer",
+                text: sleepText
+            ) { sleepItems }
+        }
+    }
+
+    @ViewBuilder
+    private var chapterItems: some View {
+        let current = playback.currentChapter
+        Section("Chapters") {
+            ForEach(Array(playback.chapters.enumerated()), id: \.offset) { index, chapter in
+                Button {
+                    playback.jump(toChapter: index)
+                    revealControls()
+                } label: {
+                    let name = "\(chapter.title ?? "Chapter \(index + 1)")  \(chapter.start.formattedAsTime)"
+                    if index == current {
+                        Label(name, systemImage: "checkmark")
+                    } else {
+                        Text(name)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var trackItems: some View {
+        if playback.audioTracks.count > 1 {
+            Section("Sound") {
+                ForEach(playback.audioTracks) { track in
+                    checked(track.name, track.isSelected) { playback.selectAudio(track.id) }
+                }
+            }
+        }
+        if !playback.subtitleTracks.isEmpty {
+            Section("Subtitles") {
+                checked("Off", !playback.subtitleTracks.contains(where: \.isSelected)) { playback.selectSubtitles(nil) }
+                ForEach(playback.subtitleTracks) { track in
+                    checked(track.name, track.isSelected) { playback.selectSubtitles(track.id) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sleepItems: some View {
+        Section("Sleep Timer") {
+            checked("Off", playback.sleepTimer == nil) { playback.setSleepTimer(nil) }
+            ForEach(PlaybackSettings.sleepMinutes, id: \.self) { minutes in
+                Button("\(minutes) minutes") { playback.setSleepTimer(minutes: minutes) }
+            }
+            checked(endOfItemTitle, playback.sleepTimer == .endOfItem) { playback.setSleepTimer(.endOfItem) }
+        }
+    }
+
+    private var endOfItemTitle: String {
+        if case .episode = playback.item { "End of This Episode" } else { "End of This Film" }
+    }
+
+    /// What the sleep timer's button says while it runs.
+    private var sleepText: String? {
+        if let left = playback.sleepTimeLeft { return left.formattedAsCountdown }
+        return playback.sleepTimer == .endOfItem ? "End" : nil
+    }
+
+    private func checked(_ title: String, _ isChecked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if isChecked {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+    }
+
+    private func menu(
+        _ systemImage: String, label: String, text: String? = nil, @ViewBuilder content: () -> some View
+    ) -> some View {
+        Menu {
+            content()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.title3)
+                if let text {
+                    Text(text)
+                        .font(.callout.monospacedDigit())
+                }
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(label)
+        .accessibilityValue(text ?? "")
     }
 
     private var canControl: Bool {

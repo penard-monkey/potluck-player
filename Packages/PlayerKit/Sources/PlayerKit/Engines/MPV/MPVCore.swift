@@ -71,6 +71,10 @@ final class MPVCore: @unchecked Sendable {
             // iPad; these still hold minutes of an ordinary film.
             "demuxer-max-bytes": "64MiB",
             "demuxer-max-back-bytes": "16MiB",
+            // Text subtitles sized to the picture, not the window: on an
+            // iPad held upright the picture is a band across the middle,
+            // and subtitles sized to the window covered a third of it.
+            "sub-scale-with-window": "no",
         ]
         // Sound through AVFoundation, never mpv's CoreAudio output: with that
         // one, this build of mpv crashes the app when the Mac's audio devices

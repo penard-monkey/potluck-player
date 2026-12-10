@@ -296,6 +296,8 @@ final class PlayerTestModel {
                     facts.videoOutput,
                 ].compactMap(\.self).joined(separator: " · ")
             }
+        case .tracksLoaded:
+            subtitles = player.subtitleTracks
         case .ended:
             status = "\(engineName): played to the end"
         case let .failed(failure, at):

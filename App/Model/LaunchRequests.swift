@@ -72,6 +72,12 @@ import WatchHistory
 ///   countdown into the next episode quickly.
 /// - `POTLUCK_WATCHED=s1e1,s1e2`: with `POTLUCK_OPEN_SHOW`, mark these
 ///   episodes of it watched first, for pictures of a show partly watched.
+/// - `POTLUCK_RATE=1.5`: once playback starts, play at this speed.
+///   `POTLUCK_SLEEP=0.5` sets the sleep timer to that many minutes (`end`
+///   for the end of the film or episode). `POTLUCK_CHAPTER=3` jumps to that
+///   chapter, counted from 1, once the stream has listed them.
+///   The languages and subtitles setting can be given as launch arguments:
+///   `-preferredLanguages es,en -subtitleMode always`.
 /// - `POTLUCK_FAVOURITE='Big Buck;Sintel'`: make the first film or show whose
 ///   name contains each part a favourite, once it is listed.
 extension AppModel {
@@ -266,11 +272,34 @@ extension AppModel {
     }
 
     private func seekIfAsked(_ environment: [String: String]) async {
+        await applyPlayerRequests(environment)
         let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }
         guard seek.count == 2 else { return }
         try? await Task.sleep(for: .seconds(seek[0]))
         Log.playback("POTLUCK_SEEK: seeking to \(Duration.seconds(seek[1]).formattedAsTime)")
         playback?.seek(to: .seconds(seek[1]))
+    }
+
+    private func applyPlayerRequests(_ environment: [String: String]) async {
+        guard let playback else { return }
+        if let rate = environment["POTLUCK_RATE"].flatMap(Double.init) { playback.setRate(rate) }
+        if let sleep = environment["POTLUCK_SLEEP"] {
+            if sleep == "end" {
+                playback.setSleepTimer(.endOfItem)
+            } else if let minutes = Double(sleep) {
+                playback.setSleepTimer(.at(.now + .seconds(minutes * 60)))
+            }
+            Log.playback("POTLUCK_SLEEP: sleep timer \(sleep)")
+        }
+        if let chapter = environment["POTLUCK_CHAPTER"].flatMap(Int.init) {
+            Task {
+                for _ in 0 ..< 120 where playback.chapters.isEmpty {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                Log.playback("POTLUCK_CHAPTER: jumping to chapter \(chapter) of \(playback.chapters.count)")
+                playback.jump(toChapter: chapter - 1)
+            }
+        }
     }
 
     private func openShow(named wanted: String, environment: [String: String]) async {
