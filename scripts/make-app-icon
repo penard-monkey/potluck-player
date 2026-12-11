@@ -1,0 +1,291 @@
+#!/usr/bin/env swift
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+// Draws the app icon, a cooking pot with a play button cut out of it, and
+// writes every image the asset catalogs need.
+//
+//     scripts/make-app-icon
+//
+// App/Assets.xcassets/AppIcon.appiconset, for the iPad, iPhone and Mac:
+//   - the iPad and iPhone icon, a full square with no alpha channel, which
+//     the system rounds off; and its dark and tinted versions (iOS 18 and
+//     later), the pot alone on a clear background, as Apple asks;
+//   - the Mac's, drawn already rounded, inside the margin Mac icons keep.
+//
+// App/TV/Assets.xcassets, for the Apple TV: the layered icon, at 400x240
+// (1x and 2x) and 1280x768 for the App Store, and the Top Shelf images.
+//
+// Run it again after changing the drawing; never edit the PNGs by hand.
+// The icon is concept 1 of design/icon/draw-icon-concepts, which keeps the
+// other concepts.
+
+import AppKit
+import CoreGraphics
+import Foundation
+
+let root = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().deletingLastPathComponent()
+let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+func colour(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: alpha)
+}
+
+// MARK: - The drawing, on a 1024-point canvas, y up
+
+let canvas = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+
+/// How the pot is coloured, and what fills the play button cut out of it.
+struct Style {
+    var cream, shade: CGColor
+    /// The play button's colours, top and bottom; nil cuts it out to clear.
+    var cutout: (CGColor, CGColor)?
+
+    static let full = Style(
+        cream: colour(255, 246, 232), shade: colour(250, 222, 196),
+        cutout: (colour(236, 98, 58), colour(220, 70, 48))
+    )
+    /// iOS dark icons: the pot in the background's orange, nothing behind it.
+    static let dark = Style(cream: colour(255, 150, 82), shade: colour(222, 98, 56), cutout: nil)
+    /// iOS tinted icons: greyscale, which the system tints.
+    static let tinted = Style(cream: colour(255, 255, 255), shade: colour(204, 204, 204), cutout: nil)
+}
+
+func fillGradient(_ context: CGContext, _ path: CGPath, top: CGColor, bottom: CGColor, over box: CGRect? = nil) {
+    let box = box ?? path.boundingBoxOfPath
+    context.saveGState()
+    context.addPath(path)
+    context.clip()
+    let gradient = CGGradient(colorsSpace: sRGB, colors: [top, bottom] as CFArray, locations: [0, 1])!
+    context.drawLinearGradient(
+        gradient, start: CGPoint(x: box.midX, y: box.maxY), end: CGPoint(x: box.midX, y: box.minY), options: []
+    )
+    context.restoreGState()
+}
+
+func fill(_ context: CGContext, _ path: CGPath, _ colour: CGColor) {
+    context.addPath(path)
+    context.setFillColor(colour)
+    context.fillPath()
+}
+
+func roundedRect(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ radius: CGFloat) -> CGPath {
+    CGPath(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerWidth: radius, cornerHeight: radius, transform: nil)
+}
+
+/// The warm background, lighter at the top, filling `rect`.
+func drawBackground(_ context: CGContext, _ rect: CGRect) {
+    fillGradient(context, CGPath(rect: rect, transform: nil), top: colour(255, 142, 74), bottom: colour(212, 58, 46))
+}
+
+/// A play triangle pointing right, rounded at the corners, centred by eye.
+func playMark(centre: CGPoint, height: CGFloat, corner: CGFloat) -> CGPath {
+    let width = height * 0.9
+    let cx = centre.x + width * 0.07
+    let a = CGPoint(x: cx - width / 2, y: centre.y + height / 2)
+    let b = CGPoint(x: cx + width / 2, y: centre.y)
+    let c = CGPoint(x: cx - width / 2, y: centre.y - height / 2)
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: (a.x + c.x) / 2, y: (a.y + c.y) / 2))
+    path.addArc(tangent1End: a, tangent2End: b, radius: corner)
+    path.addArc(tangent1End: b, tangent2End: c, radius: corner)
+    path.addArc(tangent1End: c, tangent2End: a, radius: corner)
+    path.closeSubpath()
+    return path
+}
+
+/// The pot's handles, body and rim, with the play button cut out.
+func drawPot(_ context: CGContext, _ style: Style) {
+    for x in [150.0, 794.0] {
+        fill(context, roundedRect(x, 470, 80, 74, 34), style.shade)
+    }
+    let body = CGMutablePath()
+    let left: CGFloat = 212, right: CGFloat = 812, base: CGFloat = 210, rim: CGFloat = 600, radius: CGFloat = 170
+    body.move(to: CGPoint(x: left, y: rim))
+    body.addArc(tangent1End: CGPoint(x: left, y: base), tangent2End: CGPoint(x: right, y: base), radius: radius)
+    body.addArc(tangent1End: CGPoint(x: right, y: base), tangent2End: CGPoint(x: right, y: rim), radius: radius)
+    body.addLine(to: CGPoint(x: right, y: rim))
+    body.closeSubpath()
+    fillGradient(context, body, top: style.cream, bottom: style.shade)
+    fill(context, roundedRect(178, 586, 668, 66, 33), style.cream)
+
+    let play = playMark(centre: CGPoint(x: 512, y: 400), height: 250, corner: 34)
+    if let (top, bottom) = style.cutout {
+        fillGradient(context, play, top: top, bottom: bottom)
+    } else {
+        context.saveGState()
+        context.setBlendMode(.clear)
+        fill(context, play, colour(0, 0, 0))
+        context.restoreGState()
+    }
+}
+
+/// The lid, a low dome, and its knob.
+func drawLid(_ context: CGContext, _ style: Style) {
+    let lid = CGMutablePath()
+    lid.move(to: CGPoint(x: 246, y: 664))
+    lid.addCurve(to: CGPoint(x: 778, y: 664), control1: CGPoint(x: 290, y: 800), control2: CGPoint(x: 734, y: 800))
+    lid.closeSubpath()
+    fill(context, lid, style.cream)
+    fill(context, roundedRect(470, 744, 84, 72, 30), style.cream)
+}
+
+/// The whole icon, full-bleed. With no background (`dark`, `tinted`) the
+/// rest of the canvas stays clear.
+func drawIcon(_ context: CGContext, _ style: Style, background: Bool) {
+    if background { drawBackground(context, canvas) }
+    drawPot(context, style)
+    drawLid(context, style)
+}
+
+/// The Mac's icon: the full-bleed icon on a rounded tile, inset, with a shadow.
+func drawMacIcon(_ context: CGContext) {
+    let tile = canvas.insetBy(dx: 100, dy: 100)
+    let shape = CGPath(roundedRect: tile, cornerWidth: 185, cornerHeight: 185, transform: nil)
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: colour(0, 0, 0, 0.3))
+    fill(context, shape, colour(212, 58, 46))
+    context.restoreGState()
+    context.saveGState()
+    context.addPath(shape)
+    context.clip()
+    context.translateBy(x: tile.minX, y: tile.minY)
+    context.scaleBy(x: tile.width / 1024, y: tile.height / 1024)
+    drawIcon(context, .full, background: true)
+    context.restoreGState()
+}
+
+// MARK: - Writing
+
+/// Draws on a `width` × `height` pixel canvas whose drawing works in
+/// `points` (1024 by 1024 unless given), and writes a PNG.
+func writePNG(_ url: URL, width: Int, height: Int, alpha: Bool = true, points: CGSize = CGSize(width: 1024, height: 1024),
+              _ draw: (CGContext) -> Void) throws {
+    let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+        bitmapInfo: (alpha ? CGImageAlphaInfo.premultipliedLast : CGImageAlphaInfo.noneSkipLast).rawValue
+    )!
+    context.interpolationQuality = .high
+    context.scaleBy(x: CGFloat(width) / points.width, y: CGFloat(height) / points.height)
+    draw(context)
+    let bitmap = NSBitmapImageRep(cgImage: context.makeImage()!)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try bitmap.representation(using: .png, properties: [:])!.write(to: url)
+}
+
+func writeContents(_ folder: URL, _ contents: [String: Any]) throws {
+    var contents = contents
+    contents["info"] = ["author": "xcode", "version": 1]
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let json = try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
+    try json.write(to: folder.appendingPathComponent("Contents.json"))
+}
+
+// MARK: - iPad, iPhone and Mac
+
+let appIcon = root.appendingPathComponent("App/Assets.xcassets/AppIcon.appiconset")
+// Start clean, so no image of an earlier drawing is left behind.
+try? FileManager.default.removeItem(at: appIcon)
+
+var images: [[String: Any]] = []
+try writePNG(appIcon.appendingPathComponent("icon-ios-1024.png"), width: 1024, height: 1024, alpha: false) {
+    drawIcon($0, .full, background: true)
+}
+images.append(["filename": "icon-ios-1024.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"])
+for (name, style) in [("dark", Style.dark), ("tinted", Style.tinted)] {
+    let file = "icon-ios-1024-\(name).png"
+    try writePNG(appIcon.appendingPathComponent(file), width: 1024, height: 1024) {
+        drawIcon($0, style, background: false)
+    }
+    images.append([
+        "appearances": [["appearance": "luminosity", "value": name]],
+        "filename": file, "idiom": "universal", "platform": "ios", "size": "1024x1024",
+    ])
+}
+for points in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let file = "icon-mac-\(points)@\(scale)x.png"
+        try writePNG(appIcon.appendingPathComponent(file), width: points * scale, height: points * scale) {
+            drawMacIcon($0)
+        }
+        images.append(["filename": file, "idiom": "mac", "scale": "\(scale)x", "size": "\(points)x\(points)"])
+    }
+}
+try writeContents(appIcon, ["images": images])
+print("Wrote \(images.count) images to \(appIcon.path)")
+
+// MARK: - Apple TV
+
+// App/TV/Assets.xcassets, for the PotluckPlayerTV target only. A TV icon is
+// a stack of layers that move apart when it has the focus: the background
+// at the back, the pot (the play button cut through to the background) in
+// the middle, and the lid in front. The Top Shelf images are the icon's
+// background with the pot whole.
+
+let brand = root.appendingPathComponent("App/TV/Assets.xcassets/App Icon & Top Shelf Image.brandassets")
+try? FileManager.default.removeItem(at: brand)
+try writeContents(root.appendingPathComponent("App/TV/Assets.xcassets"), [:])
+
+/// Draws the 1024-point drawing centred on a `size` canvas, `fraction` of
+/// its height tall.
+func centred(_ context: CGContext, _ size: CGSize, _ fraction: CGFloat, _ draw: (CGContext) -> Void) {
+    let side = size.height * fraction
+    context.saveGState()
+    context.translateBy(x: (size.width - side) / 2, y: (size.height - side) / 2)
+    context.scaleBy(x: side / 1024, y: side / 1024)
+    draw(context)
+    context.restoreGState()
+}
+
+let layers: [(name: String, opaque: Bool, draw: (CGContext, CGSize) -> Void)] = [
+    ("Front", false, { context, size in centred(context, size, 1.2) { drawLid($0, .full) } }),
+    ("Middle", false, { context, size in
+        centred(context, size, 1.2) { drawPot($0, Style(cream: Style.full.cream, shade: Style.full.shade, cutout: nil)) }
+    }),
+    ("Back", true, { context, size in drawBackground(context, CGRect(origin: .zero, size: size)) }),
+]
+
+var brandAssets: [[String: Any]] = []
+for (stack, size, scales) in [("App Icon - App Store", CGSize(width: 1280, height: 768), [1]),
+                              ("App Icon", CGSize(width: 400, height: 240), [1, 2])] {
+    let folder = brand.appendingPathComponent("\(stack).imagestack")
+    for layer in layers {
+        let imageset = folder.appendingPathComponent("\(layer.name).imagestacklayer/Content.imageset")
+        var images: [[String: Any]] = []
+        for scale in scales {
+            let file = "\(layer.name.lowercased())-\(Int(size.width))x\(Int(size.height))@\(scale)x.png"
+            try writePNG(imageset.appendingPathComponent(file), width: Int(size.width) * scale,
+                         height: Int(size.height) * scale, alpha: !layer.opaque, points: size) { layer.draw($0, size) }
+            images.append(scales.count == 1 ? ["filename": file, "idiom": "tv"]
+                                            : ["filename": file, "idiom": "tv", "scale": "\(scale)x"])
+        }
+        try writeContents(imageset, ["images": images])
+        try writeContents(imageset.deletingLastPathComponent(), [:])
+    }
+    try writeContents(folder, ["layers": layers.map { ["filename": "\($0.name).imagestacklayer"] }])
+    brandAssets.append(["filename": "\(stack).imagestack", "idiom": "tv", "role": "primary-app-icon",
+                        "size": "\(Int(size.width))x\(Int(size.height))"])
+}
+
+for (set, role, size) in [("Top Shelf Image Wide", "top-shelf-image-wide", CGSize(width: 2320, height: 720)),
+                          ("Top Shelf Image", "top-shelf-image", CGSize(width: 1920, height: 720))] {
+    let folder = brand.appendingPathComponent("\(set).imageset")
+    var images: [[String: Any]] = []
+    for scale in [1, 2] {
+        let file = "top-shelf-\(Int(size.width))x\(Int(size.height))@\(scale)x.png"
+        try writePNG(folder.appendingPathComponent(file), width: Int(size.width) * scale,
+                     height: Int(size.height) * scale, alpha: false, points: size) { context in
+            drawBackground(context, CGRect(origin: .zero, size: size))
+            centred(context, size, 0.95) { drawPot($0, .full); drawLid($0, .full) }
+        }
+        images.append(["filename": file, "idiom": "tv", "scale": "\(scale)x"])
+    }
+    try writeContents(folder, ["images": images])
+    brandAssets.append(["filename": "\(set).imageset", "idiom": "tv", "role": role,
+                        "size": "\(Int(size.width))x\(Int(size.height))"])
+}
+try writeContents(brand, ["assets": brandAssets])
+print("Wrote the Apple TV's icon and Top Shelf images to \(brand.path)")

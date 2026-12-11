@@ -119,9 +119,11 @@ playback engines make this a condition of giving the app to anyone.
     film's page, a show's page with its seasons and episodes, the servers
     screen, the player, About & Licences. See "Browsing". Screens say
     "server" where the code says "remote".
-  - `App/Assets.xcassets`: the app icon, a placeholder drawn by
-    `scripts/make-placeholder-icon`. `App/PrivacyInfo.xcprivacy`: the privacy
-    manifest App Store Connect asks for.
+  - `App/Assets.xcassets`: the app icon, a cooking pot with a play button
+    cut out of it, drawn by `scripts/make-app-icon` (never edit its PNGs
+    by hand; `design/icon/` keeps the other concepts). The iPad and iPhone
+    icon has dark and tinted versions. `App/PrivacyInfo.xcprivacy`: the
+    privacy manifest App Store Connect asks for.
 - `App/TV/`: the Apple TV app's own screens and entry point, built by the
   `PotluckPlayerTV` target. See "Apple TV" below.
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
@@ -364,9 +366,11 @@ may change how the other app builds or behaves.**
 - **Both engines are built in, as on the other platforms**, and both play
   in the simulator; mpv is the default. docs/player-engines.md has what was
   tried.
-- **No app icon yet.** A TV icon is a set of layered images, which
-  `scripts/make-placeholder-icon` does not draw. docs/release.md lists it
-  with the rest of what the TV needs before an upload.
+- **Its icon is layered**: `App/TV/Assets.xcassets` has the brand asset
+  `App Icon & Top Shelf Image`, drawn by `scripts/make-app-icon` with the
+  other platforms' icon. The background, the pot (its play button cut
+  through to the background) and the lid are three layers that move apart
+  under the focus; the Top Shelf images are the pot on the background.
 
 **Pressing the remote from a terminal.** `scripts/tv-remote` starts the app
 in a booted Apple TV simulator, presses the buttons it is given and saves

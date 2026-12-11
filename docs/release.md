@@ -13,7 +13,7 @@ advice.
 | Thing | Where | Notes |
 | --- | --- | --- |
 | Version and build number | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` | 0.2.0. Shown in About & Licences. |
-| App icon | `App/Assets.xcassets/AppIcon.appiconset` | A placeholder, drawn by `scripts/make-placeholder-icon`. |
+| App icon | `App/Assets.xcassets/AppIcon.appiconset` | The pot, drawn by `scripts/make-app-icon`, with dark and tinted versions for iOS 18 and later. |
 | Export compliance | `ITSAppUsesNonExemptEncryption: false` in `project.yml` | See [Export compliance](#export-compliance). |
 | Privacy manifest | `App/PrivacyInfo.xcprivacy` | Collected only when a person sends feedback: their message, diagnostics, an optional email. No tracking, four reasons for system calls. |
 | Licences screen | Servers → About & Licences; on the Mac also the app menu | Written by `scripts/update-licences`. See [Licences](#licences). |
@@ -34,7 +34,7 @@ so the same App Store Connect record can hold it. What it still needs:
 
 | Thing | State |
 | --- | --- |
-| App icon and Top Shelf image | Missing. A TV icon is layered images in a brand asset (`App Icon & Top Shelf Image`), which `scripts/make-placeholder-icon` does not draw. App Store Connect refuses a TV build without it. |
+| App icon and Top Shelf image | `App/TV/Assets.xcassets`, the brand asset `App Icon & Top Shelf Image`: the pot in three layers at 400x240 and 1280x768, and both Top Shelf images, drawn by `scripts/make-app-icon`. |
 | Entitlements | `App/TV/PotluckPlayerTV.entitlements`: iCloud (CloudKit, the same container) and Keychain sharing (the same group). No sandbox entry: that is the Mac's. In the simulator the app finds its Keychain group and opens the iCloud container. |
 | A signed build | Not tried. Needs an Apple TV registered on the team, or an archive for TestFlight. |
 | iCloud Keychain on a real Apple TV | Not tried. The servers are meant to arrive from the person's other devices this way; if they do not on a device, adding one in the Servers tab still works. |
@@ -368,9 +368,8 @@ To build without a tag, start the workflow by hand, as in step 6 above.
 
 ### Adding the Apple TV
 
-Not yet: App Store Connect refuses a TV build without its icon (see
-[The Apple TV app](#the-apple-tv-app)). When the rest of that table is
-done:
+Not yet: see what is left in [The Apple TV app](#the-apple-tv-app). When
+that table is done:
 
 1. In `project.yml`, give the TV app a release target the way the other
    app has one: move what `PotluckPlayerTV` has into a template, keep
@@ -464,4 +463,3 @@ steps.
 - **The iPhone layout does not exist yet**, but the build installs on
   iPhones (`TARGETED_DEVICE_FAMILY` is `1,2`). TestFlight will offer it to
   testers' iPhones. To hold it back, set that to `"2"` in `project.yml`.
-- **A real icon.** The placeholder is enough for TestFlight.

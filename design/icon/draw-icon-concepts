@@ -1,0 +1,380 @@
+#!/usr/bin/env swift
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+// Draws four concepts for the app icon and a preview sheet for each, so
+// that one can be picked. Nothing here touches the app's icon set.
+//
+//     design/icon/draw-icon-concepts <folder>
+//
+// Writes, into the folder:
+//   concept-N.png           the icon, 1024 px, full-bleed square (iOS)
+//   concept-N-mac.png       the macOS tile, rounded, inset, with shadow
+//   concept-N-dark.png      an iOS 18 style dark variant
+//   concept-N-tinted.png    an iOS 18 style tinted variant (greyscale source)
+//   icon-N.png              the preview sheet: sizes, light and dark, Mac tile
+//   icons-all.png           the four side by side
+//
+// Concepts:
+//   1. Pot: a cooking pot whose body has a play triangle cut out of it.
+//   2. Coming together: four coloured tiles, one per server, joined by one
+//      play mark laid across all of them.
+//   3. Table: a round table seen from above, plates brought by everyone
+//      around a central dish with the play mark.
+//   4. Bands: one bold play mark made of three coloured bands, one per
+//      server, side by side with a narrow gap between them.
+
+import AppKit
+import CoreGraphics
+import CoreText
+import Foundation
+
+guard CommandLine.arguments.count == 2 else {
+    FileHandle.standardError.write("usage: draw-icon-concepts <folder>\n".data(using: .utf8)!)
+    exit(2)
+}
+let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
+let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+func colour(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: alpha)
+}
+
+func makeContext(_ width: Int, _ height: Int) -> CGContext {
+    let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    context.interpolationQuality = .high
+    context.setShouldAntialias(true)
+    return context
+}
+
+func save(_ image: CGImage, _ name: String) {
+    let url = output.appendingPathComponent(name)
+    let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, image, nil)
+    CGImageDestinationFinalize(destination)
+}
+
+// MARK: - Shapes
+
+/// A vertical gradient filling `path`, `top` at the top.
+func fillGradient(_ context: CGContext, _ path: CGPath, top: CGColor, bottom: CGColor) {
+    let box = path.boundingBoxOfPath
+    context.saveGState()
+    context.addPath(path)
+    context.clip()
+    let gradient = CGGradient(colorsSpace: sRGB, colors: [top, bottom] as CFArray, locations: [0, 1])!
+    context.drawLinearGradient(
+        gradient, start: CGPoint(x: box.midX, y: box.maxY), end: CGPoint(x: box.midX, y: box.minY), options: []
+    )
+    context.restoreGState()
+}
+
+func fill(_ context: CGContext, _ path: CGPath, _ colour: CGColor) {
+    context.addPath(path)
+    context.setFillColor(colour)
+    context.fillPath()
+}
+
+func circle(_ centre: CGPoint, _ radius: CGFloat) -> CGPath {
+    CGPath(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2), transform: nil)
+}
+
+/// A play triangle pointing right with rounded corners. `centre` is the
+/// centre of its bounding box, nudged right so it looks centred.
+func playMark(centre: CGPoint, height: CGFloat, corner: CGFloat) -> CGPath {
+    let width = height * 0.9
+    let cx = centre.x + width * 0.07
+    let a = CGPoint(x: cx - width / 2, y: centre.y + height / 2)
+    let b = CGPoint(x: cx + width / 2, y: centre.y)
+    let c = CGPoint(x: cx - width / 2, y: centre.y - height / 2)
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: (a.x + c.x) / 2, y: (a.y + c.y) / 2))
+    path.addArc(tangent1End: a, tangent2End: b, radius: corner)
+    path.addArc(tangent1End: b, tangent2End: c, radius: corner)
+    path.addArc(tangent1End: c, tangent2End: a, radius: corner)
+    path.closeSubpath()
+    return path
+}
+
+// MARK: - Concepts
+
+/// What a variant changes: the background, and whether it is the dark one.
+struct Variant {
+    var dark: Bool
+}
+
+let canvas = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+let darkTop = colour(46, 46, 50), darkBottom = colour(14, 14, 16)
+
+/// 1. A cooking pot; the play triangle is cut out of its body.
+func drawPot(_ context: CGContext, _ variant: Variant) {
+    let top = variant.dark ? darkTop : colour(255, 142, 74)
+    let bottom = variant.dark ? darkBottom : colour(212, 58, 46)
+    fillGradient(context, CGPath(rect: canvas, transform: nil), top: top, bottom: bottom)
+    let cream = variant.dark ? colour(255, 150, 82) : colour(255, 246, 232)
+    let creamShade = variant.dark ? colour(222, 98, 56) : colour(250, 222, 196)
+
+    // Handles, behind the body.
+    for x in [150.0, 794.0] {
+        fill(context, CGPath(roundedRect: CGRect(x: x, y: 470, width: 80, height: 74), cornerWidth: 34, cornerHeight: 34, transform: nil), creamShade)
+    }
+    // Body: flat top, deeply rounded bottom.
+    let body = CGMutablePath()
+    let left: CGFloat = 212, right: CGFloat = 812, base: CGFloat = 210, rim: CGFloat = 600, r: CGFloat = 170
+    body.move(to: CGPoint(x: left, y: rim))
+    body.addArc(tangent1End: CGPoint(x: left, y: base), tangent2End: CGPoint(x: right, y: base), radius: r)
+    body.addArc(tangent1End: CGPoint(x: right, y: base), tangent2End: CGPoint(x: right, y: rim), radius: r)
+    body.addLine(to: CGPoint(x: right, y: rim))
+    body.closeSubpath()
+    fillGradient(context, body, top: cream, bottom: creamShade)
+    // Rim.
+    fill(context, CGPath(roundedRect: CGRect(x: 178, y: 586, width: 668, height: 66), cornerWidth: 33, cornerHeight: 33, transform: nil), cream)
+    // Lid: a low dome and a knob.
+    let lid = CGMutablePath()
+    lid.move(to: CGPoint(x: 246, y: 664))
+    lid.addCurve(to: CGPoint(x: 778, y: 664), control1: CGPoint(x: 290, y: 800), control2: CGPoint(x: 734, y: 800))
+    lid.closeSubpath()
+    fill(context, lid, cream)
+    fill(context, CGPath(roundedRect: CGRect(x: 470, y: 744, width: 84, height: 72), cornerWidth: 30, cornerHeight: 30, transform: nil), cream)
+    // The play triangle, in the background's colours, cut out of the body.
+    fillGradient(context, playMark(centre: CGPoint(x: 512, y: 400), height: 250, corner: 34),
+                 top: variant.dark ? colour(30, 30, 34) : colour(236, 98, 58),
+                 bottom: variant.dark ? colour(22, 22, 26) : colour(220, 70, 48))
+}
+
+/// 2. Four tiles, one per server, held together by one play mark.
+func drawTiles(_ context: CGContext, _ variant: Variant) {
+    fillGradient(context, CGPath(rect: canvas, transform: nil),
+                 top: variant.dark ? darkTop : colour(44, 50, 92), bottom: variant.dark ? darkBottom : colour(20, 22, 48))
+    let colours = [colour(247, 184, 62), colour(242, 98, 74), colour(140, 112, 232), colour(52, 186, 168)]
+    let size: CGFloat = 318, gap: CGFloat = 34
+    for (index, c) in colours.enumerated() {
+        let column = CGFloat(index % 2), row = CGFloat(1 - index / 2)
+        let x = 512 - size - gap / 2 + column * (size + gap)
+        let y = 512 - size - gap / 2 + row * (size + gap)
+        fill(context, CGPath(roundedRect: CGRect(x: x, y: y, width: size, height: size), cornerWidth: 78, cornerHeight: 78, transform: nil), c)
+    }
+    // The mark, with an outline in the background's colour so it stands off the tiles.
+    let mark = playMark(centre: CGPoint(x: 512, y: 512), height: 380, corner: 46)
+    context.addPath(mark)
+    context.setStrokeColor(variant.dark ? colour(24, 24, 28) : colour(30, 34, 66))
+    context.setLineWidth(52)
+    context.setLineJoin(.round)
+    context.strokePath()
+    fill(context, mark, colour(255, 255, 255))
+}
+
+/// 3. A round table from above: plates all round, the play mark in the middle.
+func drawTable(_ context: CGContext, _ variant: Variant) {
+    fillGradient(context, CGPath(rect: canvas, transform: nil),
+                 top: variant.dark ? darkTop : colour(34, 112, 98), bottom: variant.dark ? darkBottom : colour(14, 64, 60))
+    let centre = CGPoint(x: 512, y: 512)
+    // Table: a shadow, the edge, the top.
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -14), blur: 30, color: colour(0, 0, 0, 0.35))
+    fill(context, circle(centre, 384), colour(196, 124, 70))
+    context.restoreGState()
+    fillGradient(context, circle(centre, 360), top: colour(240, 182, 118), bottom: colour(222, 152, 92))
+    // Plates: a white rim, the food in colour.
+    let foods = [colour(242, 92, 66), colour(250, 192, 60), colour(120, 196, 96),
+                 colour(150, 112, 228), colour(244, 120, 160), colour(64, 176, 210)]
+    for (index, food) in foods.enumerated() {
+        let angle = CGFloat.pi / 2 + CGFloat(index) * CGFloat.pi / 3
+        let p = CGPoint(x: centre.x + 262 * cos(angle), y: centre.y + 262 * sin(angle))
+        fill(context, circle(p, 76), colour(255, 250, 242))
+        fill(context, circle(p, 48), food)
+    }
+    // The central dish with the play mark.
+    fill(context, circle(centre, 160), colour(255, 250, 242))
+    fill(context, playMark(centre: centre, height: 170, corner: 26), colour(226, 72, 52))
+}
+
+/// 4. One bold play mark made of three bands, one per server, with a
+/// narrow gap between them: several sources, one thing to play.
+func drawBands(_ context: CGContext, _ variant: Variant) {
+    let top = variant.dark ? darkTop : colour(52, 34, 96), bottom = variant.dark ? darkBottom : colour(22, 16, 46)
+    fillGradient(context, CGPath(rect: canvas, transform: nil), top: top, bottom: bottom)
+    let height: CGFloat = 600, gap: CGFloat = 26
+    let mark = playMark(centre: CGPoint(x: 512, y: 512), height: height, corner: 70)
+    let box = mark.boundingBoxOfPath
+    let colours = [colour(255, 92, 92), colour(255, 190, 50), colour(42, 196, 200)]
+    // Bands left to right, narrowing as the mark does, so each holds a
+    // similar share of it.
+    let widths: [CGFloat] = [0.29, 0.31, 0.40].map { $0 * (box.width - 2 * gap) }
+    context.saveGState()
+    context.addPath(mark)
+    context.clip()
+    var x = box.minX
+    for (c, w) in zip(colours, widths) {
+        context.setFillColor(c)
+        context.fill(CGRect(x: x, y: 0, width: w, height: 1024))
+        x += w + gap
+    }
+    context.restoreGState()
+}
+
+let concepts: [(name: String, draw: (CGContext, Variant) -> Void)] = [
+    ("Pot", drawPot), ("Coming together", drawTiles), ("Table", drawTable), ("Bands", drawBands),
+]
+
+// MARK: - Renditions
+
+func render(_ draw: (CGContext, Variant) -> Void, _ variant: Variant) -> CGImage {
+    let context = makeContext(1024, 1024)
+    draw(context, variant)
+    return context.makeImage()!
+}
+
+/// The Mac's tile: rounded, inside the margin, with a shadow.
+func macTile(_ icon: CGImage) -> CGImage {
+    let context = makeContext(1024, 1024)
+    let tile = canvas.insetBy(dx: 100, dy: 100)
+    let shape = CGPath(roundedRect: tile, cornerWidth: 185, cornerHeight: 185, transform: nil)
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: colour(0, 0, 0, 0.3))
+    fill(context, shape, colour(0, 0, 0))
+    context.restoreGState()
+    context.addPath(shape)
+    context.clip()
+    context.draw(icon, in: tile)
+    return context.makeImage()!
+}
+
+/// Tinted: the dark variant's luminance, as iOS takes it before tinting.
+func tinted(_ dark: CGImage, tint: (CGFloat, CGFloat, CGFloat)) -> CGImage {
+    let context = makeContext(1024, 1024)
+    context.draw(dark, in: canvas)
+    let data = context.data!.bindMemory(to: UInt8.self, capacity: context.bytesPerRow * 1024)
+    for y in 0..<1024 {
+        for x in 0..<1024 {
+            let i = y * context.bytesPerRow + x * 4
+            let l = (0.2126 * CGFloat(data[i]) + 0.7152 * CGFloat(data[i + 1]) + 0.0722 * CGFloat(data[i + 2])) / 255
+            data[i] = UInt8(min(255, l * tint.0 * 255))
+            data[i + 1] = UInt8(min(255, l * tint.1 * 255))
+            data[i + 2] = UInt8(min(255, l * tint.2 * 255))
+        }
+    }
+    return context.makeImage()!
+}
+
+// MARK: - Sheets
+
+func text(_ context: CGContext, _ string: String, at point: CGPoint, size: CGFloat, colour c: CGColor, bold: Bool = false) {
+    let font = CTFontCreateUIFontForLanguage(bold ? .emphasizedSystem : .system, size, nil)!
+    let attributed = NSAttributedString(string: string, attributes: [
+        NSAttributedString.Key(kCTFontAttributeName as String): font,
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): c,
+    ])
+    let line = CTLineCreateWithAttributedString(attributed)
+    context.textPosition = point
+    CTLineDraw(line, context)
+}
+
+/// An iOS icon as the home screen shows it: corners rounded off.
+func drawMasked(_ context: CGContext, _ icon: CGImage, at origin: CGPoint, size: CGFloat) {
+    let rect = CGRect(origin: origin, size: CGSize(width: size, height: size))
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -size * 0.02), blur: size * 0.06, color: colour(0, 0, 0, 0.25))
+    fill(context, CGPath(roundedRect: rect, cornerWidth: size * 0.2237, cornerHeight: size * 0.2237, transform: nil), colour(0, 0, 0))
+    context.restoreGState()
+    context.saveGState()
+    context.addPath(CGPath(roundedRect: rect, cornerWidth: size * 0.2237, cornerHeight: size * 0.2237, transform: nil))
+    context.clip()
+    context.draw(icon, in: rect)
+    context.restoreGState()
+}
+
+/// Draws the image at a small pixel size the way the system would: scaled
+/// down first, so the sheet shows what the real size looks like.
+func scaled(_ image: CGImage, _ pixels: Int) -> CGImage {
+    let context = makeContext(pixels, pixels)
+    context.draw(image, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+    return context.makeImage()!
+}
+
+struct Renditions {
+    var icon, dark, tinted, mac: CGImage
+}
+
+let light = colour(236, 236, 240), darkPanel = colour(28, 28, 32)
+let ink = colour(30, 30, 34), mutedInk = colour(110, 110, 118)
+
+func sheet(_ number: Int, _ name: String, _ r: Renditions) -> CGImage {
+    let width = 2300, height = 1300
+    let context = makeContext(width, height)
+    fill(context, CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), colour(250, 250, 252))
+    text(context, "Concept \(number): \(name)", at: CGPoint(x: 60, y: 1225), size: 44, colour: ink, bold: true)
+    text(context, "1024 px, rounded as iOS shows it", at: CGPoint(x: 60, y: 40), size: 24, colour: mutedInk)
+    drawMasked(context, r.icon, at: CGPoint(x: 60, y: 110), size: 1024)
+
+    // Two wallpapers: the sizes, and the Mac tile.
+    let panels: [(CGColor, CGColor, String)] = [(light, ink, "light"), (darkPanel, colour(230, 230, 236), "dark")]
+    for (index, panel) in panels.enumerated() {
+        let y = CGFloat(820 - index * 380)
+        let rect = CGRect(x: 1150, y: y, width: 1090, height: 350)
+        fill(context, CGPath(roundedRect: rect, cornerWidth: 28, cornerHeight: 28, transform: nil), panel.0)
+        var x: CGFloat = 1190
+        for size in [180, 120, 58] {
+            drawMasked(context, scaled(r.icon, size), at: CGPoint(x: x, y: y + 270 - CGFloat(size)), size: CGFloat(size))
+            text(context, size == 58 ? "58 px (29 pt)" : "\(size) px", at: CGPoint(x: x, y: y + 40), size: 22, colour: panel.1)
+            x += CGFloat(size) + 50
+        }
+        let mac = scaled(r.mac, 256)
+        context.draw(mac, in: CGRect(x: x + 40, y: y + 50, width: 256, height: 256))
+        text(context, "Mac tile, \(panel.2)", at: CGPoint(x: x + 80, y: y + 40), size: 22, colour: panel.1)
+    }
+
+    // iOS 18 variants on a dark wallpaper.
+    let rect = CGRect(x: 1150, y: 60, width: 1090, height: 350)
+    fill(context, CGPath(roundedRect: rect, cornerWidth: 28, cornerHeight: 28, transform: nil), colour(18, 18, 22))
+    var x: CGFloat = 1190
+    for (image, label) in [(r.icon, "default"), (r.dark, "dark"), (r.tinted, "tinted")] {
+        drawMasked(context, scaled(image, 180), at: CGPoint(x: x, y: 150), size: 180)
+        drawMasked(context, scaled(image, 58), at: CGPoint(x: x + 210, y: 150), size: 58)
+        text(context, label, at: CGPoint(x: x, y: 100), size: 22, colour: colour(230, 230, 236))
+        x += 340
+    }
+    return context.makeImage()!
+}
+
+func overview(_ all: [(String, Renditions)]) -> CGImage {
+    let width = 2200, height = 860
+    let context = makeContext(width, height)
+    fill(context, CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), colour(250, 250, 252))
+    for (index, (name, r)) in all.enumerated() {
+        let x = CGFloat(60 + index * 540)
+        text(context, "\(index + 1). \(name)", at: CGPoint(x: x, y: 790), size: 34, colour: ink, bold: true)
+        drawMasked(context, r.icon, at: CGPoint(x: x, y: 330), size: 420)
+        fill(context, CGPath(roundedRect: CGRect(x: x, y: 60, width: 200, height: 220), cornerWidth: 20, cornerHeight: 20, transform: nil), light)
+        fill(context, CGPath(roundedRect: CGRect(x: x + 220, y: 60, width: 200, height: 220), cornerWidth: 20, cornerHeight: 20, transform: nil), darkPanel)
+        for (offset, image) in [(CGFloat(0), r.icon), (CGFloat(220), r.icon)] {
+            drawMasked(context, scaled(image, 120), at: CGPoint(x: x + offset + 40, y: 140), size: 120)
+            drawMasked(context, scaled(image, 58), at: CGPoint(x: x + offset + 71, y: 75), size: 58)
+        }
+    }
+    return context.makeImage()!
+}
+
+var all: [(String, Renditions)] = []
+for (index, concept) in concepts.enumerated() {
+    let number = index + 1
+    let icon = render(concept.draw, Variant(dark: false))
+    let dark = render(concept.draw, Variant(dark: true))
+    let r = Renditions(icon: icon, dark: dark, tinted: tinted(dark, tint: (0.62, 0.78, 1.0)), mac: macTile(icon))
+    save(r.icon, "concept-\(number).png")
+    save(r.dark, "concept-\(number)-dark.png")
+    save(r.tinted, "concept-\(number)-tinted.png")
+    save(r.mac, "concept-\(number)-mac.png")
+    save(sheet(number, concept.name, r), "icon-\(number).png")
+    all.append((concept.name, r))
+}
+save(overview(all), "icons-all.png")
+print("Wrote \(concepts.count) concepts to \(output.path)")

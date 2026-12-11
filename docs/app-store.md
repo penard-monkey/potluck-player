@@ -91,7 +91,7 @@ Changes to the app before the build that is submitted.
 | **https addresses** (`app/server-address-quick-connect`) | Done (PR #27), so the reviewer can reach `demo.potluck-player.davidpena.online`. |
 | **No titles in the log** | Done: the log names a film by a salted code (`film tmdb-3fa2c1`), never by its title; see [App Privacy](#7-app-privacy). |
 | **A launch request that hides the debug button** | Done: `POTLUCK_DEBUG_BUTTON=hidden`, which `scripts/app-store-screenshots` passes. |
-| **A real app icon** | To do. The placeholder is fine for TestFlight but looks unfinished on the store, and guideline 2.1 asks for final versions. |
+| **A real app icon** | Done: the pot, drawn by `scripts/make-app-icon`, for the iPad, iPhone and Mac (with dark and tinted versions) and the Apple TV. Guideline 2.1 asks for final versions. |
 | **The iPhone layout** | To check. docs/release.md says the iPhone layout does not exist yet. Check it on a 6.9" simulator before submitting: App Review tests the iPhone app too. |
 
 ## 4. The demo servers and the site
@@ -517,7 +517,8 @@ The owner decides whether that is enough, or asks a lawyer, before step 12.
 ## 14. Later
 
 - **Apple TV.** docs/release.md, "The Apple TV app" and "Adding the Apple
-  TV": a layered icon and Top Shelf image, a TV release target without VLC,
+  TV": a TV release target without VLC (the layered icon and Top Shelf
+  images are done),
   Add Platform → tvOS in the same record (so the purchase covers it), TV
   screenshots (1920 × 1080 or 3840 × 2160) and the Apple TV privacy policy
   text field.
