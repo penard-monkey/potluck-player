@@ -33,6 +33,7 @@ struct PotluckPlayerApp: App {
             // The Mac's own About window has no room for the licences.
             CommandGroup(replacing: .appInfo) {
                 Button("About Potluck Player") { app.showAbout() }
+                Link("Privacy Policy", destination: PrivacyPolicy.url)
             }
         }
         #endif

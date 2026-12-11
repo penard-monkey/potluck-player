@@ -245,7 +245,7 @@ final class PlaybackModel: Identifiable {
         self.session = session
         phase = .loading
         lastMovement = .now
-        Log.playback("Playing \"\(name)\" from \(logName) at \(position.formattedAsTime)")
+        Log.playback("Playing \(logItem) from \(logName) at \(position.formattedAsTime)")
         player.play(url, from: position)
         let start = position
         Task { await session.started(at: start) }
@@ -403,7 +403,7 @@ final class PlaybackModel: Identifiable {
 
         case .ended:
             guard phase != .ended else { return }
-            Log.playback("\"\(name)\" played to the end")
+            Log.playback("\(logItem) played to the end")
             phase = .ended
             // The very end counts as played whatever the catalog's length.
             await session?.stopped(at: duration ?? position)
@@ -475,7 +475,7 @@ final class PlaybackModel: Identifiable {
         let logFrom = logName
         // Keep the furthest point reached, so nothing is watched twice.
         position = failedAt > .zero ? failedAt : position
-        Log.playback("Copy on \(logFrom) failed (\(failure)) at \(position.formattedAsTime)")
+        Log.playback("Copy on \(logFrom) failed (\(failure.logKind)) at \(position.formattedAsTime)")
         player.stop()
 
         if let session {
@@ -604,7 +604,7 @@ final class PlaybackModel: Identifiable {
             ending = .unavailable(skipped.count == 1
                 ? "The next episode, \(first.episode.shortLabel), cannot be played now: \(reason)."
                 : "The next \(skipped.count) episodes cannot be played now. No server holding them is online.")
-            Log.playback("Next episode \(first.episode.shortLabel) has no copy online; nothing to play on with")
+            Log.playback("Next \(Log.labels.episode(first.episode.number)) has no copy online; nothing to play on with")
             return true
         }
 
@@ -613,9 +613,9 @@ final class PlaybackModel: Identifiable {
             note = skipped.count == 1
                 ? "\(first.episode.shortLabel) is skipped: \(first.unavailableReason(serverName: app.serverName) ?? "not available")."
                 : "\(first.episode.shortLabel) to \(last.episode.shortLabel) are skipped: no server holding them is online."
-            Log.playback("Skipping \(skipped.count) unavailable: \(skipped.map(\.episode.shortLabel).joined(separator: ", "))")
+            Log.playback("Skipping \(skipped.count) unavailable: \(skipped.map { Log.labels.episode($0.episode.number) }.joined(separator: ", "))")
         }
-        Log.playback("Next episode \(next.episode.shortLabel) in \(Self.countdown) s")
+        Log.playback("Next \(Log.labels.episode(next.episode.number)) in \(Self.countdown) s")
         ending = .next(next, note: note, secondsLeft: Self.countdown)
         countdownTask?.cancel()
         countdownTask = Task { [weak self] in
@@ -648,9 +648,13 @@ final class PlaybackModel: Identifiable {
         }
     }
 
-    /// The name for the log.
-    private var name: String {
-        detail.map { "\(title), \($0)" } ?? title
+    /// The film or episode for the log, which never names it: the log goes
+    /// into bug reports (`LogLabels`).
+    private var logItem: String {
+        switch item {
+        case let .film(entry): Log.labels.film(entry.id)
+        case let .episode(entry, show): Log.labels.episode(entry.episode.number, of: show.id)
+        }
     }
 
     /// Shows a notice over the picture. `log` is what goes in the log when
@@ -864,3 +868,15 @@ extension PlaybackModel {
     }
 }
 #endif
+
+extension PlayerFailure {
+    /// The kind of failure, without the engine's own words: those come from
+    /// its log and can hold the stream's address or the file's name.
+    fileprivate var logKind: String {
+        switch self {
+        case .connectionLost: "connection lost"
+        case .unsupportedMedia: "unsupported media"
+        case .engine: "engine error"
+        }
+    }
+}

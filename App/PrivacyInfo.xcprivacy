@@ -30,8 +30,9 @@
 			</array>
 		</dict>
 		<dict>
-			<!-- Device model, system and app version, locale, time zone, memory;
-			     on a bug report, the app's recent log unless left out. -->
+			<!-- Device model, system and app version, locale, time zone, memory,
+			     time on the form; on a bug report, the app's recent log unless
+			     left out. The log names no title, address or username. -->
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>

@@ -113,6 +113,9 @@ struct TVServersScreen: View {
 
             Section {
                 Button("About & Licences") { app.showsAbout = true }
+            } footer: {
+                // No browser on the Apple TV: the address, to open elsewhere.
+                Text("Privacy policy: \(PrivacyPolicy.url.absoluteString)")
             }
         }
         .confirmationDialog(

@@ -15,6 +15,11 @@ final class DebugState {
     static let shared = DebugState()
 
     var showsPlayerTest = ProcessInfo.processInfo.environment["POTLUCK_PLAY"] != nil
+
+    /// `POTLUCK_DEBUG_BUTTON=hidden` leaves the button out, for pictures of
+    /// the app (`scripts/app-store-screenshots`). The menu bar's Debug menu
+    /// stays.
+    let showsButton = ProcessInfo.processInfo.environment["POTLUCK_DEBUG_BUTTON"] != "hidden"
 }
 
 /// Wraps the app's content in debug builds: adds the debug button and the
@@ -36,7 +41,7 @@ struct DebugRoot<Content: View>: View {
                 .overlay(alignment: .trailing) {
                     // Not over a playing film: the button would sit on the
                     // player's controls.
-                    if app.playback == nil {
+                    if app.playback == nil, state.showsButton {
                         Menu {
                             DebugMenuItems()
                         } label: {

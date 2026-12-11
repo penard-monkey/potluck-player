@@ -430,19 +430,30 @@ it, each with its own notice. That list would have to be written first.
 about encryption at each upload.
 
 The reasoning: the app has no encryption of its own design. What it has is
-standard: the system's TLS for `https` and iCloud, and the TLS libraries
-inside mpv's FFmpeg (OpenSSL, GnuTLS), which only come into play if a
-server is ever reached over `https`; today every server is reached over
-plain `http`. Apple treats an app that only uses standard encryption for
-ordinary purposes like this as exempt.
+standard TLS, used only to reach the person's own servers and iCloud:
 
-One thing to know before a public App Store release, not for TestFlight:
-because mpv brings its own copies of those standard algorithms instead of
-only using the system's, Apple's questionnaire may count the app under
-"standard encryption algorithms instead of, or in addition to, Apple's",
-which can require a declaration for distribution in France. Answer the
-questionnaire once by hand in App Store Connect at that point, and change
-the key if its answer differs.
+- the system's, through `URLSession`, for the app's own requests to a
+  server at `https://` (catalogs, posters, history, sign-in) and for
+  iCloud. Apple counts encryption built into the operating system as
+  exempt;
+- **mpv's own, for the video itself** from a server at `https://`: MPVKit
+  builds FFmpeg with GnuTLS (and links OpenSSL), so the stream is fetched
+  over a TLS library bundled with the app, not the system's. Servers have
+  been reachable over `https` since addresses gained a scheme (PR #27), so
+  this code runs whenever a person adds an `https` server, including the
+  demo servers App Review uses. Over plain `http` on the local network or
+  Tailscale nothing of it runs.
+
+**Open, for the account's owner:** whether that bundled TLS keeps the app
+under `ITSAppUsesNonExemptEncryption: false`. Apple's table counts "an
+industry standard algorithm, not provided within the Apple operating
+system" apart from the system's, which can call for the French encryption
+declaration when the app is sold in France. Before the first App Store
+submission, answer the App
+Encryption Documentation questionnaire once by hand in App Store Connect
+and change the key in `project.yml` if its answer differs.
+docs/app-store.md, "8. Export compliance", has Apple's wording and the
+steps.
 
 ## Not done, and why
 

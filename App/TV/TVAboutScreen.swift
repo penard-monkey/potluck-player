@@ -25,6 +25,7 @@ struct TVAboutScreen: View {
                     }
                     LabeledContent("Source code", value: app.source.absoluteString)
                 }
+                LabeledContent("Privacy policy", value: PrivacyPolicy.url.absoluteString)
             } header: {
                 Text("Potluck Player")
             } footer: {

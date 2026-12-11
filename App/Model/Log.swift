@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import Foundation
+import Merging
 import os
 
 /// The app's log. Read it with
@@ -12,9 +13,14 @@ import os
 ///
 /// Messages are public in the log, and the developers read them when a
 /// person sends a bug report (`Feedback.swift`), so they must never hold a
-/// token, a password, a stream address (which carries the token) or a
-/// username.
+/// token, a password, a stream address (which carries the token), a
+/// username or a title. Name a film, show or episode with `labels`, a server
+/// with `AppModel.logName`. `scripts/check-log-titles` looks for slips.
 enum Log {
+    /// Films, shows and episodes as the log names them, salted once per
+    /// launch.
+    static let labels = LogLabels.random()
+
     private static let appLog = Logger(subsystem: "com.penard.potluckplayer", category: "app")
     private static let playbackLog = Logger(subsystem: "com.penard.potluckplayer", category: "playback")
     private static let syncLog = Logger(subsystem: "com.penard.potluckplayer", category: "sync")

@@ -85,8 +85,8 @@ EOF
 }
 
 # Favourites for the home screen's row, on every launch (adding one twice
-# changes nothing).
-common="POTLUCK_FAVOURITE=Big;Elephants"
+# changes nothing), and no debug button over the pictures.
+common="POTLUCK_FAVOURITE=Big;Elephants POTLUCK_DEBUG_BUTTON=hidden"
 
 check_servers() {
     old_ifs=$IFS; IFS=';'

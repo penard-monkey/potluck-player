@@ -120,6 +120,13 @@ struct ServersScreen: View {
 
                 Section {
                     NavigationLink("About & Licences") { AboutScreen() }
+                    Link(destination: PrivacyPolicy.url) {
+                        LabeledContent {
+                            Image(systemName: "arrow.up.right.square")
+                        } label: {
+                            Text("Privacy Policy")
+                        }
+                    }
                     // Hidden when there is nothing to send with: a debug
                     // build not pointed at a laptop's Orfis (Feedback.swift).
                     if Feedback.isAvailable {
