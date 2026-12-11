@@ -11,12 +11,12 @@ links to its source. Nothing here has been sent to App Store Connect. The
 parts about licences and export rules are a reading of them, not legal
 advice.
 
-**Placeholders.** `<site>` is the information site (the `site/` folder,
-published at `https://<site>/`), `<demo>` and `<demo-2>` are the two demo
-Jellyfin servers' https addresses (docs/demo-server.md), and
-`<support email>` is the address people write to. Fill them in where they
-appear here, in `site/`, and in App Store Connect; the repository keeps the
-placeholders until the owner says otherwise.
+**Addresses.** The information site (the `site/` folder) is published at
+`https://potluck-player.davidpena.online/`; the two demo Jellyfin servers
+are `https://demo.potluck-player.davidpena.online` and
+`https://demo2.potluck-player.davidpena.online` (docs/demo-server.md).
+**One placeholder is left**: `<support email>`, the address people write
+to, in `site/` and here, until the owner gives one.
 
 **Waits for** the lane `app/server-address-quick-connect` (https addresses,
 pasted addresses, Quick Connect). Until it is merged the app cannot reach a
@@ -83,24 +83,23 @@ later with Add Platform.
 
 ## 3. What the app itself still needs
 
-Changes to the app, for (main), before the build that is submitted. None is
-made in this lane.
+Changes to the app before the build that is submitted.
 
-| What | Why |
+| What | State |
 | --- | --- |
-| **A link to the privacy policy inside the app**, for example in Servers beside About & Licences and Send Feedback, opening `https://<site>/privacy.html` (on the Apple TV, the address as text) | Guideline 5.1.1(i): "All apps must include a link to their privacy policy in the App Store Connect metadata field **and within the app** in an easily accessible manner." The app has none today. |
-| **The lane `app/server-address-quick-connect`** | https addresses, so the reviewer can reach `<demo>`. |
-| **A real app icon** | The placeholder is fine for TestFlight but looks unfinished on the store, and guideline 2.1 asks for final versions. |
-| **The titles in the log**, or an extra App Privacy answer | See [App Privacy](#7-app-privacy): a bug report's log names the films played. |
-| **A launch request that hides the debug button** (`POTLUCK_DEBUG_BUTTON=hidden` in `DebugRoot`) | Only for screenshots: `scripts/app-store-screenshots` passes it, and until the app reads it the ladybug button shows on iPhone and iPad pictures. |
-| **The iPhone layout** | docs/release.md says the iPhone layout does not exist yet. Check it on a 6.9" simulator before submitting: App Review tests the iPhone app too. |
+| **A link to the privacy policy inside the app** | Done: Servers → Privacy Policy, beside About & Licences and Send Feedback, and in the Mac's app menu, opening `https://potluck-player.davidpena.online/privacy.html`; the Apple TV shows the address as text (`App/Model/PrivacyPolicy.swift`). Guideline 5.1.1(i): "All apps must include a link to their privacy policy in the App Store Connect metadata field **and within the app** in an easily accessible manner." |
+| **https addresses** (`app/server-address-quick-connect`) | Done (PR #27), so the reviewer can reach `demo.potluck-player.davidpena.online`. |
+| **No titles in the log** | Done: the log names a film by a salted code (`film tmdb-3fa2c1`), never by its title; see [App Privacy](#7-app-privacy). |
+| **A launch request that hides the debug button** | Done: `POTLUCK_DEBUG_BUTTON=hidden`, which `scripts/app-store-screenshots` passes. |
+| **A real app icon** | To do. The placeholder is fine for TestFlight but looks unfinished on the store, and guideline 2.1 asks for final versions. |
+| **The iPhone layout** | To check. docs/release.md says the iPhone layout does not exist yet. Check it on a 6.9" simulator before submitting: App Review tests the iPhone app too. |
 
 ## 4. The demo servers and the site
 
 - [ ] Put the demo servers up and check them: docs/demo-server.md. Sign in
       from a TestFlight build on a phone **on mobile data**, not on the home
       network, at both addresses, and play a film from each.
-- [ ] Publish `site/` at `https://<site>/` (docs/demo-server.md,
+- [ ] Publish `site/` at `https://potluck-player.davidpena.online/` (docs/demo-server.md,
       "The information site"). Fill in `<support email>` and the date at the
       top of the privacy policy first.
 - [ ] Open the three URLs below in a private browser window: each must
@@ -118,24 +117,24 @@ copied between platforms**: enter them for iOS and again for macOS.
 | Field | Limit | Proposed |
 | --- | --- | --- |
 | Name | 2–30 characters | `Potluck Player` |
-| Subtitle | 30 characters | `All your Jellyfin, one library` (30). Without the trademark: `Your servers, one library` (25). |
+| Subtitle | 30 characters | `Your servers, one library` (25). Chosen by the owner; `All your Jellyfin, one library` (30) was not, to keep the trademark out of it. |
 | Promotional text | 170 characters, optional, can change without review | See below |
 | Description | 4000 characters | See below |
 | Keywords | 100 **bytes**, commas, each keyword longer than two characters | `jellyfin,media server,home server,self-hosted,video player,movies,tv shows,mkv,library,merge,stream` (99) |
 | Primary category | | **Entertainment** (what `LSApplicationCategoryType` already says in `project.yml`) |
 | Secondary category | optional | **Photo & Video** |
 | Copyright | | `2026 Potluck Player contributors` (App Store Connect adds the ©) |
-| Support URL | required | `https://<site>/support.html` |
-| Marketing URL | optional | `https://<site>/` |
-| Privacy Policy URL | required for iOS and macOS | `https://<site>/privacy.html` |
+| Support URL | required | `https://potluck-player.davidpena.online/support.html` |
+| Marketing URL | optional | `https://potluck-player.davidpena.online/` |
+| Privacy Policy URL | required for iOS and macOS | `https://potluck-player.davidpena.online/privacy.html` |
 | What's New | 4000 characters | Not shown for the first version |
 
 **On "Jellyfin" in the subtitle and keywords.** Guideline 5.2.1 forbids
 using another's trademark in a way that suggests endorsement. Naming the
 server software the app works with is common (Swiftfin, Infuse and others
 do), and the site and description say the app is not made by the Jellyfin
-project. It is still the owner's call; the second subtitle avoids the
-question.
+project. The subtitle leaves the name out; the keywords keep it, which is
+still the owner's call.
 
 **Promotional text** (153 characters):
 
@@ -216,7 +215,6 @@ person sends a report.
 | Contact Info → **Email Address** | Yes, optional, only to answer | Yes | No | App Functionality |
 | User Content → **Customer Support** | Yes: what the person writes | Yes | No | App Functionality |
 | Diagnostics → **Other Diagnostic Data** | Yes: see below | Yes | No | App Functionality |
-| Usage Data → **Product Interaction** | **To decide**: see the first point below | Yes | No | App Functionality |
 
 Everything else: **not collected**. In particular:
 
@@ -230,6 +228,9 @@ Everything else: **not collected**. In particular:
   and posters** stay on the device. Traffic to the person's own Jellyfin
   servers never reaches the developers.
 - **No tracking**, no third-party advertising, no analytics SDK.
+- **Product Interaction** (what a person watches) is not collected: the log
+  that goes with a bug report names no film or show (`Log.labels`, a code
+  salted at each launch) and no address.
 
 What one report holds, as sent (`OrfisSubmission`):
 
@@ -240,7 +241,8 @@ What one report holds, as sent (`OrfisSubmission`):
 | `appVersion` | The app's version |
 | `device` | Platform and system name, system version, device model, locale, time zone, memory in GB |
 | `elapsedMs` | How long the form was open |
-| `diagnostics` | Bug reports only, unless the person leaves it out: the app's log of the last ten minutes, scrubbed of emails, IP addresses, URLs' queries, home folders and secrets |
+| `bufferedMs` | How long the report waited on the device, if it could not be sent at once |
+| `diagnostics` | Bug reports only, unless the person leaves it out: the app's log of the last ten minutes, scrubbed of emails, IP addresses, URLs' queries, home folders and secrets. It names servers by the name they report and films by a code, never a title or an address (AGENTS.md, "Driving the app from a terminal") |
 | `key`, `surface` | The product key and which form sent it; nothing about the person |
 
 Never in a report: watch history, the list of servers, logins, posters,
@@ -253,42 +255,23 @@ form alongside the other data elements being submitted". The form shows no
 name, so the data is declared. It is linked because a report with an email
 ties the rest of it to a person.
 
-### Where the sources disagree
+### The sources agree
 
-1. **The log names what was played.** A bug report's log holds lines such as
-   `Playing "<title>" from <server name> at 0:12:00` (`PlaybackModel`), and
-   the names people gave their servers. The manifest and the answers call
-   all of it Other Diagnostic Data. Apple's Product Interaction type covers
-   how a person uses the app, including what they watch. Two ways out, for
-   (main) and the owner:
-   - declare **Product Interaction** (App Functionality, linked, not
-     tracking) in App Store Connect and add
-     `NSPrivacyCollectedDataTypeProductInteraction` to the manifest; or
-   - leave titles out of the log (a film's ID, or nothing) and keep the
-     answers as they are.
-   The privacy policy already says the log can include titles played and
-   server names, which is true either way.
-2. **`App/Model/Feedback.swift`'s comment** says a report carries "the app's
-   version and the device type". It also carries the system version,
-   locale, time zone, memory and how long the form was open. The manifest
-   and docs/release.md cover these as diagnostics; the comment undersells
-   them. A wording fix for (main).
-3. **The brief's list** (message, optional email, version, device type,
-   optional log) is short of the same fields. The answers above use what the
-   code sends.
-
-The manifest and the privacy policy otherwise agree: three types, all
-linked, none tracking, App Functionality only.
+The manifest (`App/PrivacyInfo.xcprivacy`), the privacy policy
+(`site/privacy.html`), `App/Model/Feedback.swift` and the answers above
+name the same three types, all linked, none tracking, App Functionality
+only, and the same fields. Titles were taken out of the log so that it
+stays Other Diagnostic Data and nothing more. If a report ever sends more,
+all four change together (AGENTS.md, "Feedback (Orfis)").
 
 ## 8. Export compliance
 
 `project.yml` sets `ITSAppUsesNonExemptEncryption: false`, so App Store
 Connect asks nothing at upload. Nothing to add for the key itself.
 
-What changes with https. Until now every server was reached over plain
-`http`, and docs/release.md, "Export compliance", relied on the bundled TLS
-libraries never running. Once `app/server-address-quick-connect` lands, a
-server at `https://` is reached:
+What changes with https. Before PR #27 every server was reached over plain
+`http`, and the bundled TLS libraries never ran. Now a server at `https://`
+is reached:
 
 - by the app's own requests through `URLSession`, the system's TLS: Apple:
   "the use of encryption that's built into the operating system—for example,
@@ -326,8 +309,6 @@ second row. For the owner, before the first submission:
 - [ ] If its answer differs from `false`, (main) changes the key in
       `project.yml` to what App Store Connect says (`true`, with
       `ITSEncryptionExportComplianceCode` if it gives one).
-- [ ] Update docs/release.md, "Export compliance": "today every server is
-      reached over plain http" stops being true with that lane.
 
 Apple also notes that an app using exempt encryption "might alternatively be
 required to submit a year-end self-classification report to the U.S.
@@ -377,7 +358,7 @@ open movies (CC BY) and test files; the Films grid is filtered to titles
 with a year, which leaves the test files out, but Home's Recently Added row
 still shows the "Potluck Awkward" test films. So the dev servers give
 pictures for review; take the store's from the demo servers, which hold
-Blender's films only: `SCREENSHOT_REMOTES='<demo>:443:review:<password>;…'`
+Blender's films only: `SCREENSHOT_REMOTES='demo.potluck-player.davidpena.online:443:review:<password>;…'`
 once the app's launch request takes https addresses (it reads
 `host:port:name:password` today). Never take them on a server with anyone's
 own library.
@@ -435,9 +416,9 @@ Elephants Dream, Sintel, Tears of Steel).
 
 To try it:
 1. Open the app. On the first screen choose Add Server.
-2. Address: https://<demo>
+2. Address: https://demo.potluck-player.davidpena.online
    User name: review   Password: (in the Sign-In Information fields)
-3. Add a second server the same way: https://<demo-2>, same user name and
+3. Add a second server the same way: https://demo2.potluck-player.davidpena.online, same user name and
    password.
 4. Browse Home, Films and Genres. Big Buck Bunny and Sintel are on both
    servers: their pages list one title with two copies.
@@ -478,7 +459,7 @@ of these; this is why.
   films, credited in the notes and on the servers. The app does not save
   films to the device.
 - **5.1.1 Data Collection and Storage**: (i) the privacy policy is linked in
-  the metadata and must be linked in the app ([step 3](#3-what-the-app-itself-still-needs));
+  the metadata and in the app (Servers → Privacy Policy; [step 3](#3-what-the-app-itself-still-needs));
   (v) "If your app supports account creation, you must also offer account
   deletion within the app": the app creates no accounts, and the servers'
   accounts are the server owners'; (x) the email in Send Feedback is

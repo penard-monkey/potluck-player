@@ -289,8 +289,14 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   system log: `/usr/bin/log show --last 5m --info --predicate 'subsystem ==
   "com.penard.potluckplayer"'` (in zsh, plain `log` is a shell command).
   The developers also read it when a person sends a bug report, so it never
-  holds a token, a password, a stream address or a username; keep it that
-  way.
+  holds a token, a password, a stream address, a username or a title; keep
+  it that way. A film, show or episode is named by `Log.labels` (`film
+  tmdb-3fa2c1`, `episode s1e3 of show tvdb-91be07`: the kind of ID and a
+  hash salted per launch, `LogLabels` in the core), a server by
+  `AppModel.logName`, never by an address. An engine's own failure text is
+  left out too: it can hold the stream's address or the file's name.
+  `scripts/check-log-titles` flags log lines that interpolate a suspect
+  name; CI runs it.
 - **No window after `open`?** macOS may be restoring a saved state with no
   windows. Add `--args -ApplePersistenceIgnoreState YES` at the end.
 - **Which engine played** is in the log (`Engine: VLC`). `-playerEngine vlc`
@@ -430,7 +436,8 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
   other engine out of the package entirely (for measuring size, or once one
   is dropped). Releases do not depend on it.
 - The Debug menu (the menu bar; on the iPad and iPhone also the ladybug
-  button halfway down the right edge) switches
+  button halfway down the right edge, which `POTLUCK_DEBUG_BUTTON=hidden`
+  leaves out for pictures) switches
   the engine and opens the player test screen. `POTLUCK_PLAY="<part of a
   film's name>"` in the environment opens the test screen playing that film,
   and `-playerEngine vlc` or `mpv` as a launch argument picks the engine: use
@@ -447,7 +454,8 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
 `.github/workflows/ci.yml` runs on every pull request to `main` and every
 push to `main`, in four kinds of job:
 
-- **Licence headers:** `scripts/check-license-headers`, and
+- **Licence headers:** `scripts/check-license-headers`,
+  `scripts/check-log-titles` (no titles or addresses in the log), and
   `scripts/update-licences --check` for the list of licences the app shows.
 - **Tests:** `swift test` for `PotluckCore`, for `PlayerKit` and for
   `OrfisKit`, with `POTLUCK_DEV_SERVERS` and `ORFIS_TEST_API` unset.
@@ -525,6 +533,13 @@ cannot be sent is kept on the device and sent later.
   posters or catalog files**, and no `licenseRef` or `userRef` is set.
 - **Changing what is sent changes the privacy answers**: the collected data
   in `App/PrivacyInfo.xcprivacy` and the App Privacy step in docs/release.md.
+- **The privacy policy** is `site/privacy.html`, published at
+  `https://potluck-player.davidpena.online/privacy.html`. The app links to
+  it beside About & Licences and, on the Mac, in the app menu; the Apple TV
+  shows the address. `App/Model/PrivacyPolicy.swift` holds the address; App
+  Review asks for the link inside the app (guideline 5.1.1(i)). The policy,
+  the privacy manifest and docs/app-store.md's App Privacy answers say the
+  same thing.
 
 To try it against an Orfis on this machine (its API on
 `http://localhost:4100`, with a development key made in its own database):

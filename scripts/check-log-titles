@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Looks for log lines that could carry a title, an address or a name a
+# person typed. The app's log goes into bug reports (App/Model/Log.swift), so
+# a film, show or episode is named with `Log.labels` and a server with
+# `logName`, never with what the screens show.
+#
+# It reads every `Log.app(…)`, `Log.playback(…)`, `Log.sync(…)` and every
+# `log:` argument (the text `show(_:log:)` logs in place of a notice) in
+# App/, and lists those whose interpolations use a suspect name. It is a
+# lookout, not a proof: a call it flags wrongly can be reworded, or the name
+# added to ALLOWED below with a reason.
+
+import pathlib
+import re
+import subprocess
+import sys
+
+root = pathlib.Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+
+# Names that hold, or may hold, a title, an address or typed text.
+SUSPECT = re.compile(
+    r"\b(title|name|names|detail|shortLabel|label|wanted|overview|serverName|displayName"
+    r"|url|URL|address|host|streamAddress|absoluteString|path)\b"
+)
+# Expressions that look suspect but are not.
+ALLOWED = [
+    "address.network.phrase",  # the kind of network: "on the local network"
+    "Log.labels",  # the log's own names for titles
+    "remote.serverName",  # the name the server reports for itself; AppModel.logName is the same
+    "address.scheme",  # http or https
+    "engine.displayName",  # mpv or VLC
+]
+
+CALL = re.compile(r"\bLog\.(app|playback|sync)\(|\blog:\s*\"")
+
+
+def interpolations(text):
+    """The expressions inside \\( … ), nested parentheses included."""
+    found, i = [], 0
+    while (start := text.find("\\(", i)) != -1:
+        depth, j = 1, start + 2
+        while j < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            j += 1
+        found.append(text[start + 2 : j - 1])
+        i = j
+    return found
+
+
+def statement(lines, index):
+    """The call starting on this line, up to where its parentheses close."""
+    text, depth = "", 0
+    for line in lines[index:]:
+        text += line + "\n"
+        depth += line.count("(") - line.count(")")
+        if depth <= 0:
+            break
+    return text
+
+
+problems = 0
+for file in sorted((root / "App").rglob("*.swift")):
+    lines = file.read_text().splitlines()
+    for number, line in enumerate(lines):
+        if not CALL.search(line) or line.lstrip().startswith("//"):
+            continue
+        text = statement(lines, number)
+        if not re.search(r"\bLog\.(app|playback|sync)\(", line):
+            # show(message, log: "…"): only the part after `log:` is logged.
+            text = text[text.find("log:") :]
+        for expression in interpolations(text):
+            cleaned = expression
+            for allowed in ALLOWED:
+                cleaned = cleaned.replace(allowed, "")
+            if match := SUSPECT.search(cleaned):
+                print(f"{file.relative_to(root)}:{number + 1}: \\({expression}) uses '{match.group()}'")
+                problems += 1
+
+if problems:
+    print(f"{problems} log line(s) may carry a title, an address or typed text: see App/Model/Log.swift")
+    sys.exit(1)

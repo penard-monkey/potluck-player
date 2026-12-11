@@ -46,6 +46,10 @@ jobs:
           persist-credentials: false
       - name: Check licence headers
         run: scripts/check-license-headers
+      # The app's log goes into bug reports: no titles, addresses or typed
+      # text in it (App/Model/Log.swift).
+      - name: Check log lines
+        run: scripts/check-log-titles
       # The licences the app shows were written from the packages' pins.
       # This fails when a pin has changed since, until the list is written
       # again with scripts/update-licences. It needs no network.

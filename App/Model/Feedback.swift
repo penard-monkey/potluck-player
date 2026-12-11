@@ -10,10 +10,18 @@ import OrfisKit
 /// Sending feedback to the developers through Orfis. Configured once at
 /// launch. With nothing to configure with, the app offers no feedback entry.
 ///
-/// This is the only place that knows Orfis's keys and addresses. A report
-/// carries what the person wrote, the app's version and the device type, and
-/// for a bug the app's recent log (`Log.swift`) unless the person leaves it
-/// out. Nothing about watch history, servers or logins is ever added to it.
+/// This is the only place that knows Orfis's keys and addresses. What
+/// OrfisKit sends with a report:
+/// - whether it is a bug or feedback, what the person wrote, and the email
+///   address they gave for a reply, if any;
+/// - the app's version, and the device: its model, system and version,
+///   locale, time zone and memory;
+/// - how long the form was open, and how long the report waited on the
+///   device if it could not be sent at once;
+/// - for a bug, the app's last ten minutes of log (`Log.swift`), unless the
+///   person leaves it out. The log names no title, address or username.
+/// Nothing about watch history, servers or logins is ever added to it, and
+/// no `licenseRef` or `userRef` is set.
 enum Feedback {
     /// Publishable Orfis product keys. They route a report to Potluck Player
     /// and scope its rate limit; they unlock nothing and are meant to ship in

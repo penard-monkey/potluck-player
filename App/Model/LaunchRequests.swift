@@ -92,6 +92,11 @@ import WatchHistory
 ///   `-preferredLanguages es,en -subtitleMode always`.
 /// - `POTLUCK_FAVOURITE='Big Buck;Sintel'`: make the first film or show whose
 ///   name contains each part a favourite, once it is listed.
+/// - `POTLUCK_DEBUG_BUTTON=hidden`: no debug button on the iPad and iPhone,
+///   for pictures of the app (`DebugState`).
+///
+/// What these log never repeats the text they were given: it is often part
+/// of a title (`Log`).
 extension AppModel {
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
@@ -215,7 +220,7 @@ extension AppModel {
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
-        Log.app("POTLUCK_OPEN: no title containing \"\(wanted)\"")
+        Log.app("POTLUCK_OPEN: no title matches")
     }
 
     /// One entry of `POTLUCK_REMOTES`: `host:port:name:password`, or, for an
@@ -284,7 +289,7 @@ extension AppModel {
         case "newEpisodes": .newEpisodes
         default: nil
         }
-        if let route { path.append(route) } else { Log.app("POTLUCK_BROWSE: cannot open \"\(wanted)\"") }
+        if let route { path.append(route) } else { Log.app("POTLUCK_BROWSE: cannot open it") }
     }
 
     private func addFavourites(named names: [String]) async {
@@ -303,7 +308,7 @@ extension AppModel {
             }
             if !left.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
         }
-        for name in left { Log.app("POTLUCK_FAVOURITE: no film or show containing \"\(name)\"") }
+        if !left.isEmpty { Log.app("POTLUCK_FAVOURITE: \(left.count) with no film or show matching") }
     }
 
     /// `POTLUCK_AIRPLAY` and `POTLUCK_AIRPLAY_AT`, before playback starts
@@ -403,7 +408,7 @@ extension AppModel {
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
-        Log.app("POTLUCK_OPEN_SHOW: no show containing \"\(wanted)\", or its episode is not playable")
+        Log.app("POTLUCK_OPEN_SHOW: no show matches, or its episode is not playable")
     }
 }
 #endif

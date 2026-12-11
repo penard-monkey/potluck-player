@@ -16,9 +16,10 @@ Written on 2026-12-10. Nothing here has been deployed. The files are in
 | `.env.example` | The names and folders to fill in, on the host only |
 | `demo-server` | Downloads the films; sets up each server and the review account; checks it |
 
-**Placeholders**: `<demo>` and `<demo-2>` are the two servers' names (for
-example `demo.` and `demo-2.` under the owner's domain), `<site>` the
-information site. None of them, and no password, goes into the repository.
+**Names**: the two servers are `demo.potluck-player.davidpena.online`
+(server a) and `demo2.potluck-player.davidpena.online` (server b), and the
+information site is `potluck-player.davidpena.online`. The names may be in
+the repository; no password, host address or account of the host may.
 
 ## What it holds
 
@@ -28,10 +29,10 @@ movies, downloaded from `download.blender.org` by `demo-server media`:
 
 | Film | On | Licence | Credit to keep |
 | --- | --- | --- | --- |
-| Big Buck Bunny (2008) | both: 720p on `<demo>`, 360p on `<demo-2>` | CC BY 3.0 ([peach.blender.org/about](https://peach.blender.org/about/)) | "(c) copyright 2008, Blender Foundation / www.bigbuckbunny.org", and the whole credits roll |
+| Big Buck Bunny (2008) | both: 720p on `demo.potluck-player.davidpena.online`, 360p on `demo2.potluck-player.davidpena.online` | CC BY 3.0 ([peach.blender.org/about](https://peach.blender.org/about/)) | "(c) copyright 2008, Blender Foundation / www.bigbuckbunny.org", and the whole credits roll |
 | Sintel (2010) | both: 720p and 1080p | CC BY 3.0 ([durian.blender.org/about](https://durian.blender.org/about/)) | the credit scroll |
-| Tears of Steel (2012) | `<demo>` | CC BY 3.0 ([mango.blender.org/about](https://mango.blender.org/about/)); its music CC BY-ND 3.0, "(C) Joram Letwory - www.tearsofsteel.org" | the credit scroll |
-| Elephants Dream (2006) | `<demo-2>` | CC BY 2.5 ([orange.blender.org](https://orange.blender.org/blog/creative-commons-license-2/)); its separate soundtrack files are BY-NC-ND, the film is not | "(c) copyright 2006, Blender Foundation / Netherlands Media Art Institute / www.elephantsdream.org" |
+| Tears of Steel (2012) | `demo.potluck-player.davidpena.online` | CC BY 3.0 ([mango.blender.org/about](https://mango.blender.org/about/)); its music CC BY-ND 3.0, "(C) Joram Letwory - www.tearsofsteel.org" | the credit scroll |
+| Elephants Dream (2006) | `demo2.potluck-player.davidpena.online` | CC BY 2.5 ([orange.blender.org](https://orange.blender.org/blog/creative-commons-license-2/)); its separate soundtrack files are BY-NC-ND, the film is not | "(c) copyright 2006, Blender Foundation / Netherlands Media Art Institute / www.elephantsdream.org" |
 
 - The files are served unchanged, credits included, which is what each
   licence asks. The review notes name the films and their licence.
@@ -158,8 +159,8 @@ for `URLSession` and Network.framework, with nothing for the app to do.
 
 | Name | Where | Cloudflare |
 | --- | --- | --- |
-| `<site>` | Cloudflare Pages, or any static host behind the proxy | Proxied (orange). Post-quantum, AI crawler policies on, managed robots.txt |
-| `<demo>`, `<demo-2>` | The host running `dev/demo` | **DNS only (grey)**: Caddy terminates TLS, post-quantum by default |
+| `potluck-player.davidpena.online` | Cloudflare Pages, or any static host behind the proxy | Proxied (orange). Post-quantum, AI crawler policies on, managed robots.txt |
+| `demo.potluck-player.davidpena.online`, `demo2.potluck-player.davidpena.online` | The host running `dev/demo` | **DNS only (grey)**: Caddy terminates TLS, post-quantum by default |
 
 The site is a few kilobytes of HTML, which the CDN terms allow, and gets
 Cloudflare's crawler controls. The video never goes through Cloudflare. If
@@ -188,7 +189,7 @@ On a small Linux host with Docker, a public IPv4 address (and IPv6 if
 there is one), ports 80 and 443 open, and enough upload for two or three
 720p streams at once (about 15 Mbit/s).
 
-1. **DNS.** Two A (and AAAA) records, `<demo>` and `<demo-2>`, to the host,
+1. **DNS.** Two A (and AAAA) records, `demo.potluck-player.davidpena.online` and `demo2.potluck-player.davidpena.online`, to the host,
    **DNS only** if the zone is at Cloudflare.
 2. **Files.** Copy `dev/demo/` to the host. `cp .env.example .env` and fill
    in the two names, an email for Let's Encrypt, the folder for films and
@@ -202,14 +203,14 @@ there is one), ports 80 and 443 open, and enough upload for two or three
    It asks for the administrator's password (for the setup wizard the first
    time) and the review account's. Run it again at any time: it changes
    nothing that is already right, and sets the review password anew.
-6. **Check.** `dev/demo/demo-server check https://<demo> https://<demo-2>`
+6. **Check.** `dev/demo/demo-server check https://demo.potluck-player.davidpena.online https://demo2.potluck-player.davidpena.online`
    signs in as `review` from outside, lists the titles and shows the
    policy; it must say the configuration is refused. Then sign in from the
    app on a phone **on mobile data** at both addresses, play a film from
    each, and add a film to Favourites.
-7. **TLS.** `curl -sI https://<demo>/System/Info/Public` answers 200. To
+7. **TLS.** `curl -sI https://demo.potluck-player.davidpena.online/System/Info/Public` answers 200. To
    see the post-quantum group, `openssl s_client -groups X25519MLKEM768
-   -connect <demo>:443` with OpenSSL 3.5 or later prints
+   -connect demo.potluck-player.davidpena.online:443` with OpenSSL 3.5 or later prints
    `Negotiated TLS1.3 group: X25519MLKEM768`.
 
 The dashboard, for the administrator only:
@@ -252,14 +253,14 @@ review account as public.
    in the repository once (main) says the address may be public).
 2. Cloudflare Pages: a new project with direct upload of the `site/`
    folder, or connected to the repository with `site` as the output folder
-   and no build command. Add `<site>` as its custom domain.
+   and no build command. Add `potluck-player.davidpena.online` as its custom domain.
 3. Cloudflare → Security → Settings → Bot traffic → **AI Crawler and Agent
    access policies**: Block (or Disallow) for Training; and **Enable Bot
    Preference Sync** for the managed robots.txt, which Cloudflare puts in
    front of the site's own
    ([managed robots.txt](https://developers.cloudflare.com/bots/additional-configurations/managed-robots-txt/)).
-4. The three URLs in App Store Connect: `https://<site>/`,
-   `https://<site>/support.html`, `https://<site>/privacy.html`.
+4. The three URLs in App Store Connect: `https://potluck-player.davidpena.online/`,
+   `https://potluck-player.davidpena.online/support.html`, `https://potluck-player.davidpena.online/privacy.html`.
 
 `site/robots.txt` disallows the AI crawlers listed by the
 [ai.robots.txt](https://github.com/ai-robots-txt/ai.robots.txt) project (at
