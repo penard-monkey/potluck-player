@@ -517,7 +517,8 @@ The owner decides whether that is enough, or asks a lawyer, before step 12.
 ## 14. Later
 
 - **Apple TV.** docs/release.md, "The Apple TV app" and "Adding the Apple
-  TV": a layered icon and Top Shelf image, a TV release target without VLC,
+  TV": a TV release target without VLC (the layered icon and Top Shelf
+  images are done),
   Add Platform → tvOS in the same record (so the purchase covers it), TV
   screenshots (1920 × 1080 or 3840 × 2160) and the Apple TV privacy policy
   text field.

@@ -366,9 +366,11 @@ may change how the other app builds or behaves.**
 - **Both engines are built in, as on the other platforms**, and both play
   in the simulator; mpv is the default. docs/player-engines.md has what was
   tried.
-- **No app icon yet.** A TV icon is a set of layered images, which
-  `scripts/make-app-icon` does not draw yet. docs/release.md lists it
-  with the rest of what the TV needs before an upload.
+- **Its icon is layered**: `App/TV/Assets.xcassets` has the brand asset
+  `App Icon & Top Shelf Image`, drawn by `scripts/make-app-icon` with the
+  other platforms' icon. The background, the pot (its play button cut
+  through to the background) and the lid are three layers that move apart
+  under the focus; the Top Shelf images are the pot on the background.
 
 **Pressing the remote from a terminal.** `scripts/tv-remote` starts the app
 in a booted Apple TV simulator, presses the buttons it is given and saves

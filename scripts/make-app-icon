@@ -16,6 +16,9 @@
 //     later), the pot alone on a clear background, as Apple asks;
 //   - the Mac's, drawn already rounded, inside the margin Mac icons keep.
 //
+// App/TV/Assets.xcassets, for the Apple TV: the layered icon, at 400x240
+// (1x and 2x) and 1280x768 for the App Store, and the Top Shelf images.
+//
 // Run it again after changing the drawing; never edit the PNGs by hand.
 // The icon is concept 1 of design/icon/draw-icon-concepts, which keeps the
 // other concepts.
@@ -214,3 +217,75 @@ for points in [16, 32, 128, 256, 512] {
 try writeContents(appIcon, ["images": images])
 print("Wrote \(images.count) images to \(appIcon.path)")
 
+// MARK: - Apple TV
+
+// App/TV/Assets.xcassets, for the PotluckPlayerTV target only. A TV icon is
+// a stack of layers that move apart when it has the focus: the background
+// at the back, the pot (the play button cut through to the background) in
+// the middle, and the lid in front. The Top Shelf images are the icon's
+// background with the pot whole.
+
+let brand = root.appendingPathComponent("App/TV/Assets.xcassets/App Icon & Top Shelf Image.brandassets")
+try? FileManager.default.removeItem(at: brand)
+try writeContents(root.appendingPathComponent("App/TV/Assets.xcassets"), [:])
+
+/// Draws the 1024-point drawing centred on a `size` canvas, `fraction` of
+/// its height tall.
+func centred(_ context: CGContext, _ size: CGSize, _ fraction: CGFloat, _ draw: (CGContext) -> Void) {
+    let side = size.height * fraction
+    context.saveGState()
+    context.translateBy(x: (size.width - side) / 2, y: (size.height - side) / 2)
+    context.scaleBy(x: side / 1024, y: side / 1024)
+    draw(context)
+    context.restoreGState()
+}
+
+let layers: [(name: String, opaque: Bool, draw: (CGContext, CGSize) -> Void)] = [
+    ("Front", false, { context, size in centred(context, size, 1.2) { drawLid($0, .full) } }),
+    ("Middle", false, { context, size in
+        centred(context, size, 1.2) { drawPot($0, Style(cream: Style.full.cream, shade: Style.full.shade, cutout: nil)) }
+    }),
+    ("Back", true, { context, size in drawBackground(context, CGRect(origin: .zero, size: size)) }),
+]
+
+var brandAssets: [[String: Any]] = []
+for (stack, size, scales) in [("App Icon - App Store", CGSize(width: 1280, height: 768), [1]),
+                              ("App Icon", CGSize(width: 400, height: 240), [1, 2])] {
+    let folder = brand.appendingPathComponent("\(stack).imagestack")
+    for layer in layers {
+        let imageset = folder.appendingPathComponent("\(layer.name).imagestacklayer/Content.imageset")
+        var images: [[String: Any]] = []
+        for scale in scales {
+            let file = "\(layer.name.lowercased())-\(Int(size.width))x\(Int(size.height))@\(scale)x.png"
+            try writePNG(imageset.appendingPathComponent(file), width: Int(size.width) * scale,
+                         height: Int(size.height) * scale, alpha: !layer.opaque, points: size) { layer.draw($0, size) }
+            images.append(scales.count == 1 ? ["filename": file, "idiom": "tv"]
+                                            : ["filename": file, "idiom": "tv", "scale": "\(scale)x"])
+        }
+        try writeContents(imageset, ["images": images])
+        try writeContents(imageset.deletingLastPathComponent(), [:])
+    }
+    try writeContents(folder, ["layers": layers.map { ["filename": "\($0.name).imagestacklayer"] }])
+    brandAssets.append(["filename": "\(stack).imagestack", "idiom": "tv", "role": "primary-app-icon",
+                        "size": "\(Int(size.width))x\(Int(size.height))"])
+}
+
+for (set, role, size) in [("Top Shelf Image Wide", "top-shelf-image-wide", CGSize(width: 2320, height: 720)),
+                          ("Top Shelf Image", "top-shelf-image", CGSize(width: 1920, height: 720))] {
+    let folder = brand.appendingPathComponent("\(set).imageset")
+    var images: [[String: Any]] = []
+    for scale in [1, 2] {
+        let file = "top-shelf-\(Int(size.width))x\(Int(size.height))@\(scale)x.png"
+        try writePNG(folder.appendingPathComponent(file), width: Int(size.width) * scale,
+                     height: Int(size.height) * scale, alpha: false, points: size) { context in
+            drawBackground(context, CGRect(origin: .zero, size: size))
+            centred(context, size, 0.95) { drawPot($0, .full); drawLid($0, .full) }
+        }
+        images.append(["filename": file, "idiom": "tv", "scale": "\(scale)x"])
+    }
+    try writeContents(folder, ["images": images])
+    brandAssets.append(["filename": "\(set).imageset", "idiom": "tv", "role": role,
+                        "size": "\(Int(size.width))x\(Int(size.height))"])
+}
+try writeContents(brand, ["assets": brandAssets])
+print("Wrote the Apple TV's icon and Top Shelf images to \(brand.path)")
