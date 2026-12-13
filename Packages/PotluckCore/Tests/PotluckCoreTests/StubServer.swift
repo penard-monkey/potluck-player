@@ -20,6 +20,10 @@ final class StubServer: Sendable {
         /// A file's bytes, sent in `chunks` pieces `pause` apart, with the
         /// headers given.
         case bytes(Int, Data, headers: [String: String] = [:], chunks: Int = 1, pause: Duration = .zero)
+        /// The first half of a file's bytes, then nothing more until `gate`
+        /// opens or the request is cancelled: a transfer caught midway, as
+        /// long as a test needs.
+        case held(Data, gate: Gate)
 
         static func ok(_ json: String) -> Answer { .json(200, json) }
     }
@@ -52,6 +56,13 @@ final class StubServer: Sendable {
         requests.withLock { $0.append(request) }
         let key = "\(request.url.scheme ?? ""):\(request.url.port ?? 0)\(request.url.path())"
         return handler(key, request)
+    }
+
+    /// Holds a `held` answer back until opened.
+    final class Gate: Sendable {
+        private let isOpen = Mutex(false)
+        func open() { isOpen.withLock { $0 = true } }
+        var opened: Bool { isOpen.withLock { $0 } }
     }
 
     static let serverInfo = #"{"Id":"stub-server","ServerName":"Stub"}"#
@@ -102,6 +113,22 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: fields)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             send(data, chunks: chunks, pause: pause)
+        case let .held(data, gate):
+            let response = HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Length": String(data.count)]
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            let half = data.count / 2
+            client?.urlProtocol(self, didLoad: data.prefix(half))
+            Thread.detachNewThread { [self] in
+                while !gate.opened {
+                    if self.stopped.withLock({ $0 }) { return }
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+                if self.stopped.withLock({ $0 }) { return }
+                self.client?.urlProtocol(self, didLoad: Data(data.suffix(from: half)))
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
         }
     }
 

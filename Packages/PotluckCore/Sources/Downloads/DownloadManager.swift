@@ -31,16 +31,18 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
 
     /// `configuration` is a background configuration in the app; tests use
     /// an ordinary one. `retryDelay` is how long a failed attempt waits
-    /// before the next.
+    /// before the next; `recheckInterval` how often waiting downloads look
+    /// for a server when nothing says one is back.
     public init(
         store: DownloadStore,
         sources: any DownloadSources,
         configuration: URLSessionConfiguration,
         retryDelay: Duration = .seconds(3),
+        recheckInterval: Duration = .seconds(60),
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.store = store
-        self.runner = Runner(store: store, sources: sources, retryDelay: retryDelay, log: log)
+        self.runner = Runner(store: store, sources: sources, retryDelay: retryDelay, recheckInterval: recheckInterval, log: log)
         super.init()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -73,6 +75,9 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     public func remove(_ id: UUID) async { await runner.remove(id) }
 
     public func removeAll() async { await runner.removeAll() }
+
+    /// What a change in a server's state does, for tests.
+    func runnerWake() async { await runner.wake() }
 
     /// The system's handler for when a background session's events have
     /// all been delivered. iOS only.
@@ -147,6 +152,7 @@ extension DownloadManager {
         private let store: DownloadStore
         private let sources: any DownloadSources
         private let retryDelay: Duration
+        private let recheckInterval: Duration
         private let log: @Sendable (String) -> Void
         nonisolated(unsafe) var session: URLSession!
 
@@ -159,13 +165,23 @@ extension DownloadManager {
         /// Failed attempts in a row, per download.
         private var failures: [UUID: Int] = [:]
         private var listener: Task<Void, Never>?
+        /// Downloads being started: between being picked and having a task.
+        /// They count as running, so two pumps never start the same one.
+        private var starting: Set<UUID> = []
+        /// Goes up each time a server may be back, so a download that found
+        /// none while it changed looks again instead of waiting.
+        private var wakeCount = 0
         /// Downloads waiting a moment after a failed attempt.
         private var coolingDown: Set<UUID> = []
 
-        init(store: DownloadStore, sources: any DownloadSources, retryDelay: Duration, log: @escaping @Sendable (String) -> Void) {
+        init(
+            store: DownloadStore, sources: any DownloadSources, retryDelay: Duration, recheckInterval: Duration,
+            log: @escaping @Sendable (String) -> Void
+        ) {
             self.store = store
             self.sources = sources
             self.retryDelay = retryDelay
+            self.recheckInterval = recheckInterval
             self.log = log
         }
 
@@ -185,23 +201,26 @@ extension DownloadManager {
             for download in downloads where download.state == .downloading && running[download.id] == nil {
                 await store.update(download.id) { $0.state = .queued }
             }
-            listen()
+            await listen()
             await pump()
         }
 
         /// Starts waiting downloads again whenever a server may be back, and
-        /// once a minute in case nothing says so.
-        private func listen() {
+        /// every `recheckInterval` in case nothing says so. The stream is
+        /// subscribed to before this returns, so no change is missed.
+        private func listen() async {
             guard listener == nil else { return }
-            let sources = sources
+            listener = Task {}
+            let changes = await sources.changes()
+            let interval = recheckInterval
             listener = Task { [weak self] in
                 await withTaskGroup(of: Void.self) { group in
                     group.addTask {
-                        for await _ in await sources.changes() { await self?.wake() }
+                        for await _ in changes { await self?.wake() }
                     }
                     group.addTask {
                         while !Task.isCancelled {
-                            try? await Task.sleep(for: .seconds(60))
+                            try? await Task.sleep(for: interval)
                             await self?.wake()
                         }
                     }
@@ -210,6 +229,7 @@ extension DownloadManager {
         }
 
         func wake() async {
+            wakeCount += 1
             for download in await store.all where download.state == .waiting {
                 await store.update(download.id) { $0.state = .queued }
             }
@@ -218,24 +238,39 @@ extension DownloadManager {
 
         /// Starts queued downloads while there is room.
         func pump() async {
-            listen()
-            while running.count < maxRunning {
-                guard let next = await store.all.first(where: { $0.state == .queued && running[$0.id] == nil && !coolingDown.contains($0.id) }) else { return }
+            await listen()
+            while running.count + starting.count < maxRunning {
+                let all = await store.all
+                guard running.count + starting.count < maxRunning,
+                      let next = all.first(where: {
+                          $0.state == .queued && running[$0.id] == nil && !starting.contains($0.id) && !coolingDown.contains($0.id)
+                      })
+                else { return }
+                // Taken before the next suspension, so no other pump takes it.
+                starting.insert(next.id)
                 await begin(next)
+                starting.remove(next.id)
             }
         }
 
         private func begin(_ download: Download) async {
             let id = download.id
             let excluded = refused[id] ?? []
+            let wakesBefore = wakeCount
             let all = await sources.copies(of: download.item)
             var copies = all.filter { !excluded.contains($0.id) }
             if copies.isEmpty {
                 if !all.isEmpty {
                     await store.update(id) { $0.state = .failed("No server would send this.") }
                     log("Download \(Self.label(id)) failed: every server refused it")
+                } else if wakeCount != wakesBefore {
+                    // A server may have come back while the copies were
+                    // looked for: look again rather than wait.
+                    return
                 } else {
-                    await store.update(id) { $0.state = .waiting }
+                    await store.update(id) { download in
+                        if download.state == .queued { download.state = .waiting }
+                    }
                     log("Download \(Self.label(id)) waiting: no server holding it is online")
                 }
                 return
@@ -299,6 +334,7 @@ extension DownloadManager {
             }
             if attempt.isPausing {
                 if case let .failed(_, data?) = outcome { await keep(data, for: id, address: attempt.address) }
+                // It finished before the pause took: it is done.
                 if case let .finished(file) = outcome { await finish(id, file: file) }
                 return
             }
@@ -310,7 +346,7 @@ extension DownloadManager {
                 // That copy will not come; try the others.
                 if let copy = await store.download(id)?.copyID { refused[id, default: []].insert(copy) }
                 log("Download \(Self.label(id)) refused by its server (HTTP \(status)); trying another copy")
-                await store.update(id) { $0.state = .queued }
+                await store.update(id) { Self.requeue(&$0) }
             case let .failed(error, resumeData):
                 if Self.isOutOfSpace(error) {
                     await store.update(id) { $0.state = .failed("There is not enough space on this device.") }
@@ -330,14 +366,22 @@ extension DownloadManager {
                 // servers again and may go to another copy or address.
                 if count >= 5 {
                     failures[id] = 0
-                    await store.update(id) { $0.state = .waiting }
+                    await store.update(id) { download in
+                        if download.state == .downloading { download.state = .waiting }
+                    }
                     return
                 }
-                await store.update(id) { $0.state = .queued }
+                await store.update(id) { Self.requeue(&$0) }
                 coolingDown.insert(id)
                 try? await Task.sleep(for: retryDelay * count)
                 coolingDown.remove(id)
             }
+        }
+
+        /// Back in the queue after a failed attempt, unless the person
+        /// paused it meanwhile.
+        private static func requeue(_ download: inout Download) {
+            if download.state == .downloading { download.state = .queued }
         }
 
         private func keep(_ data: Data, for id: UUID, address: String?) async {
@@ -361,6 +405,9 @@ extension DownloadManager {
             let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
             await store.update(id) { download in
                 if let size { download.bytesWritten = size }
+                // Done whatever it was set to while the file came in (a pause
+                // that came too late).
+                download.state = .downloading
                 download.finished()
             }
             refused[id] = nil
@@ -369,10 +416,14 @@ extension DownloadManager {
         }
 
         func pause(_ id: UUID) async {
+            // Marked before the first suspension, so an end arriving in the
+            // meantime is taken as the pause and not as a failure to retry.
+            if var attempt = running[id] {
+                attempt.isPausing = true
+                running[id] = attempt
+            }
             await store.update(id) { $0.pause() }
-            guard var attempt = running[id] else { return }
-            attempt.isPausing = true
-            running[id] = attempt
+            guard let attempt = running[id], attempt.isPausing else { return }
             let file = store.resumeDataURL(of: id)
             let address = attempt.address
             attempt.task.cancel { data in

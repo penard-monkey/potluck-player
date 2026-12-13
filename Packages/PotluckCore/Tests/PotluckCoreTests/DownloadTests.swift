@@ -64,17 +64,33 @@ private final class StandInSources: DownloadSources, @unchecked Sendable {
         configuration.protocolClasses = [StubProtocol.self]
         return DownloadManager(
             store: DownloadStore(dataDirectory: folder), sources: sources,
-            configuration: configuration, retryDelay: .milliseconds(50)
+            // No timer: a waiting download starts again only when told a
+            // server is back, as these tests tell it.
+            configuration: configuration, retryDelay: .milliseconds(50), recheckInterval: .seconds(3600)
         )
     }
 
-    /// Waits until the download reaches a state, or two seconds pass.
-    private func wait(for state: Download.State, in store: DownloadStore, timeout: Duration = .seconds(5)) async -> Download? {
-        let end = ContinuousClock.now + timeout
-        while ContinuousClock.now < end {
-            if let download = await store.all.first, download.state == state { return download }
-            try? await Task.sleep(for: .milliseconds(20))
+    /// Waits until the first download reaches `state`, as the store tells
+    /// it: no clock decides the outcome. The timeout only stops a test that
+    /// would otherwise hang, and is far beyond what any machine needs.
+    private func wait(for state: Download.State, in store: DownloadStore, timeout: Duration = .seconds(60)) async -> Download? {
+        let updates = await store.updates()
+        let reached = await withTaskGroup(of: Download?.self) { group in
+            group.addTask {
+                for await list in updates {
+                    if let download = list.first, download.state == state { return download }
+                }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
+        if let reached { return reached }
         return await store.all.first
     }
 
@@ -267,23 +283,52 @@ private final class StandInSources: DownloadSources, @unchecked Sendable {
     @Test func pausingStopsItAndResumingFinishesIt() async throws {
         let folder = Fixtures.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let server = StubServer("download-pauses") { _, _ in .bytes(200, Self.fileBytes, chunks: 40, pause: .milliseconds(50)) }
+        // The first request stops halfway and stays there; the one after the
+        // pause sends the whole file.
+        let gate = StubServer.Gate()
+        let requests = Mutex(0)
+        let server = StubServer("download-pauses") { _, _ in
+            let count = requests.withLock { $0 += 1; return $0 }
+            return count == 1 ? .held(Self.fileBytes, gate: gate) : .bytes(200, Self.fileBytes)
+        }
         let sources = StandInSources([Fixtures.a: server])
         sources.setOnline([copy(Fixtures.a, width: 640, height: 360)])
         let manager = manager(sources, folder: folder)
         await manager.start()
         let download = await manager.download(Self.film, title: "Film", quality: .original)
+        while requests.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await wait(for: .downloading, in: manager.store)?.state == .downloading)
 
         await manager.pause(download.id)
-        try await Task.sleep(for: .milliseconds(300))
         #expect(await manager.store.download(download.id)?.state == .paused)
+        // Paused stays paused: nothing starts it again by itself.
+        await manager.runnerWake()
+        #expect(await manager.store.download(download.id)?.state == .paused)
+        #expect(requests.withLock { $0 } == 1)
 
         await manager.resume(download.id)
         let done = try #require(await wait(for: .done, in: manager.store))
         #expect(done.state == .done)
         let file = try #require(await manager.store.file(for: [Self.film.historyID]))
         #expect(try Data(contentsOf: file) == Self.fileBytes)
+        gate.open()
+    }
+
+    @Test func aPauseAndAResumeInQuickSuccessionStillFinish() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let server = StubServer("download-flickers") { _, _ in .bytes(200, Self.fileBytes, chunks: 4) }
+        let sources = StandInSources([Fixtures.a: server])
+        sources.setOnline([copy(Fixtures.a, width: 640, height: 360)])
+        let manager = manager(sources, folder: folder)
+        await manager.start()
+        let download = await manager.download(Self.film, title: "Film", quality: .original)
+        for _ in 0 ..< 5 {
+            await manager.pause(download.id)
+            await manager.resume(download.id)
+        }
+        #expect(await wait(for: .done, in: manager.store)?.state == .done)
+        #expect(await manager.store.all.count == 1)
     }
 
     @Test func removingDeletesTheFileAndRemovingAllEmptiesTheFolder() async throws {
