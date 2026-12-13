@@ -6,6 +6,9 @@
 
 #if DEBUG
 import CatalogCache
+#if !os(tvOS)
+import Downloads
+#endif
 import Foundation
 import Merging
 import PlayerKit
@@ -92,6 +95,11 @@ import WatchHistory
 ///   `-preferredLanguages es,en -subtitleMode always`.
 /// - `POTLUCK_FAVOURITE='Big Buck;Sintel'`: make the first film or show whose
 ///   name contains each part a favourite, once it is listed.
+/// - `POTLUCK_DOWNLOAD='Big Buck@720p'`: download the first film whose name
+///   contains this, at the size after `@` (`480p`, `720p`, `1080p`,
+///   `original`; 1080p when left out). When no film matches, the first
+///   show that does, with the episode `POTLUCK_EPISODE` names (else its
+///   first). Not on the Apple TV.
 /// - `POTLUCK_DEBUG_BUTTON=hidden`: no debug button on the iPad and iPhone,
 ///   for pictures of the app (`DebugState`).
 ///
@@ -154,6 +162,12 @@ extension AppModel {
         if let list = environment["POTLUCK_FAVOURITE"] {
             Task { await addFavourites(named: list.split(separator: ";").map(String.init)) }
         }
+        #if !os(tvOS)
+        if let wanted = environment["POTLUCK_DOWNLOAD"] {
+            let episode = environment["POTLUCK_EPISODE"]
+            Task { await downloadAtLaunch(wanted, episode: episode) }
+        }
+        #endif
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
         if let wanted = environment["POTLUCK_SECTION"], let section = LibrarySection(rawValue: wanted.capitalized) {
             self.section = section
@@ -222,6 +236,36 @@ extension AppModel {
         }
         Log.app("POTLUCK_OPEN: no title matches")
     }
+
+    #if !os(tvOS)
+    /// `POTLUCK_DOWNLOAD`: waits for the title to be listed, then downloads it.
+    private func downloadAtLaunch(_ request: String, episode: String?) async {
+        let parts = request.split(separator: "@", maxSplits: 1).map(String.init)
+        let wanted = parts.first ?? ""
+        var quality = DownloadQuality.standard
+        if parts.count > 1 {
+            guard let asked = DownloadQuality(rawValue: parts[1].lowercased()) else {
+                Log.app("POTLUCK_DOWNLOAD: no such size (want 480p, 720p, 1080p or original)")
+                return
+            }
+            quality = asked
+        }
+        for _ in 0 ..< 120 {
+            if let entry = entries.first(where: { $0.movie.title.localizedCaseInsensitiveContains(wanted) }) {
+                downloads.download(entry, at: quality)
+                return
+            }
+            if let show = showEntries.first(where: { $0.show.title.localizedCaseInsensitiveContains(wanted) }) {
+                let number = episode.flatMap(EpisodeNumber.init)
+                guard let chosen = number.flatMap({ show.episode($0) }) ?? show.regularEpisodes.first else { break }
+                downloads.download(chosen, of: show, at: quality)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        Log.app("POTLUCK_DOWNLOAD: no title matches")
+    }
+    #endif
 
     /// One entry of `POTLUCK_REMOTES`: `host:port:name:password`, or, for an
     /// address with a scheme, `<address>|name|password`, the address in any

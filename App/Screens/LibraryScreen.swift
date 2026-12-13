@@ -296,7 +296,9 @@ struct ItemLink: View {
         .buttonStyle(.plain)
         .contextMenu {
             switch item {
-            case let .movie(entry): FavouriteMenuItem(movie: entry.movie)
+            case let .movie(entry):
+                FavouriteMenuItem(movie: entry.movie)
+                DownloadMenuItems(target: .film(entry))
             case let .show(entry): FavouriteMenuItem(show: entry.show)
             }
         }
@@ -493,9 +495,11 @@ struct ContinueWatchingRow: View {
                     case let .film(entry, _):
                         Button("Go to Film") { app.path = [.title(entry.id)] }
                         FavouriteMenuItem(movie: entry.movie)
-                    case let .episode(_, show):
+                        DownloadMenuItems(target: .film(entry))
+                    case let .episode(next, show):
                         Button("Go to Show") { app.path = [.show(show.id)] }
                         FavouriteMenuItem(show: show.show)
+                        DownloadMenuItems(target: .episode(next.episode, of: show))
                     }
                 }
             }

@@ -9,6 +9,9 @@ import SwiftUI
 @main
 struct PotluckPlayerApp: App {
     @State private var app = AppModel()
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    #endif
 
     init() { Feedback.start() }
 
@@ -42,3 +45,22 @@ struct PotluckPlayerApp: App {
         #endif
     }
 }
+
+#if os(iOS)
+/// Hands the system's call for finished background downloads to the
+/// downloader.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        guard identifier == DownloadsModel.sessionIdentifier else {
+            completionHandler()
+            return
+        }
+        nonisolated(unsafe) let handler = completionHandler
+        DownloadsModel.handleBackgroundEvents { handler() }
+    }
+}
+#endif

@@ -22,8 +22,11 @@ let package = Package(
     products: [
         .library(
             name: "PotluckCore",
-            targets: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search", "Downloads"]
+            targets: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search"]
         ),
+        // Downloading to the device: its own product, so the Apple TV app,
+        // which has no downloads, does not link it.
+        .library(name: "PotluckDownloads", targets: ["Downloads"]),
         // Lists the merged catalog from the dev servers. See dev/README.md.
         .executable(name: "potluck-catalog", targets: ["PotluckCatalogTool"]),
     ],

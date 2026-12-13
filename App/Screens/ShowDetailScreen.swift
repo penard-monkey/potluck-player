@@ -340,9 +340,15 @@ private struct EpisodeRow: View {
                                     .background(.tint.opacity(0.2), in: Capsule())
                             }
                         }
-                        Text(facts(merged, watch: watch))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Text(facts(merged, watch: watch))
+                            if let download = app.downloads.download(for: episode) {
+                                Label(download.isDone ? "Downloaded" : DownloadState.text(download), systemImage: download.isDone ? "arrow.down.circle.fill" : "arrow.down.circle")
+                                    .labelStyle(.titleAndIcon)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         if let reason {
                             Label(reason, systemImage: "wifi.slash")
                                 .font(.caption)
@@ -383,6 +389,7 @@ private struct EpisodeRow: View {
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
                 app.setPlayed(!isPlayed, for: [episode])
             }
+            DownloadMenuItems(target: .episode(episode, of: show))
         }
     }
 
