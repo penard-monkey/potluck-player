@@ -447,8 +447,9 @@ standard TLS, used only to reach the person's own servers and iCloud:
 under `ITSAppUsesNonExemptEncryption: false`. Apple's table counts "an
 industry standard algorithm, not provided within the Apple operating
 system" apart from the system's, which can call for the French encryption
-declaration when the app is sold in France. Before the first App Store
-submission, answer the App
+declaration when the app is sold in France. The owner decided (2026-12-13)
+to leave France out of availability instead of filing it. Before the first
+App Store submission, answer the App
 Encryption Documentation questionnaire once by hand in App Store Connect
 and change the key in `project.yml` if its answer differs.
 docs/app-store.md, "8. Export compliance", has Apple's wording and the
