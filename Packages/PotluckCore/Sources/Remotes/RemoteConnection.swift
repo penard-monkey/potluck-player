@@ -420,6 +420,16 @@ public final class RemoteConnection: Sendable {
         return client.url(with: Request<Data>(path: "/Videos/\(itemID)/master.m3u8", query: query), queryAPIKey: true)
     }
 
+    /// The address of the server's converted version of a film as one file
+    /// (`/Videos/<item>/stream.<container>`), made while it is fetched, for
+    /// downloading at a smaller size. `query` holds what to make; the
+    /// device and the token are added here. It carries the token, so it
+    /// must not be logged or shown.
+    public func convertedStreamURL(itemID: String, container: String, query: [(String, String?)]) -> URL? {
+        let query = query + [("DeviceId", remote.deviceID)]
+        return client.url(with: Request<Data>(path: "/Videos/\(itemID)/stream.\(container)", query: query), queryAPIKey: true)
+    }
+
     // MARK: Errors
 
     private static func decoded<T: Decodable>(

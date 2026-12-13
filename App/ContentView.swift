@@ -41,6 +41,9 @@ struct ContentView: View {
                     Tab("Collections", systemImage: "square.stack", value: AppTab.collections) {
                         root(.collections) { CollectionsScreen() }
                     }
+                    Tab("Downloads", systemImage: "arrow.down.circle", value: AppTab.downloads) {
+                        root(.downloads) { DownloadsScreen() }
+                    }
                 }
                 Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
                     root(.search) { LibraryScreen(scope: .search) }
@@ -48,7 +51,7 @@ struct ContentView: View {
             }
             .tabViewStyle(.sidebarAdaptable)
             .onChange(of: hasSidebar) { _, hasSidebar in
-                if !hasSidebar, app.tab == .genres || app.tab == .collections { app.tab = .home }
+                if !hasSidebar, [.genres, .collections, .downloads].contains(app.tab) { app.tab = .home }
             }
             .sheet(isPresented: $app.showsServers) { ServersScreen() }
             #if os(macOS)
@@ -99,6 +102,7 @@ private struct RouteScreen: View {
         case .genres: GenresScreen()
         case .collections: CollectionsScreen()
         case .recentlyAdded, .newEpisodes: TitleListScreen(route: route)
+        case .downloads: DownloadsScreen()
         }
     }
 }

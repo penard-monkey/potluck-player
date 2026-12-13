@@ -33,20 +33,23 @@ public actor PlaybackSession {
     private let mediaSourceID: String?
     private let runtime: TimeInterval?
 
-    private let connection: RemoteConnection
+    /// Nil for a downloaded file played on the device: only history is
+    /// kept, and no server is told.
+    private let connection: RemoteConnection?
     private let history: WatchHistoryStore
     private let reportInterval: Duration
     private let playSessionID = UUID().uuidString
     private var lastReport: ContinuousClock.Instant?
     private var wasPaused = false
 
-    /// `connection` must be the connection to the remote that holds `copy`.
+    /// `connection` must be the connection to the remote that holds `copy`,
+    /// or nil when the file played is a download on the device.
     /// Progress is saved and reported at most once per `reportInterval`,
     /// however often the player announces its position.
     public init(
         movie: MergedMovie,
         copy: MovieCopy,
-        connection: RemoteConnection,
+        connection: RemoteConnection?,
         history: WatchHistoryStore,
         reportInterval: Duration = .seconds(10)
     ) {
@@ -66,7 +69,7 @@ public actor PlaybackSession {
     public init(
         episode: MergedEpisode,
         copy: EpisodeCopy,
-        connection: RemoteConnection,
+        connection: RemoteConnection?,
         history: WatchHistoryStore,
         reportInterval: Duration = .seconds(10)
     ) {
@@ -134,7 +137,8 @@ public actor PlaybackSession {
     /// Reports are given five seconds: a server that has dropped must not
     /// hold up moving to the next copy.
     private func tell(_ report: (RemoteConnection, Duration) async throws -> Void) async -> Bool {
-        (try? await report(connection, .seconds(5))) != nil
+        guard let connection else { return false }
+        return (try? await report(connection, .seconds(5))) != nil
     }
 
     /// Jellyfin counts time in ticks of 100 nanoseconds.

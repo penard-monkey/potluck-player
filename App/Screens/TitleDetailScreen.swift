@@ -110,6 +110,7 @@ struct TitleDetailScreen: View {
                     )
                 }
                 FavouriteButton(isFavourite: app.isFavourite(movie)) { app.setFavourite($0, for: movie) }
+                DownloadButton(target: .film(entry))
             }
             .buttonStyle(.borderless)
 

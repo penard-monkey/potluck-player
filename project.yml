@@ -90,6 +90,9 @@ targetTemplates:
               NSExceptionAllowsInsecureHTTPLoads: true
     dependencies:
       - package: PotluckCore
+      # Downloads, which the Apple TV app leaves out.
+      - package: PotluckCore
+        product: PotluckDownloads
       # The player's interface and the mpv engine.
       - package: PlayerKit
         product: PlayerKit
@@ -173,6 +176,9 @@ targets:
           - Screens/ServersScreen.swift
           - Screens/LanguagesScreen.swift
           - Screens/AboutScreen.swift
+          # No downloads on the Apple TV.
+          - Screens/DownloadViews.swift
+          - Model/Downloads.swift
           - Debug/DebugMenu.swift
           - Debug/DevServers.swift
           - Debug/EngineBenchmark.swift

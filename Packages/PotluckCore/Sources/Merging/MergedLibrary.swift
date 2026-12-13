@@ -29,8 +29,13 @@ public struct LibraryEntry: Identifiable, Sendable, Equatable {
         copies.first { $0.health.isOnline }?.copy
     }
 
-    /// False when the film is to be shown greyed out.
-    public var isPlayable: Bool { nearestCopy != nil }
+    /// True when the film is downloaded to this device, which plays it
+    /// whatever the servers' state.
+    public let isDownloaded: Bool
+
+    /// False when the film is to be shown greyed out: no copy is online
+    /// and it is not downloaded.
+    public var isPlayable: Bool { isDownloaded || nearestCopy != nil }
 
     /// When a remote holding the film last answered: the most recent time
     /// among its copies. Meant for an unplayable film ("last seen …").
@@ -41,8 +46,10 @@ public struct LibraryEntry: Identifiable, Sendable, Equatable {
         }.max()
     }
 
-    public init(movie: MergedMovie, health: HealthSnapshot) {
+    /// `downloaded` holds the history IDs of every finished download.
+    public init(movie: MergedMovie, health: HealthSnapshot, downloaded: Set<MovieID> = []) {
         self.movie = movie
+        self.isDownloaded = !downloaded.isEmpty && movie.allIDs.contains(where: downloaded.contains)
         self.copies = CopyChooser.statuses(of: movie.copies, health: health).map {
             CopyStatus(copy: $0.copy, health: $0.health)
         }
@@ -59,6 +66,9 @@ public actor MergedLibrary {
     private let store: RemoteStore
     private let health: HealthMonitor
     private let cache: CatalogCache
+    /// The history IDs of the finished downloads, which count as playable.
+    private var downloaded: Set<MovieID> = []
+    private let downloadChanges = Broadcast<Void>()
 
     public init(store: RemoteStore, health: HealthMonitor, cache: CatalogCache) {
         self.store = store
@@ -69,7 +79,7 @@ public actor MergedLibrary {
     /// The merged films now.
     public func entries() async -> [LibraryEntry] {
         let (catalogs, snapshot) = await current()
-        return MovieMerger.merge(catalogs).map { LibraryEntry(movie: $0, health: snapshot) }
+        return MovieMerger.merge(catalogs).map { LibraryEntry(movie: $0, health: snapshot, downloaded: downloaded) }
     }
 
     public func entry(for id: MovieID) async -> LibraryEntry? {
@@ -85,7 +95,7 @@ public actor MergedLibrary {
     /// The merged shows now, each with the availability of every episode.
     public func shows() async -> [ShowEntry] {
         let (catalogs, snapshot) = await current()
-        return ShowMerger.merge(catalogs).map { ShowEntry(show: $0, health: snapshot) }
+        return ShowMerger.merge(catalogs).map { ShowEntry(show: $0, health: snapshot, downloaded: downloaded) }
     }
 
     public func show(for id: ShowID) async -> ShowEntry? {
@@ -105,8 +115,8 @@ public actor MergedLibrary {
         let movies = MovieMerger.merge(catalogs)
         let shows = ShowMerger.merge(catalogs)
         return LibraryIndex(
-            movies: movies.map { LibraryEntry(movie: $0, health: snapshot) },
-            shows: shows.map { ShowEntry(show: $0, health: snapshot) },
+            movies: movies.map { LibraryEntry(movie: $0, health: snapshot, downloaded: downloaded) },
+            shows: shows.map { ShowEntry(show: $0, health: snapshot, downloaded: downloaded) },
             collections: CollectionMerger.merge(catalogs, movies: movies, shows: shows)
         )
     }
@@ -115,6 +125,14 @@ public actor MergedLibrary {
     /// catalog is refreshed, or a remote is added or removed.
     public nonisolated func indexUpdates() -> AsyncStream<LibraryIndex> {
         updates { await self.index() }
+    }
+
+    /// Tells the library which films and episodes are downloaded. Screens
+    /// are given new entries when it changes.
+    public func setDownloaded(_ ids: Set<MovieID>) {
+        guard ids != downloaded else { return }
+        downloaded = ids
+        downloadChanges.send(())
     }
 
     /// The saved catalogs of the profile's remotes, and their health.
@@ -140,6 +158,9 @@ public actor MergedLibrary {
                     }
                     group.addTask {
                         for await _ in await self.store.updates() { await continuation.yield(value()) }
+                    }
+                    group.addTask {
+                        for await _ in self.downloadChanges.stream() { await continuation.yield(value()) }
                     }
                 }
                 continuation.finish()

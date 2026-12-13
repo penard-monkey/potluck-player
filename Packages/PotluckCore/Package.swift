@@ -24,6 +24,9 @@ let package = Package(
             name: "PotluckCore",
             targets: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search"]
         ),
+        // Downloading to the device: its own product, so the Apple TV app,
+        // which has no downloads, does not link it.
+        .library(name: "PotluckDownloads", targets: ["Downloads"]),
         // Lists the merged catalog from the dev servers. See dev/README.md.
         .executable(name: "potluck-catalog", targets: ["PotluckCatalogTool"]),
     ],
@@ -38,13 +41,14 @@ let package = Package(
         .target(name: "Merging", dependencies: ["Remotes", "HealthChecks", "CatalogCache"]),
         .target(name: "WatchHistory", dependencies: ["Remotes", "CatalogCache", "Merging", jellyfinAPI]),
         .target(name: "Search", dependencies: ["CatalogCache", "Merging", "WatchHistory"]),
+        .target(name: "Downloads", dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging"]),
         .executableTarget(
             name: "PotluckCatalogTool",
             dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search"]
         ),
         .testTarget(
             name: "PotluckCoreTests",
-            dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search", jellyfinAPI]
+            dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search", "Downloads", jellyfinAPI]
         ),
     ]
 )

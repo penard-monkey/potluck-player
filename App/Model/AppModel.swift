@@ -34,6 +34,8 @@ enum Route: Hashable {
     case recentlyAdded
     /// Every show, newest episode first.
     case newEpisodes
+    /// Everything downloaded to this device. Not on the Apple TV.
+    case downloads
 }
 
 /// The two halves of the catalog, as the grid's switch names them.
@@ -75,6 +77,10 @@ final class AppModel {
     /// Brings in what was watched on the servers before or outside the app.
     let importer: WatchHistoryImporter
     let posters: PosterLoader
+    #if !os(tvOS)
+    /// Films and episodes downloaded to this device.
+    let downloads: DownloadsModel
+    #endif
     let loginStorage: LoginStorage
     let usesCloudKit: Bool
 
@@ -179,6 +185,9 @@ final class AppModel {
         posters = PosterLoader(
             directory: URL.cachesDirectory.appending(path: "PotluckPlayer/Posters", directoryHint: .isDirectory)
         )
+        #if !os(tvOS)
+        downloads = DownloadsModel(dataDirectory: data, library: library, store: store, health: health)
+        #endif
         syncState = usesCloudKit ? .waiting : .unavailable("This build is not signed for iCloud.")
         Log.app("Logins: \(storage). iCloud history: \(usesCloudKit ? "on" : "off").")
     }
@@ -277,6 +286,9 @@ final class AppModel {
                 }
             },
         ]
+        #if !os(tvOS)
+        downloads.start()
+        #endif
         #if DEBUG
         tasks.append(Task { [self] in await runLaunchRequests() })
         #endif

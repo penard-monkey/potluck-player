@@ -56,6 +56,7 @@ struct HomeScreen: View {
                 if !app.continueWatching.isEmpty {
                     ContinueWatchingRow(items: app.continueWatching)
                 }
+                DownloadsRow()
                 FavouritesRow()
                 if !browse.recentlyAddedFilms.isEmpty {
                     BrowseRow(

@@ -143,6 +143,9 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     /// The tracks the person chose by hand during this sitting.
     @ObservationIgnored private var trackOverride: TrackOverride
+    /// The downloaded file played in place of a server's copy, while it is.
+    @ObservationIgnored private var localFile: URL?
+    @ObservationIgnored private var isPlayingLocal = false
     @ObservationIgnored private let screen = ScreenAwake()
 
     init(item: Item, startAt: Duration, player: any Player, app: AppModel, carrying carryover: Carryover = Carryover()) {
@@ -166,6 +169,9 @@ final class PlaybackModel: Identifiable {
         position = startAt
         self.app = app
         self.player = player
+        #if !os(tvOS)
+        localFile = app.downloads.file(for: historyIDs)
+        #endif
         if let timer = carryover.sleepTimer { setSleepTimer(timer) }
     }
 
@@ -195,6 +201,10 @@ final class PlaybackModel: Identifiable {
             },
         ]
         Task {
+            if let localFile {
+                startLocal(localFile)
+                return
+            }
             guard let firstCopy else {
                 phase = .failed("No server holding this is online.")
                 return
@@ -247,6 +257,32 @@ final class PlaybackModel: Identifiable {
         lastMovement = .now
         Log.playback("Playing \(logItem) from \(logName) at \(position.formattedAsTime)")
         player.play(url, from: position)
+        let start = position
+        Task { await session.started(at: start) }
+    }
+
+    /// Plays the downloaded file. History is kept as for a server's copy,
+    /// and no server is told.
+    private func startLocal(_ file: URL) {
+        let session: PlaybackSession
+        switch item {
+        case let .film(entry):
+            guard let copy = entry.movie.copies.first else { return }
+            session = PlaybackSession(movie: entry.movie, copy: copy, connection: nil, history: app.history)
+        case let .episode(entry, _):
+            guard let copy = entry.episode.copies.first else { return }
+            session = PlaybackSession(episode: entry.episode, copy: copy, connection: nil, history: app.history)
+        }
+        self.session = session
+        isPlayingLocal = true
+        copy = nil
+        streamAddress = nil
+        serverName = "your downloads"
+        logName = "the download"
+        phase = .loading
+        lastMovement = .now
+        Log.playback("Playing \(logItem) from its download at \(position.formattedAsTime)")
+        player.play(file, from: position)
         let start = position
         Task { await session.started(at: start) }
     }
@@ -477,6 +513,11 @@ final class PlaybackModel: Identifiable {
         position = failedAt > .zero ? failedAt : position
         Log.playback("Copy on \(logFrom) failed (\(failure.logKind)) at \(position.formattedAsTime)")
         player.stop()
+        // A download that does not play is left for a server's copy.
+        if isPlayingLocal {
+            isPlayingLocal = false
+            localFile = nil
+        }
 
         if let session {
             // The server may be gone: do not wait for it to take the report.
