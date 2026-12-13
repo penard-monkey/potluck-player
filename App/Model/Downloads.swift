@@ -50,9 +50,19 @@ final class DownloadsModel {
 
     init(dataDirectory: URL, library: MergedLibrary, store: RemoteStore, health: HealthMonitor) {
         self.library = library
+        #if os(iOS)
+        // Carries on while the app is in the background or suspended, and
+        // the system wakes the app when it ends.
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
+        #else
+        // A Mac app keeps running in the background, so an ordinary session
+        // does. (The system's background downloader also refuses an app
+        // that is not sandboxed, as a debug build is.) A download stopped
+        // by quitting starts again at the next launch.
+        let configuration = URLSessionConfiguration.default
+        #endif
         // Nothing of a download is kept in a shared cache.
         configuration.urlCache = nil
         manager = DownloadManager(

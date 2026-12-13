@@ -12,9 +12,9 @@ import Synchronization
 /// Fetches downloads in a `URLSession`, one at a time, from the nearest
 /// copy, and keeps `DownloadStore` up to date.
 ///
-/// In the app the session is a background one, so a download carries on
-/// while the app is in the background and the system wakes the app when it
-/// ends. When a copy fails the download carries on from another copy, or
+/// On the iPhone and iPad the session is a background one, so a download
+/// carries on while the app is suspended and the system wakes the app when
+/// it ends; the Mac's app keeps running, with an ordinary session. When a copy fails the download carries on from another copy, or
 /// from the same server at another address; an original carries on from
 /// where it stopped when it can. With no server online it waits and starts
 /// again by itself once one is.
@@ -317,6 +317,11 @@ extension DownloadManager {
                     log("Download \(Self.label(id)) failed: no space left")
                     return
                 }
+                if error.domain == NSURLErrorDomain, error.code == NSURLErrorCannotCreateFile || error.code == NSURLErrorCannotWriteToFile {
+                    await store.update(id) { $0.state = .failed("The file could not be kept on this device.") }
+                    log("Download \(Self.label(id)) failed: the file could not be written (\(error.code))")
+                    return
+                }
                 if let resumeData { await keep(resumeData, for: id, address: attempt.address) }
                 let count = (failures[id] ?? 0) + 1
                 failures[id] = count
@@ -410,9 +415,7 @@ extension DownloadManager {
         }
 
         private static func isOutOfSpace(_ error: NSError) -> Bool {
-            if error.domain == NSURLErrorDomain, error.code == NSURLErrorCannotWriteToFile || error.code == NSURLErrorCannotCreateFile {
-                return true
-            }
+            if error.domain == NSCocoaErrorDomain, error.code == NSFileWriteOutOfSpaceError { return true }
             if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
                 return (underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(ENOSPC)) || isOutOfSpace(underlying)
             }

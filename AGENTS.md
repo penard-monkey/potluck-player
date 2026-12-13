@@ -127,8 +127,9 @@ playback engines make this a condition of giving the app to anyone.
 - `App/TV/`: the Apple TV app's own screens and entry point, built by the
   `PotluckPlayerTV` target. See "Apple TV" below.
 - `Packages/PotluckCore/`: modules `Remotes`, `HealthChecks`, `CatalogCache`,
-  `Merging`, `WatchHistory`, `Search`, each building on the ones before it;
-  one test target, `PotluckCoreTests`; and `potluck-catalog`, a command-line
+  `Merging`, `WatchHistory`, `Search`, each building on the ones before it,
+  and `Downloads` (its own product, `PotluckDownloads`, which the TV leaves
+  out); one test target, `PotluckCoreTests`; and `potluck-catalog`, a command-line
   tool that lists the merged catalog, films and shows.
 - `Packages/PlayerKit/`: two modules. `PlayerKit` has the `Player`
   protocol, `PlayerEvent` and `PlayerFailure`; the mpv engine in
@@ -361,6 +362,10 @@ may change how the other app builds or behaves.**
   leaves out `App/Model/Feedback.swift` and `App/TV/TVFeedback.swift`
   stands in for it, sending nothing; the licence list leaves OrfisKit out
   on the TV (`platforms` in `scripts/update-licences`).
+- **No downloads.** The TV target does not link `PotluckDownloads` and
+  leaves out `App/Model/Downloads.swift` and `App/Screens/DownloadViews.swift`;
+  the code it shares with them (`AppModel`, `PlaybackModel`) has the
+  download parts under `#if !os(tvOS)`. See "Downloads".
 - **When the app goes to the background** (the TV button), playback is
   closed and the place saved.
 - **Both engines are built in, as on the other platforms**, and both play
@@ -966,6 +971,59 @@ screens) opens on a home screen of rows.
 - `POTLUCK_TAB`, `POTLUCK_BROWSE` (`genre:<name>`, `person:<name>`,
   `collection:<part of a name>`, `genres`, `collections`, `recentlyAdded`,
   `newEpisodes`) and `POTLUCK_FILTER_PANEL=1` drive them from a terminal.
+
+## Downloads
+
+Films and episodes can be downloaded to the iPhone, iPad and Mac (never the
+Apple TV): held on a poster or an episode, or the button on a film's page,
+at 1080p (the default), 720p, 480p or Original. Nothing is written to a
+server.
+
+- **The core does the work** (`Downloads` module, tested with `swift test`
+  against a stand-in server, and with `POTLUCK_DEV_SERVERS=1` against server
+  a). `DownloadManager` takes the nearest copy (`CopyChooser`, through
+  `LibrarySources`) at the address in use, fetches it in a `URLSession`
+  one at a time, and keeps `DownloadStore` up to date. States: queued,
+  downloading, paused (by the person), waiting (no server holding it is
+  online; started again by itself), done, failed.
+- **Original is the file as it is** (`/Videos/<id>/stream?static=true`),
+  with ranges, so a paused or dropped download carries on from where it
+  was when the same copy is back at the same address. **A smaller size is
+  converted by the server while it is fetched**
+  (`/Videos/<id>/stream.mp4`, H.264 and AAC, fragmented MP4: a Matroska made
+  this way has no length and cannot be seeked). It keeps one sound track and
+  no subtitles, has no ranges, so a drop starts it again, and its size is
+  only an estimate until it ends. A size not smaller than the file
+  (`DownloadQuality.resolved`) downloads the original.
+- **When a copy fails** the next attempt checks the servers again and goes
+  to another address or copy; a server that answers with an error status
+  is left for the rest of that download. After five failed attempts in a
+  row it waits for a server to come back.
+- **On the device only**: the files and the list (`downloads.json`) are in
+  the data folder's `Downloads` folder, left out of backups. Files are named
+  by the download's ID, never the title. A finished download whose file is
+  gone is dropped at launch.
+- **The iPhone and iPad use a background session**
+  (`DownloadsModel.sessionIdentifier`, and `AppDelegate` passes the
+  system's wake-up on). **The Mac uses an ordinary one**: a Mac app keeps
+  running in the background, and the system's background downloader refuses
+  an app that is not sandboxed, as an ad-hoc debug build is (it fails with
+  "couldn't create directory"). Quitting the Mac app stops a download; it
+  starts again at the next launch.
+- **A downloaded title counts as playable** in the core
+  (`LibraryEntry.isDownloaded`, `EpisodeEntry.isDownloaded`, fed by
+  `MergedLibrary.setDownloaded`), so nothing greys it out and the next
+  episode can be a downloaded one with every server offline.
+  `PlaybackModel` plays the file through the same engines, with a
+  `PlaybackSession` that has no connection: history is kept as usual and
+  no server is told. If the file does not play, a server's copy takes over.
+  AirPlay is not offered from a download.
+- **The log** names a download by the start of its own ID and the network
+  kind, never a title, a file or the address (which carries the token).
+- `POTLUCK_DOWNLOAD='Tears of Steel@480p'` downloads at launch in a debug
+  build (with `POTLUCK_EPISODE` for a show), and `POTLUCK_TAB=downloads`
+  shows the list. The dev films are the ones to download: never download
+  from the servers on the virtual machine, whose library is the person's.
 
 ## Dev servers
 

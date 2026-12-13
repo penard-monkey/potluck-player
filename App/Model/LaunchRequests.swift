@@ -65,7 +65,7 @@ import WatchHistory
 ///   chooses it. Not on the Apple TV.
 /// - `POTLUCK_SECTION=shows`: show the grid of shows (`=films` for films).
 /// - `POTLUCK_TAB=search`: open this tab (`AppTab`: home, films, shows,
-///   genres, collections, search). Not on the Apple TV.
+///   genres, collections, search, downloads). Not on the Apple TV.
 /// - `POTLUCK_SEARCH`: type this in the search field (the Search tab's,
 ///   which it opens; the grid's on the Apple TV).
 /// - `POTLUCK_FILTERS='{"genres":["Animation"]}'`: set these filters
