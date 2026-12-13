@@ -1,0 +1,149 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import Foundation
+import Merging
+import Remotes
+
+/// The list of downloads and their files, on this device only.
+///
+/// Everything is in the data folder's `Downloads` folder, which is left out
+/// of backups: the files, and the list, `downloads.json`, so that a backup
+/// restored never lists files it does not have. Nothing here goes to
+/// iCloud or to a server.
+public actor DownloadStore {
+    public let folder: URL
+    private let listFile: URL
+    private var downloads: [Download]
+    private let broadcast = Broadcast<[Download]>()
+    private var lastSaved = ContinuousClock.now
+
+    /// `dataDirectory` is the app's data folder.
+    public init(dataDirectory: URL) {
+        folder = dataDirectory.appending(path: "Downloads", directoryHint: .isDirectory)
+        listFile = folder.appending(path: "downloads.json")
+        downloads = (try? Data(contentsOf: listFile)).flatMap { try? JSONDecoder().decode([Download].self, from: $0) } ?? []
+        Self.prepare(folder)
+        // A finished download whose file has gone (removed by hand, or the
+        // system cleared space) is no longer listed.
+        let folder = folder
+        downloads.removeAll { $0.isDone && !FileManager.default.fileExists(atPath: folder.appending(path: $0.fileName).path) }
+    }
+
+    /// Makes the folder and keeps it out of backups.
+    private static func prepare(_ folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var folder = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+    }
+
+    // MARK: Reading
+
+    public var all: [Download] { downloads }
+
+    public func download(_ id: UUID) -> Download? {
+        downloads.first { $0.id == id }
+    }
+
+    /// The download of an item, under any of its IDs.
+    public func download(for ids: [MovieID]) -> Download? {
+        downloads.first { ids.contains($0.item.historyID) }
+    }
+
+    /// The list now, then again each time it changes.
+    public func updates() -> AsyncStream<[Download]> {
+        broadcast.stream(startingWith: downloads)
+    }
+
+    /// The finished file of an item, when it is on the device.
+    public func file(for ids: [MovieID]) -> URL? {
+        guard let download = downloads.first(where: { $0.isDone && ids.contains($0.item.historyID) }) else { return nil }
+        let url = fileURL(of: download)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// The history IDs of every finished download.
+    public var downloadedIDs: Set<MovieID> {
+        Set(downloads.filter(\.isDone).map(\.item.historyID))
+    }
+
+    public nonisolated func fileURL(of download: Download) -> URL {
+        folder.appending(path: download.fileName)
+    }
+
+    /// Where a paused original download keeps what it needs to carry on.
+    public nonisolated func resumeDataURL(of id: UUID) -> URL {
+        folder.appending(path: "\(id.uuidString).resume")
+    }
+
+    /// The bytes the downloads take on the device, finished or not.
+    public var bytesUsed: Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
+        return files.reduce(0) { total, url in
+            let values = try? url.resourceValues(forKeys: keys)
+            return total + Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
+        }
+    }
+
+    // MARK: Changing
+
+    /// Adds a download, unless the item already has one, which is returned
+    /// instead.
+    @discardableResult
+    public func add(_ download: Download) -> Download {
+        if let existing = downloads.first(where: { $0.item.historyID == download.item.historyID }) { return existing }
+        downloads.append(download)
+        changed()
+        return download
+    }
+
+    /// Changes one download. `save` false keeps the change in memory only
+    /// until the next save, for progress, which comes many times a second.
+    @discardableResult
+    public func update(_ id: UUID, save: Bool = true, _ change: (inout Download) -> Void) -> Download? {
+        guard let index = downloads.firstIndex(where: { $0.id == id }) else { return nil }
+        change(&downloads[index])
+        changed(save: save)
+        return downloads[index]
+    }
+
+    /// Removes a download and its files.
+    public func remove(_ id: UUID) {
+        guard let index = downloads.firstIndex(where: { $0.id == id }) else { return }
+        let download = downloads.remove(at: index)
+        removeFiles(of: download)
+        changed()
+    }
+
+    /// Removes every download and every file in the folder.
+    public func removeAll() {
+        downloads = []
+        try? FileManager.default.removeItem(at: folder)
+        Self.prepare(folder)
+        changed()
+    }
+
+    private func removeFiles(of download: Download) {
+        try? FileManager.default.removeItem(at: fileURL(of: download))
+        try? FileManager.default.removeItem(at: resumeDataURL(of: download.id))
+    }
+
+    private func changed(save: Bool = true) {
+        broadcast.send(downloads)
+        // Progress is still saved now and then, so a relaunch shows about
+        // where a download had got to.
+        if save || ContinuousClock.now - lastSaved > .seconds(5) { self.save() }
+    }
+
+    private func save() {
+        lastSaved = .now
+        guard let data = try? JSONEncoder().encode(downloads) else { return }
+        try? data.write(to: listFile, options: .atomic)
+    }
+}

@@ -17,6 +17,9 @@ final class StubServer: Sendable {
     enum Answer: Sendable {
         case json(Int, String)
         case failure(URLError.Code)
+        /// A file's bytes, sent in `chunks` pieces `pause` apart, with the
+        /// headers given.
+        case bytes(Int, Data, headers: [String: String] = [:], chunks: Int = 1, pause: Duration = .zero)
 
         static func ok(_ json: String) -> Answer { .json(200, json) }
     }
@@ -93,10 +96,34 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(body.utf8))
             client?.urlProtocolDidFinishLoading(self)
+        case let .bytes(status, data, headers, chunks, pause):
+            var fields = headers
+            fields["Content-Length"] = fields["Content-Length"] ?? String(data.count)
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: fields)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            send(data, chunks: chunks, pause: pause)
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        stopped.withLock { $0 = true }
+    }
+
+    private let stopped = Mutex(false)
+
+    private func send(_ data: Data, chunks: Int, pause: Duration) {
+        let size = max(1, (data.count + chunks - 1) / max(chunks, 1))
+        let pieces = stride(from: 0, to: data.count, by: size).map { data[$0 ..< min($0 + size, data.count)] }
+        Thread.detachNewThread { [self] in
+            for piece in pieces {
+                if self.stopped.withLock({ $0 }) { return }
+                self.client?.urlProtocol(self, didLoad: Data(piece))
+                if pause > .zero { Thread.sleep(forTimeInterval: Double(pause.components.seconds) + Double(pause.components.attoseconds) / 1e18) }
+            }
+            if self.stopped.withLock({ $0 }) { return }
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+    }
 
     private static func read(_ stream: InputStream) -> Data {
         stream.open()

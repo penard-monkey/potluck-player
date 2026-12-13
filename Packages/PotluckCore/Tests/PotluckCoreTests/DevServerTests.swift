@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import CatalogCache
+import Downloads
 import Foundation
 import HealthChecks
 import JellyfinAPI
@@ -682,6 +683,58 @@ struct DevServerTests {
         }
         // Put the viewer account back to having watched none of them.
         for (copy, connection) in touched { try await setPlayState(of: copy, through: connection) }
+        await core.cleanUp()
+    }
+}
+
+// MARK: Downloads
+
+extension DevServerTests {
+    /// Downloads a film as it is and one converted by server a, as the app
+    /// does, and checks the files are what was asked for.
+    @Test func filmsDownloadAsTheyAreAndConverted() async throws {
+        let core = try await Core()
+        await core.load()
+        let configuration = URLSessionConfiguration.ephemeral
+        let store = DownloadStore(dataDirectory: core.directory)
+        let manager = DownloadManager(
+            store: store, sources: LibrarySources(library: core.library, store: core.store, health: core.health),
+            configuration: configuration
+        )
+        await manager.start()
+
+        let bunny = try await core.entry("Big Buck Bunny")
+        let original = await manager.download(.film(bunny.id), title: bunny.movie.title, quality: .original)
+        let chapters = try await core.entry("Potluck Awkward - Languages and Chapters")
+        let converted = await manager.download(.film(chapters.id), title: chapters.movie.title, quality: .p480)
+
+        for _ in 0 ..< 240 {
+            let states = await [store.download(original.id)?.state, store.download(converted.id)?.state]
+            if states.allSatisfy({ $0 == .done || { if case .failed = $0 { true } else { false } }($0) }) { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+
+        let first = try #require(await store.download(original.id))
+        #expect(first.state == .done)
+        #expect(first.resolvedQuality == .original)
+        let firstFile = try #require(await store.file(for: [bunny.id]))
+        let size = try firstFile.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        // The whole file of the copy it came from.
+        let source = bunny.movie.copies.first { $0.id == first.copyID }?.sources.first
+        #expect(size.map(Int64.init) == source?.sizeInBytes)
+
+        let second = try #require(await store.download(converted.id))
+        #expect(second.state == .done)
+        #expect(second.resolvedQuality == .p480)
+        let secondFile = try #require(await store.file(for: [chapters.id]))
+        #expect(secondFile.pathExtension == "mp4")
+        // Far smaller than the original file, and an MP4 ("ftyp" at byte 4).
+        let head = try FileHandle(forReadingFrom: secondFile).read(upToCount: 12) ?? Data()
+        #expect(String(decoding: head.dropFirst(4).prefix(4), as: UTF8.self) == "ftyp")
+        let convertedSize = try secondFile.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        #expect(Int64(convertedSize) < (chapters.movie.copies.first?.sources.first?.sizeInBytes ?? 0) / 2)
+
+        await manager.removeAll()
         await core.cleanUp()
     }
 }

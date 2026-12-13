@@ -29,8 +29,12 @@ public struct EpisodeEntry: Identifiable, Sendable, Equatable {
         copies.first { $0.health.isOnline }?.copy
     }
 
-    /// False when the episode is to be shown greyed out.
-    public var isPlayable: Bool { nearestCopy != nil }
+    /// True when the episode is downloaded to this device.
+    public let isDownloaded: Bool
+
+    /// False when the episode is to be shown greyed out: no file is online
+    /// and it is not downloaded.
+    public var isPlayable: Bool { isDownloaded || nearestCopy != nil }
 
     /// When a remote holding the episode last answered. Meant for an
     /// unplayable episode ("last seen …").
@@ -41,8 +45,9 @@ public struct EpisodeEntry: Identifiable, Sendable, Equatable {
         }.max()
     }
 
-    public init(episode: MergedEpisode, health: HealthSnapshot) {
+    public init(episode: MergedEpisode, health: HealthSnapshot, downloaded: Set<MovieID> = []) {
         self.episode = episode
+        self.isDownloaded = !downloaded.isEmpty && episode.allIDs.contains(where: downloaded.contains)
         self.copies = CopyChooser.statuses(of: episode.copies, health: health).map {
             CopyStatus(copy: $0.copy, health: $0.health)
         }
@@ -139,11 +144,11 @@ public struct ShowEntry: Identifiable, Sendable, Equatable {
         return (following[index], Array(following[..<index]))
     }
 
-    public init(show: MergedShow, health: HealthSnapshot) {
+    public init(show: MergedShow, health: HealthSnapshot, downloaded: Set<MovieID> = []) {
         self.show = show
         self.seasons = show.seasons.map { season in
-            SeasonEntry(number: season.number, episodes: season.episodes.map { EpisodeEntry(episode: $0, health: health) })
+            SeasonEntry(number: season.number, episodes: season.episodes.map { EpisodeEntry(episode: $0, health: health, downloaded: downloaded) })
         }
-        self.unnumbered = show.unnumbered.map { EpisodeEntry(episode: $0, health: health) }
+        self.unnumbered = show.unnumbered.map { EpisodeEntry(episode: $0, health: health, downloaded: downloaded) }
     }
 }
