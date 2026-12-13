@@ -72,8 +72,10 @@ later with Add Platform.
       the price point of **$0.99** (USD). App Store Connect works out every
       other storefront's price from it. Pricing must be set before
       submitting.
-- [ ] Availability: all countries and regions, or leave **France** out until
-      [export compliance](#8-export-compliance) is settled.
+- [ ] Availability: all countries and regions **except France**. The
+      owner's decision (2026-12-13): France is left out rather than filing
+      the French encryption declaration; see
+      [export compliance](#8-export-compliance).
 - [ ] Check that both the iOS and the macOS version are submitted together
       (step 12), so both are reviewed and the purchase is universal from the
       first day.
@@ -100,8 +102,8 @@ Changes to the app before the build that is submitted.
       from a TestFlight build on a phone **on mobile data**, not on the home
       network, at both addresses, and play a film from each.
 - [ ] Publish `site/` at `https://potluck-player.davidpena.online/` (docs/demo-server.md,
-      "The information site"). Fill in `<support email>` and the date at the
-      top of the privacy policy first.
+      "The information site"). Fill in `<support email>` first, and check
+      the date at the top of the privacy policy.
 - [ ] Open the three URLs below in a private browser window: each must
       load, with no placeholder text left (guideline 2.1: "fully functional
       URLs … placeholder text, empty websites, and other temporary content
@@ -253,7 +255,23 @@ undeclared only if every one of four criteria holds; the fourth includes
 "the user's name or account name is prominently displayed in the submission
 form alongside the other data elements being submitted". The form shows no
 name, so the data is declared. It is linked because a report with an email
-ties the rest of it to a person.
+ties the rest of it to a person. Without one, a report has no account, name
+or user ID (`licenseRef` and `userRef` are never set), and the privacy
+policy says so: the email is the only thing that leads back to a person.
+App Store Connect answers per data type, not per report, so the email
+decides it for all three. Answering "not linked" would mean dropping the
+reply email.
+
+**How long reports are kept.** The privacy policy promises that a report
+is deleted once it has been dealt with, and in any case within a year of
+arriving, with its email; and sooner on request to `<support email>`. The
+developers keep no copy of their own, so the promise rests on Orfis, a
+separate service:
+
+- [ ] The owner confirms with Orfis's operator that reports older than a
+      year are deleted there (email included), or sets that up in Orfis,
+      before the policy is published.
+- [ ] Delete a report in Orfis once it has been dealt with.
 
 ### The sources agree
 
@@ -304,8 +322,10 @@ second row. For the owner, before the first submission:
       Documentation**, answer the questionnaire by hand once, saying that
       the app uses standard encryption (TLS) in addition to Apple's, through
       a bundled library.
-- [ ] If it asks for the French declaration: either file it and upload it
-      there, or leave France out of availability (step 2) until it is done.
+- [x] The French declaration: not filed. The owner decided (2026-12-13) to
+      leave France out of availability instead (step 2), so no declaration
+      is uploaded. The questionnaire above still has to be answered.
+      Selling in France later means filing the declaration first.
 - [ ] If its answer differs from `false`, (main) changes the key in
       `project.yml` to what App Store Connect says (`true`, with
       `ITSEncryptionExportComplianceCode` if it gives one).
