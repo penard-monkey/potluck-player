@@ -414,7 +414,7 @@ private final class FakeAddresses: @unchecked Sendable {
         #expect(fake.takeProbed() == [Self.lan])
     }
 
-    @Test func whenTheAddressInUseStopsTheNextIsTriedBeforeOffline() async {
+    @Test func whenTheAddressInUseStopsTheNextIsTriedBeforeReconnecting() async {
         let fake = FakeAddresses([Self.name, Self.tailscale])
         fake.set(Self.name, .answered(in: .milliseconds(10)))
         fake.set(Self.tailscale, .answered(in: .milliseconds(60)))
@@ -430,11 +430,12 @@ private final class FakeAddresses: @unchecked Sendable {
         #expect(await monitor.address(of: fake.id) == Self.tailscale)
         #expect(fake.lastUsed == Self.tailscale)
 
-        // Both gone: offline, and the next check tries both at once.
+        // Both gone: reconnecting (offline only after the grace window), and
+        // the next check tries both at once.
         fake.set(Self.tailscale, .noAnswer)
         await monitor.checkAll()
-        guard case .offline = await monitor.health(of: fake.id) else {
-            Issue.record("should be offline")
+        guard case .reconnecting = await monitor.health(of: fake.id) else {
+            Issue.record("should be reconnecting")
             return
         }
         #expect(await monitor.address(of: fake.id) == nil)
