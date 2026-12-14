@@ -45,6 +45,33 @@ struct ConvertedStreamTests {
         await Self.stopConverting(session, token: token)
     }
 
+    /// The player's change of quality: the same player stops the
+    /// conversion and plays the file as it is from the same place, while
+    /// the app tells the server to stop converting.
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func fromAConversionBackToTheFileQuickly(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Potluck Awkward - Languages and Chapters", token: token)
+        let session = "playerkit-back-\(engine)-\(UUID().uuidString.prefix(8))"
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        player.play(Self.master(item: item, session: session, token: token), from: .seconds(30))
+        #expect(await positions.reach(.seconds(33), within: .seconds(30)), "\(engine) never played the conversion")
+
+        let reached = player.position
+        let changed = ContinuousClock.now
+        player.stop()
+        let stopping = Task { await Self.stopConverting(session, token: token) }
+        player.play(Self.file(item: item, token: token), from: reached)
+        let back = await positions.reach(reached + .seconds(2), within: .seconds(60))
+        print("\(engine): the file as it is played again after \(ContinuousClock.now - changed)")
+        #expect(back, "\(engine) never played the file after the conversion")
+        #expect(ContinuousClock.now - changed < .seconds(12), "\(engine) took too long to play the file")
+        await stopping.value
+    }
+
     @Test(arguments: [PlayerEngine.mpv, .vlc])
     func aJoinedConversionPlaysSeeksAndEnds(_ engine: PlayerEngine) async throws {
         VLCEngine.install()
@@ -112,6 +139,16 @@ struct ConvertedStreamTests {
             ("AllowVideoStreamCopy", "false"), ("AllowAudioStreamCopy", "false"), ("BreakOnNonKeyFrames", "false"),
             ("ApiKey", token),
         ].map { URLQueryItem(name: $0.0, value: $0.1) }
+        return components.url!
+    }
+
+    /// The file as it is, as the app asks for it (`directStreamURL`).
+    private static func file(item: String, token: String) -> URL {
+        var components = URLComponents(url: server.appending(path: "/Videos/\(item)/stream"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "static", value: "true"), URLQueryItem(name: "MediaSourceId", value: item),
+            URLQueryItem(name: "DeviceId", value: deviceID), URLQueryItem(name: "ApiKey", value: token),
+        ]
         return components.url!
     }
 
