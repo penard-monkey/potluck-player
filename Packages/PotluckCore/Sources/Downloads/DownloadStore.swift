@@ -81,10 +81,17 @@ public actor DownloadStore {
         folder.appending(path: "\(id.uuidString).resume")
     }
 
+    /// Where a converted download keeps its segments until they are joined
+    /// into its file.
+    public nonisolated func partsFolder(of id: UUID) -> URL {
+        folder.appending(path: "\(id.uuidString).parts", directoryHint: .isDirectory)
+    }
+
     /// The bytes the downloads take on the device, finished or not.
     public var bytesUsed: Int64 {
         let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
+        let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
+        let files = (enumerator?.allObjects as? [URL]) ?? []
         return files.reduce(0) { total, url in
             let values = try? url.resourceValues(forKeys: keys)
             return total + Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
@@ -132,6 +139,7 @@ public actor DownloadStore {
     private func removeFiles(of download: Download) {
         try? FileManager.default.removeItem(at: fileURL(of: download))
         try? FileManager.default.removeItem(at: resumeDataURL(of: download.id))
+        try? FileManager.default.removeItem(at: partsFolder(of: download.id))
     }
 
     private func changed(save: Bool = true) {

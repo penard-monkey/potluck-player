@@ -1,0 +1,211 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import Foundation
+import PlayerKit
+import PlayerKitVLC
+import Testing
+
+/// Server a's conversions, as the app asks for them (`RemoteConnection.hlsStreamURL`):
+/// each engine plays a stream at 1.5 Mbps and seeks in it, and plays and
+/// seeks in a conversion downloaded by segments and joined into one file,
+/// as converted downloads are kept.
+///
+/// Only with `POTLUCK_DEV_SERVERS=1` and the dev servers up. The server's
+/// work is stopped after each test.
+@MainActor
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["POTLUCK_DEV_SERVERS"] == "1"))
+struct ConvertedStreamTests {
+    private static let server = URL(string: "http://127.0.0.1:\(ProcessInfo.processInfo.environment["POTLUCK_DEV_PORT_A"] ?? "8196")")!
+    private static let deviceID = "playerkit-tests"
+
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func aStreamAtOneAndAHalfMegabitsPlaysAndSeeks(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Tears of Steel", token: token)
+        let session = "playerkit-\(engine)-\(UUID().uuidString.prefix(8))"
+        defer { Task { await Self.stopConverting(session, token: token) } }
+        let url = Self.master(item: item, session: session, token: token)
+
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        player.play(url, from: .seconds(30))
+        #expect(await positions.reach(.seconds(31), within: .seconds(30)), "\(engine) never played the stream")
+
+        // Far ahead: the server starts converting from there.
+        await player.seek(to: .seconds(500))
+        #expect(await positions.reach(.seconds(501), within: .seconds(30)), "\(engine) never played after seeking")
+        #expect(player.position < .seconds(560))
+        player.stop()
+        await Self.stopConverting(session, token: token)
+    }
+
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func aJoinedConversionPlaysSeeksAndEnds(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let file = try await Self.joinedFile()
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        player.play(file, from: .seconds(20))
+        #expect(await positions.reach(.seconds(21), within: .seconds(15)), "\(engine) never played the file")
+        await player.seek(to: .seconds(150))
+        #expect(await positions.reach(.seconds(151), within: .seconds(15)), "\(engine) never played after seeking")
+        // The file is as long as the film (three minutes): it ends there.
+        await player.seek(to: .seconds(176))
+        #expect(await positions.ended(within: .seconds(20)), "\(engine) never reached the end")
+        #expect(positions.furthest >= .seconds(176) && positions.furthest <= .seconds(182))
+    }
+
+    // MARK: The server
+
+    private static var joined: URL?
+
+    /// "Potluck Awkward - Languages and Chapters" at 1.5 Mbps, every segment
+    /// fetched and joined after the initialisation segment, once per run.
+    /// The second half comes from a second run of the server's conversion,
+    /// as after a gap, which starts its own count of fragments again: the
+    /// app numbers them again when it joins them, this file does not, the
+    /// harder case for an engine.
+    private static func joinedFile() async throws -> URL {
+        if let joined { return joined }
+        let token = try await signIn()
+        let item = try await item(named: "Potluck Awkward - Languages and Chapters", token: token)
+        var data = Data()
+        for (half, range) in [0 ..< 15, 15 ..< Int.max].enumerated() {
+            let session = "playerkit-join-\(half)-\(UUID().uuidString.prefix(8))"
+            let master = Self.master(item: item, session: session, token: token)
+            let masterText = String(decoding: try await fetch(master), as: UTF8.self)
+            let variantLine = try #require(masterText.split(separator: "\n").first { !$0.hasPrefix("#") })
+            let variant = try #require(URL(string: String(variantLine), relativeTo: master)?.absoluteURL)
+            let media = String(decoding: try await fetch(variant), as: UTF8.self)
+            let lines = media.split(separator: "\n").map(String.init)
+            if half == 0 {
+                let mapLine = try #require(lines.first { $0.hasPrefix("#EXT-X-MAP:") })
+                let initPath = try #require(mapLine.split(separator: "\"").dropFirst().first.map(String.init))
+                data += try await fetch(try #require(URL(string: initPath, relativeTo: variant)))
+            }
+            let segmentPaths = lines.filter { !$0.hasPrefix("#") && !$0.isEmpty }
+            for path in segmentPaths[range.clamped(to: 0 ..< segmentPaths.count)] {
+                data += try await fetch(try #require(URL(string: path, relativeTo: variant)))
+            }
+            await stopConverting(session, token: token)
+        }
+        let file = FileManager.default.temporaryDirectory.appending(path: "potluck-joined-\(UUID().uuidString).mp4")
+        try data.write(to: file)
+        joined = file
+        return file
+    }
+
+    private static func master(item: String, session: String, token: String) -> URL {
+        var components = URLComponents(url: server.appending(path: "/Videos/\(item)/master.m3u8"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            ("MediaSourceId", item), ("DeviceId", deviceID), ("PlaySessionId", session),
+            ("VideoCodec", "h264"), ("AudioCodec", "aac"), ("SegmentContainer", "mp4"), ("SegmentLength", "6"),
+            ("MinSegments", "1"), ("MaxStreamingBitrate", "1500000"), ("VideoBitrate", "1372000"),
+            ("AudioBitrate", "128000"), ("TranscodingMaxAudioChannels", "2"), ("MaxWidth", "854"), ("MaxHeight", "480"),
+            ("AllowVideoStreamCopy", "false"), ("AllowAudioStreamCopy", "false"), ("BreakOnNonKeyFrames", "false"),
+            ("ApiKey", token),
+        ].map { URLQueryItem(name: $0.0, value: $0.1) }
+        return components.url!
+    }
+
+    private static func signIn() async throws -> String {
+        var request = URLRequest(url: server.appending(path: "/Users/AuthenticateByName"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(authorization(), forHTTPHeaderField: "Authorization")
+        let name = ProcessInfo.processInfo.environment["POTLUCK_DEV_VIEWER"] ?? "viewer"
+        let password = ProcessInfo.processInfo.environment["POTLUCK_DEV_PASSWORD"] ?? "potluck-dev"
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["Username": name, "Pw": password])
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let answer = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return try #require(answer?["AccessToken"] as? String)
+    }
+
+    private static func item(named name: String, token: String) async throws -> String {
+        var components = URLComponents(url: server.appending(path: "/Items"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "Recursive", value: "true"), URLQueryItem(name: "IncludeItemTypes", value: "Movie"),
+            URLQueryItem(name: "SearchTerm", value: name),
+        ]
+        var request = URLRequest(url: components.url!)
+        request.setValue(authorization(token), forHTTPHeaderField: "Authorization")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let answer = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let items = answer?["Items"] as? [[String: Any]] ?? []
+        return try #require(items.first { $0["Name"] as? String == name }?["Id"] as? String)
+    }
+
+    private static func fetch(_ url: URL) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(from: url)
+        try #require((response as? HTTPURLResponse)?.statusCode == 200)
+        return data
+    }
+
+    private static func stopConverting(_ session: String, token: String) async {
+        var components = URLComponents(url: server.appending(path: "/Videos/ActiveEncodings"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "DeviceId", value: deviceID), URLQueryItem(name: "PlaySessionId", value: session)]
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = "DELETE"
+        request.setValue(authorization(token), forHTTPHeaderField: "Authorization")
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
+    private static func authorization(_ token: String? = nil) -> String {
+        var value = #"MediaBrowser Client="PlayerKit tests", Device="tests", DeviceId="\#(deviceID)", Version="1""#
+        if let token { value += #", Token="\#(token)""# }
+        return value
+    }
+}
+
+/// Follows a player's positions.
+@MainActor
+private final class Positions {
+    private(set) var furthest: Duration = .zero
+    private(set) var latest: Duration = .zero
+    private(set) var didEnd = false
+    private var task: Task<Void, Never>?
+
+    init(_ player: any Player) {
+        let events = player.events
+        task = Task { [weak self] in
+            for await event in events {
+                switch event {
+                case let .position(position):
+                    self?.latest = position
+                    self?.furthest = max(self?.furthest ?? .zero, position)
+                case .ended:
+                    self?.didEnd = true
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    deinit { task?.cancel() }
+
+    /// Whether the position reaches `target` in time.
+    func reach(_ target: Duration, within limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline {
+            if latest >= target { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return latest >= target
+    }
+
+    func ended(within limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline, !didEnd {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return didEnd
+    }
+}
