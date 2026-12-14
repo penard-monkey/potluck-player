@@ -378,8 +378,9 @@ extension DownloadManager {
                 }
                 return
             }
-            // Carry on from the copy it was coming from, while it is online.
-            if let index = copies.firstIndex(where: { $0.id == download.copyID }), index > 0 {
+            // Carry on from the copy it was coming from, while its server
+            // answers: one that is reconnecting goes after any that answer.
+            if let index = copies.firstIndex(where: { $0.id == download.copyID && $0.isAnswering }), index > 0 {
                 copies.insert(copies.remove(at: index), at: 0)
             }
             let copy = copies[0]

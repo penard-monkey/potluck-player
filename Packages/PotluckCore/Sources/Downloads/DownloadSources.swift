@@ -18,6 +18,9 @@ public struct DownloadCopy: Sendable, Equatable {
     public let sizeInBytes: Int64?
     public let container: String?
     public let runtime: TimeInterval?
+    /// False while its server is reconnecting (`RemoteHealth.reconnecting`):
+    /// still a copy to try, after those whose server answers.
+    public var isAnswering = true
 
     public init(id: CopyID, mediaSourceID: String?, video: VideoInfo?, sizeInBytes: Int64?, container: String?, runtime: TimeInterval?) {
         self.id = id
@@ -108,11 +111,23 @@ public struct LibrarySources: DownloadSources {
         case let .film(id):
             guard let movie = await library.entry(for: id)?.movie else { return [] }
             let snapshot = await health.check(Array(movie.remoteIDs))
-            return CopyChooser.ranked(movie.copies, health: snapshot).map(DownloadCopy.init)
+            return Self.copies(CopyChooser.ranked(movie.copies, health: snapshot), DownloadCopy.init, health: snapshot)
         case let .episode(id, show):
             guard let episode = await library.show(for: show)?.show.episode(for: id) else { return [] }
             let snapshot = await health.check(Array(episode.remoteIDs))
-            return CopyChooser.ranked(episode.copies, health: snapshot).map(DownloadCopy.init)
+            return Self.copies(CopyChooser.ranked(episode.copies, health: snapshot), DownloadCopy.init, health: snapshot)
+        }
+    }
+
+    /// The copies in the chooser's order (answering servers first, then
+    /// those reconnecting), each saying whether its server answers.
+    static func copies<Copy: CatalogCopy>(
+        _ ranked: [Copy], _ make: (Copy) -> DownloadCopy, health: HealthSnapshot
+    ) -> [DownloadCopy] {
+        ranked.map { copy in
+            var download = make(copy)
+            if case .reconnecting = health[copy.remoteID] { download.isAnswering = false }
+            return download
         }
     }
 

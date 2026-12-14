@@ -403,6 +403,31 @@ final class HLSStub: @unchecked Sendable {
         #expect(b.requests[5] == 1)
     }
 
+    /// A server in its grace window (reconnecting) is not answering now:
+    /// the download goes on from one that answers rather than waiting on
+    /// the copy it was coming from.
+    @Test func aServerReconnectingGivesWayToOneThatAnswers() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = HLSStub("segments-grace-a") { index, _ in index >= 5 ? .failure(.cannotConnectToHost) : nil }
+        let b = HLSStub("segments-grace-b")
+        let sources = StandInSources([Fixtures.a: a.server, Fixtures.b: b.server])
+        sources.setOnline([copy(Fixtures.a), copy(Fixtures.b)])
+        let manager = manager(sources, folder: folder)
+        await manager.start()
+        await manager.download(Self.film, title: "Film", quality: .p720)
+        while a.requests[5] == nil { try await Task.sleep(for: .milliseconds(5)) }
+        // a is reconnecting: still listed, after b, which answers.
+        var reconnecting = copy(Fixtures.a)
+        reconnecting.isAnswering = false
+        sources.setOnline([copy(Fixtures.b), reconnecting])
+
+        let done = try #require(await wait(in: manager.store, timeout: .seconds(20)) { $0.state == .done })
+        #expect(done.state == .done)
+        #expect(done.copyID?.remoteID == Fixtures.b)
+        #expect((0 ..< 5).allSatisfy { b.requests[$0] == nil })
+    }
+
     @Test func anotherServerWithADifferentFileStartsAgain() async throws {
         let folder = Fixtures.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
