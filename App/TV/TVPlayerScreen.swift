@@ -392,10 +392,15 @@ struct TVPlayerScreen: View {
             VStack(alignment: .leading, spacing: 30) {
                 HStack(spacing: 20) {
                     ForEach(tabs, id: \.self) { item in
-                        Button(item.title) { panel = item }
-                            .buttonStyle(.bordered)
-                            .tint(item == tab ? .white : nil)
-                            .focused($focusedTab, equals: item)
+                        Button { panel = item } label: {
+                            // The panel's white would stay on the light pill
+                            // of the focus: dark there, as tvOS has it.
+                            Text(item.title)
+                                .foregroundStyle(focusedTab == item ? Color.black : Color.white)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(item == tab ? .white : nil)
+                        .focused($focusedTab, equals: item)
                     }
                 }
                 .focusSection()
