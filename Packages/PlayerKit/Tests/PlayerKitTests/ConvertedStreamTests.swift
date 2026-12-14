@@ -61,15 +61,32 @@ struct ConvertedStreamTests {
         #expect(await positions.reach(.seconds(33), within: .seconds(30)), "\(engine) never played the conversion")
 
         let reached = player.position
-        let changed = ContinuousClock.now
+        let changed = SuspendingClock.now
         player.stop()
         let stopping = Task { await Self.stopConverting(session, token: token) }
         player.play(Self.file(item: item, token: token), from: reached)
         let back = await positions.reach(reached + .seconds(2), within: .seconds(60))
-        print("\(engine): the file as it is played again after \(ContinuousClock.now - changed)")
+        print("\(engine): the file as it is played again after \(SuspendingClock.now - changed)")
         #expect(back, "\(engine) never played the file after the conversion")
-        #expect(ContinuousClock.now - changed < .seconds(12), "\(engine) took too long to play the file")
+        #expect(SuspendingClock.now - changed < .seconds(12), "\(engine) took too long to play the file")
         await stopping.value
+    }
+
+    /// The same file with no conversion before it: what the change of
+    /// quality is measured against.
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func theFileAsItIsOpensQuickly(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Potluck Awkward - Languages and Chapters", token: token)
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        let started = SuspendingClock.now
+        player.play(Self.file(item: item, token: token), from: .seconds(36))
+        let playing = await positions.reach(.seconds(38), within: .seconds(60))
+        print("\(engine): the file as it is played after \(SuspendingClock.now - started)")
+        #expect(playing, "\(engine) never played the file")
     }
 
     @Test(arguments: [PlayerEngine.mpv, .vlc])
@@ -230,8 +247,8 @@ private final class Positions {
 
     /// Whether the position reaches `target` in time.
     func reach(_ target: Duration, within limit: Duration) async -> Bool {
-        let deadline = ContinuousClock.now + limit
-        while ContinuousClock.now < deadline {
+        let deadline = SuspendingClock.now + limit
+        while SuspendingClock.now < deadline {
             if latest >= target { return true }
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -239,8 +256,8 @@ private final class Positions {
     }
 
     func ended(within limit: Duration) async -> Bool {
-        let deadline = ContinuousClock.now + limit
-        while ContinuousClock.now < deadline, !didEnd {
+        let deadline = SuspendingClock.now + limit
+        while SuspendingClock.now < deadline, !didEnd {
             try? await Task.sleep(for: .milliseconds(100))
         }
         return didEnd
