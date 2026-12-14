@@ -9,14 +9,24 @@ import Foundation
 import Remotes
 import Synchronization
 
-/// Fetches downloads in a `URLSession`, one at a time, from the nearest
-/// copy, and keeps `DownloadStore` up to date.
+/// Fetches downloads in a `URLSession`, one title at a time, from the
+/// nearest copy, and keeps `DownloadStore` up to date.
 ///
-/// On the iPhone and iPad the session is a background one, so a download
-/// carries on while the app is suspended and the system wakes the app when
-/// it ends; the Mac's app keeps running, with an ordinary session. When a copy fails the download carries on from another copy, or
-/// from the same server at another address; an original carries on from
-/// where it stopped when it can. With no server online it waits and starts
+/// The original is one file, fetched with ranges so that it carries on from
+/// where it stopped when it can. A smaller size is the server's conversion
+/// as HLS, fetched segment by segment (a few at a time), each kept on disk
+/// as it arrives and retried on its own; once all are in they are joined
+/// into one MP4. A dropped connection, a pause, the app being stopped or a
+/// change of server costs at most the segments that were on their way.
+///
+/// On the iPhone and iPad the session is a background one, so transfers
+/// carry on while the app is suspended and the system wakes the app when
+/// they end; the Mac's app keeps running, with an ordinary session.
+///
+/// A failed attempt is tried again after a pause that doubles each time, up
+/// to `maxRetryDelay`, for as long as a server holding the title answers:
+/// from the same copy, the same server at another address, or another copy.
+/// Only when no server holding it is online does it wait, and it starts
 /// again by itself once one is.
 ///
 /// Nothing it logs names a title, a file or an address: a download is
@@ -30,19 +40,27 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     private let backgroundCompletion = Mutex<(@Sendable () -> Void)?>(nil)
 
     /// `configuration` is a background configuration in the app; tests use
-    /// an ordinary one. `retryDelay` is how long a failed attempt waits
-    /// before the next; `recheckInterval` how often waiting downloads look
-    /// for a server when nothing says one is back.
+    /// an ordinary one. `retryDelay` is the pause after a first failed
+    /// attempt, doubled after each further one up to `maxRetryDelay`;
+    /// `recheckInterval` is how often waiting downloads look for a server
+    /// when nothing says one is back. `segmentWindow` is how many segments
+    /// of a converted download are fetched at once: the server is often a
+    /// laptop.
     public init(
         store: DownloadStore,
         sources: any DownloadSources,
         configuration: URLSessionConfiguration,
-        retryDelay: Duration = .seconds(3),
+        retryDelay: Duration = .seconds(1),
+        maxRetryDelay: Duration = .seconds(60),
         recheckInterval: Duration = .seconds(60),
+        segmentWindow: Int = 3,
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.store = store
-        self.runner = Runner(store: store, sources: sources, retryDelay: retryDelay, recheckInterval: recheckInterval, log: log)
+        self.runner = Runner(
+            store: store, sources: sources, retryDelay: retryDelay, maxRetryDelay: maxRetryDelay,
+            recheckInterval: recheckInterval, segmentWindow: max(1, segmentWindow), log: log
+        )
         super.init()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -51,7 +69,8 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     }
 
     /// Picks up downloads the session kept going while the app was not
-    /// running, and starts what is queued. Call it once at launch.
+    /// running, and starts what is queued, converted downloads carrying on
+    /// from the segments already on the device. Call it once at launch.
     public func start() async {
         let tasks = await session.allTasks.compactMap { $0 as? URLSessionDownloadTask }
         await runner.start(adopting: tasks)
@@ -76,8 +95,19 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
 
     public func removeAll() async { await runner.removeAll() }
 
+    /// Drops every transfer under way as a broken connection would, to try
+    /// how downloads carry on. Debug builds and tests only.
+    public func simulateDroppedConnection() async { await runner.dropConnections() }
+
     /// What a change in a server's state does, for tests.
     func runnerWake() async { await runner.wake() }
+
+    /// Stops everything at once, as quitting the app does, leaving the
+    /// list and the files as they are. For tests of a later launch.
+    func shutDown() async {
+        await runner.shutDown()
+        session.invalidateAndCancel()
+    }
 
     /// The system's handler for when a background session's events have
     /// all been delivered. iOS only.
@@ -86,29 +116,62 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     }
 }
 
+/// What a task of the session fetches, from its description: a download's
+/// file ("<id>") or one segment of it ("<id>#<index>", -1 being the
+/// initialisation segment).
+struct TaskLabel: Equatable {
+    let id: UUID
+    let segment: Int?
+
+    init(id: UUID, segment: Int? = nil) {
+        self.id = id
+        self.segment = segment
+    }
+
+    init?(_ description: String?) {
+        guard let description else { return nil }
+        let parts = description.split(separator: "#", maxSplits: 1)
+        guard let first = parts.first, let id = UUID(uuidString: String(first)) else { return nil }
+        self.id = id
+        if parts.count == 2 {
+            guard let index = Int(parts[1]) else { return nil }
+            segment = index
+        } else {
+            segment = nil
+        }
+    }
+
+    var description: String {
+        segment.map { "\(id.uuidString)#\($0)" } ?? id.uuidString
+    }
+}
+
 extension DownloadManager: URLSessionDownloadDelegate {
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         // The file must be moved before this returns, or it is deleted.
-        let aside = store.folder.appending(path: "\(downloadTask.taskDescription ?? UUID().uuidString).finished")
-        try? FileManager.default.removeItem(at: aside)
+        let aside = store.folder.appending(path: "\(UUID().uuidString).finished")
         if (try? FileManager.default.moveItem(at: location, to: aside)) != nil {
             finished.withLock { $0[downloadTask.taskIdentifier] = aside }
         }
     }
 
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let id = downloadTask.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
+        guard let label = TaskLabel(downloadTask.taskDescription), label.segment == nil else { return }
         let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil
         let runner = runner
-        Task { await runner.progressed(id, written: totalBytesWritten, expected: expected) }
+        Task { await runner.progressed(label.id, written: totalBytesWritten, expected: expected) }
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
         let file = finished.withLock { $0.removeValue(forKey: task.taskIdentifier) }
+        guard let label = TaskLabel(task.taskDescription) else {
+            if let file { try? FileManager.default.removeItem(at: file) }
+            return
+        }
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let outcome: Runner.Outcome
         if let error {
+            if let file { try? FileManager.default.removeItem(at: file) }
             let resumeData = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
             outcome = .failed(error as NSError, resumeData: resumeData)
         } else if let file, let status, (200 ..< 300).contains(status) {
@@ -118,7 +181,13 @@ extension DownloadManager: URLSessionDownloadDelegate {
             outcome = .refused(status ?? 0)
         }
         let runner = runner
-        Task { await runner.ended(id, task: task.taskIdentifier, outcome) }
+        Task {
+            if let index = label.segment {
+                await runner.segmentEnded(label.id, index: index, task: task.taskIdentifier, outcome)
+            } else {
+                await runner.ended(label.id, task: task.taskIdentifier, outcome)
+            }
+        }
     }
 
     public func urlSessionDidFinishEvents(forBackgroundURLSession _: URLSession) {
@@ -126,7 +195,14 @@ extension DownloadManager: URLSessionDownloadDelegate {
             defer { handler = nil }
             return handler
         }
-        if let handler { DispatchQueue.main.async { handler() } }
+        guard let handler else { return }
+        // The next segments are asked for before the system is told the
+        // app is done, so the session has them to fetch while it sleeps.
+        let runner = runner
+        Task {
+            await runner.pump()
+            DispatchQueue.main.async { handler() }
+        }
     }
 }
 
@@ -142,28 +218,43 @@ extension DownloadManager {
             case failed(NSError, resumeData: Data?)
         }
 
-        private struct Attempt {
-            let task: URLSessionDownloadTask
+        struct Attempt {
+            enum Kind {
+                /// The original, as one file.
+                case file(URLSessionDownloadTask)
+                /// A conversion, segment by segment.
+                case segments(SegmentJob)
+            }
+
+            var kind: Kind
             let address: String?
             var isPausing = false
             var isRemoving = false
+
+            var fileTask: URLSessionDownloadTask? {
+                if case let .file(task) = kind { task } else { nil }
+            }
         }
 
-        private let store: DownloadStore
-        private let sources: any DownloadSources
-        private let retryDelay: Duration
-        private let recheckInterval: Duration
-        private let log: @Sendable (String) -> Void
+        let store: DownloadStore
+        let sources: any DownloadSources
+        let retryDelay: Duration
+        let maxRetryDelay: Duration
+        let recheckInterval: Duration
+        let segmentWindow: Int
+        let log: @Sendable (String) -> Void
         nonisolated(unsafe) var session: URLSession!
 
-        /// One at a time: a server is often a laptop, and one download at
-        /// full speed finishes the first title soonest.
-        private let maxRunning = 1
-        private var running: [UUID: Attempt] = [:]
+        /// One title at a time: a server is often a laptop, and one download
+        /// at full speed finishes the first title soonest.
+        let maxRunning = 1
+        var running: [UUID: Attempt] = [:]
         /// Copies whose server refused a download, per download.
-        private var refused: [UUID: Set<CopyID>] = [:]
+        var refused: [UUID: Set<CopyID>] = [:]
         /// Failed attempts in a row, per download.
-        private var failures: [UUID: Int] = [:]
+        var failures: [UUID: Int] = [:]
+        /// Error statuses in a row from one copy, per download.
+        var refusals: [UUID: (copy: CopyID, count: Int)] = [:]
         private var listener: Task<Void, Never>?
         /// Downloads being started: between being picked and having a task.
         /// They count as running, so two pumps never start the same one.
@@ -172,32 +263,43 @@ extension DownloadManager {
         /// none while it changed looks again instead of waiting.
         private var wakeCount = 0
         /// Downloads waiting a moment after a failed attempt.
-        private var coolingDown: Set<UUID> = []
+        var coolingDown: Set<UUID> = []
+        /// Set when the manager stops, as the app quitting would.
+        var isShutDown = false
+
+        func shutDown() {
+            isShutDown = true
+            listener?.cancel()
+        }
 
         init(
-            store: DownloadStore, sources: any DownloadSources, retryDelay: Duration, recheckInterval: Duration,
-            log: @escaping @Sendable (String) -> Void
+            store: DownloadStore, sources: any DownloadSources, retryDelay: Duration, maxRetryDelay: Duration,
+            recheckInterval: Duration, segmentWindow: Int, log: @escaping @Sendable (String) -> Void
         ) {
             self.store = store
             self.sources = sources
             self.retryDelay = retryDelay
+            self.maxRetryDelay = maxRetryDelay
             self.recheckInterval = recheckInterval
+            self.segmentWindow = segmentWindow
             self.log = log
         }
 
         func start(adopting tasks: [URLSessionDownloadTask]) async {
             let downloads = await store.all
             for task in tasks {
-                guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)),
-                      let download = downloads.first(where: { $0.id == id }), download.state == .downloading
+                // A segment still on its way from before is asked for again
+                // by the download it belongs to, which reads what is on disk.
+                guard let label = TaskLabel(task.taskDescription), label.segment == nil,
+                      let download = downloads.first(where: { $0.id == label.id }), download.state == .downloading
                 else {
                     task.cancel()
                     continue
                 }
-                running[id] = Attempt(task: task, address: nil)
+                running[label.id] = Attempt(kind: .file(task), address: nil)
             }
             // Downloads that were running when the app stopped, with no task
-            // left, start again.
+            // left, start again: a converted one from its last segment.
             for download in downloads where download.state == .downloading && running[download.id] == nil {
                 await store.update(download.id) { $0.state = .queued }
             }
@@ -238,6 +340,7 @@ extension DownloadManager {
 
         /// Starts queued downloads while there is room.
         func pump() async {
+            guard !isShutDown else { return }
             await listen()
             while running.count + starting.count < maxRunning {
                 let all = await store.all
@@ -275,53 +378,72 @@ extension DownloadManager {
                 }
                 return
             }
-            // Carry on from the copy it was coming from, while it is online.
-            if let index = copies.firstIndex(where: { $0.id == download.copyID }), index > 0 {
+            // Carry on from the copy it was coming from, while its server
+            // answers: one that is reconnecting goes after any that answer.
+            if let index = copies.firstIndex(where: { $0.id == download.copyID && $0.isAnswering }), index > 0 {
                 copies.insert(copies.remove(at: index), at: 0)
             }
             let copy = copies[0]
-            guard let connection = try? await sources.connection(for: copy.id.remoteID),
-                  let request = copy.request(at: download.quality, from: connection)
-            else {
-                await store.update(id) { $0.state = .waiting }
-                log("Download \(Self.label(id)) waiting: no connection to its server")
+            guard let connection = try? await sources.connection(for: copy.id.remoteID) else {
+                // Its server answered the health check a moment ago: try
+                // again shortly rather than wait for a change.
+                log("Download \(Self.label(id)): no connection to its server")
+                await retryLater(id)
                 return
             }
-            let quality = download.quality.resolved(for: copy.video)
+            let quality = copy.resolved(download.quality)
+            if quality == .original {
+                await beginFile(download, copy: copy, connection: connection)
+            } else {
+                await beginSegments(download, copy: copy, connection: connection, quality: quality)
+            }
+        }
+
+        private func beginFile(_ download: Download, copy: DownloadCopy, connection: RemoteConnection) async {
+            let id = download.id
+            guard let request = copy.originalRequest(from: connection) else {
+                await retryLater(id)
+                return
+            }
             let address = connection.address.description
-            let resumeFile = await store.resumeDataURL(of: id)
+            let resumeFile = store.resumeDataURL(of: id)
             let resumeData = try? Data(contentsOf: resumeFile)
             try? FileManager.default.removeItem(at: resumeFile)
-            let resumes = quality == .original && download.copyID == copy.id && download.resumeAddress == address && resumeData != nil
+            let resumes = download.copyID == copy.id && download.resumeAddress == address && resumeData != nil
 
             let task = resumes ? session.downloadTask(withResumeData: resumeData!) : session.downloadTask(with: request.url)
-            task.taskDescription = id.uuidString
-            running[id] = Attempt(task: task, address: address)
+            task.taskDescription = TaskLabel(id: id).description
+            running[id] = Attempt(kind: .file(task), address: address)
             await store.update(id) { download in
                 download.state = .downloading
                 download.copyID = copy.id
                 download.mediaSourceID = copy.mediaSourceID
-                download.resolvedQuality = quality
+                download.resolvedQuality = .original
                 download.fileExtension = request.fileExtension
                 download.resumeAddress = nil
+                download.segmentCount = nil
+                download.segmentsDone = nil
                 if download.runtime == nil { download.runtime = copy.runtime }
                 if !resumes {
                     download.bytesWritten = 0
-                    download.expectedBytes = request.estimate ?? copy.sizeInBytes
-                    download.isEstimate = request.estimate != nil
+                    download.expectedBytes = copy.sizeInBytes
+                    download.isEstimate = false
                 }
             }
-            log("Download \(Self.label(id)) started at \(quality.rawValue)\(resumes ? ", carrying on" : ""), network \(connection.address.network)")
+            log("Download \(Self.label(id)) started at original\(resumes ? ", carrying on" : ""), network \(connection.address.network)")
             task.resume()
         }
 
         func progressed(_ id: UUID, written: Int64, expected: Int64?) async {
-            guard running[id] != nil else { return }
+            guard running[id]?.fileTask != nil else { return }
             await store.update(id, save: false) { $0.progressed(written: written, expected: expected) }
         }
 
+        /// The original's transfer ended.
         func ended(_ id: UUID, task identifier: Int, _ outcome: Outcome) async {
-            guard let attempt = running[id], attempt.task.taskIdentifier == identifier || attempt.address == nil else {
+            guard !isShutDown, let attempt = running[id], let task = attempt.fileTask,
+                  task.taskIdentifier == identifier || attempt.address == nil
+            else {
                 if case let .finished(file) = outcome { try? FileManager.default.removeItem(at: file) }
                 return
             }
@@ -348,39 +470,56 @@ extension DownloadManager {
                 log("Download \(Self.label(id)) refused by its server (HTTP \(status)); trying another copy")
                 await store.update(id) { Self.requeue(&$0) }
             case let .failed(error, resumeData):
-                if Self.isOutOfSpace(error) {
-                    await store.update(id) { $0.state = .failed("There is not enough space on this device.") }
-                    log("Download \(Self.label(id)) failed: no space left")
-                    return
-                }
-                if error.domain == NSURLErrorDomain, error.code == NSURLErrorCannotCreateFile || error.code == NSURLErrorCannotWriteToFile {
-                    await store.update(id) { $0.state = .failed("The file could not be kept on this device.") }
-                    log("Download \(Self.label(id)) failed: the file could not be written (\(error.code))")
-                    return
-                }
+                if await failForGood(id, error) { return }
                 if let resumeData { await keep(resumeData, for: id, address: attempt.address) }
-                let count = (failures[id] ?? 0) + 1
-                failures[id] = count
-                log("Download \(Self.label(id)) stopped (\(error.domain) \(error.code)), attempt \(count)")
-                // Give the server a moment; the next attempt checks the
-                // servers again and may go to another copy or address.
-                if count >= 5 {
-                    failures[id] = 0
-                    await store.update(id) { download in
-                        if download.state == .downloading { download.state = .waiting }
-                    }
-                    return
-                }
-                await store.update(id) { Self.requeue(&$0) }
-                coolingDown.insert(id)
-                try? await Task.sleep(for: retryDelay * count)
-                coolingDown.remove(id)
+                log("Download \(Self.label(id)) stopped (\(error.domain) \(error.code))")
+                await retryLater(id)
             }
+        }
+
+        /// A failure no retry mends: no space left, or a file that cannot be
+        /// written. True when the download was marked failed.
+        func failForGood(_ id: UUID, _ error: NSError) async -> Bool {
+            if Self.isOutOfSpace(error) {
+                await store.update(id) { $0.state = .failed("There is not enough space on this device.") }
+                log("Download \(Self.label(id)) failed: no space left")
+                return true
+            }
+            if error.domain == NSURLErrorDomain, error.code == NSURLErrorCannotCreateFile || error.code == NSURLErrorCannotWriteToFile {
+                await store.update(id) { $0.state = .failed("The file could not be kept on this device.") }
+                log("Download \(Self.label(id)) failed: the file could not be written (\(error.code))")
+                return true
+            }
+            return false
+        }
+
+        /// The pause before the next attempt after `count` failed ones in a
+        /// row: `retryDelay`, doubled each time, at most `maxRetryDelay`.
+        static func backoff(after count: Int, base: Duration, cap: Duration) -> Duration {
+            let doublings = min(max(count - 1, 0), 30)
+            let delay = base * Double(1 << doublings)
+            return min(delay, cap)
+        }
+
+        /// Puts a download back in the queue after a pause that grows with
+        /// each failed attempt in a row. The next attempt checks the servers
+        /// again, and may go to another address or copy; it waits only when
+        /// no server holding it is online.
+        func retryLater(_ id: UUID) async {
+            let count = (failures[id] ?? 0) + 1
+            failures[id] = count
+            let delay = Self.backoff(after: count, base: retryDelay, cap: maxRetryDelay)
+            log("Download \(Self.label(id)): attempt \(count) failed; trying again in \(delay.components.seconds) s")
+            await store.update(id) { Self.requeue(&$0) }
+            coolingDown.insert(id)
+            try? await Task.sleep(for: delay)
+            coolingDown.remove(id)
+            await pump()
         }
 
         /// Back in the queue after a failed attempt, unless the person
         /// paused it meanwhile.
-        private static func requeue(_ download: inout Download) {
+        static func requeue(_ download: inout Download) {
             if download.state == .downloading { download.state = .queued }
         }
 
@@ -389,7 +528,8 @@ extension DownloadManager {
             await store.update(id) { $0.resumeAddress = address }
         }
 
-        private func finish(_ id: UUID, file: URL) async {
+        /// Keeps a finished file as the download's own and marks it done.
+        func finish(_ id: UUID, file: URL) async {
             guard let download = await store.download(id) else {
                 try? FileManager.default.removeItem(at: file)
                 return
@@ -405,6 +545,7 @@ extension DownloadManager {
             let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
             await store.update(id) { download in
                 if let size { download.bytesWritten = size }
+                if let count = download.segmentCount { download.segmentsDone = count }
                 // Done whatever it was set to while the file came in (a pause
                 // that came too late).
                 download.state = .downloading
@@ -412,6 +553,7 @@ extension DownloadManager {
             }
             refused[id] = nil
             failures[id] = nil
+            refusals[id] = nil
             log("Download \(Self.label(id)) done")
         }
 
@@ -424,27 +566,41 @@ extension DownloadManager {
             }
             await store.update(id) { $0.pause() }
             guard let attempt = running[id], attempt.isPausing else { return }
-            let file = store.resumeDataURL(of: id)
-            let address = attempt.address
-            attempt.task.cancel { data in
-                if let data { try? data.write(to: file, options: .atomic) }
+            switch attempt.kind {
+            case let .file(task):
+                let file = store.resumeDataURL(of: id)
+                let address = attempt.address
+                task.cancel { data in
+                    if let data { try? data.write(to: file, options: .atomic) }
+                }
+                await store.update(id) { $0.resumeAddress = address }
+            case let .segments(job):
+                // What is on disk stays; it carries on from there.
+                running[id] = nil
+                await stop(job)
             }
-            await store.update(id) { $0.resumeAddress = address }
             log("Download \(Self.label(id)) paused")
         }
 
         func resume(_ id: UUID) async {
             refused[id] = nil
             failures[id] = nil
+            refusals[id] = nil
             await store.update(id) { $0.resume() }
             await pump()
         }
 
         func remove(_ id: UUID) async {
             if var attempt = running[id] {
-                attempt.isRemoving = true
-                running[id] = attempt
-                attempt.task.cancel()
+                switch attempt.kind {
+                case let .file(task):
+                    attempt.isRemoving = true
+                    running[id] = attempt
+                    task.cancel()
+                case let .segments(job):
+                    running[id] = nil
+                    await stop(job)
+                }
             }
             await store.remove(id)
             log("Download \(Self.label(id)) removed")
@@ -453,12 +609,36 @@ extension DownloadManager {
 
         func removeAll() async {
             for (id, var attempt) in running {
-                attempt.isRemoving = true
-                running[id] = attempt
-                attempt.task.cancel()
+                switch attempt.kind {
+                case let .file(task):
+                    attempt.isRemoving = true
+                    running[id] = attempt
+                    task.cancel()
+                case let .segments(job):
+                    running[id] = nil
+                    await stop(job)
+                }
             }
             await store.removeAll()
             log("Every download removed")
+        }
+
+        /// Breaks every transfer under way, as a dropped connection does.
+        func dropConnections() async {
+            for (id, attempt) in running {
+                log("Download \(Self.label(id)): dropping its connection, as asked")
+                switch attempt.kind {
+                case let .file(task):
+                    let file = store.resumeDataURL(of: id)
+                    let address = attempt.address
+                    task.cancel { data in
+                        if let data { try? data.write(to: file, options: .atomic) }
+                    }
+                    await store.update(id) { $0.resumeAddress = address }
+                case let .segments(job):
+                    for task in job.inFlight.values { task.cancel() }
+                }
+            }
         }
 
         static func label(_ id: UUID) -> String {

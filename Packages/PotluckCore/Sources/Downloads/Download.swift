@@ -80,6 +80,10 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     public var resumeAddress: String?
     /// The file's extension, once known.
     public var fileExtension: String?
+    /// For a converted download: how many segments the server's conversion
+    /// has, and how many are on the device. Nil for the original.
+    public var segmentCount: Int?
+    public var segmentsDone: Int?
     public let addedAt: Date
     public var finishedAt: Date?
 
@@ -102,6 +106,10 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     /// estimate never reaches 1 before the end.
     public var progress: Double? {
         if isDone { return 1 }
+        if let segmentCount, let segmentsDone, segmentCount > 0 {
+            // Joining the segments is the last step: never 1 before it.
+            return min(Double(segmentsDone) / Double(segmentCount), 0.99)
+        }
         guard let expectedBytes, expectedBytes > 0 else { return nil }
         let fraction = Double(bytesWritten) / Double(expectedBytes)
         return min(fraction, isEstimate ? 0.99 : 1)
@@ -127,6 +135,7 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
         case .failed:
             state = .queued
             bytesWritten = 0
+            segmentsDone = nil
         case .queued, .downloading, .done: break
         }
     }

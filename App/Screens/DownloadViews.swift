@@ -40,11 +40,11 @@ enum DownloadTarget {
         }
     }
 
-    /// "720p, about 1.2 GB": what a size gives for this title.
+    /// "720p, 3 Mbps, up to 1.2 GB": what a size gives for this title.
     func label(for quality: DownloadQuality) -> String {
         let nearest = nearest
         let name = quality == .original ? "Original" : quality.rawValue
-        let resolved = quality.resolved(for: nearest.video)
+        let resolved = quality.resolved(for: nearest.video, sizeInBytes: nearest.bytes, runtime: nearest.runtime)
         var bytes: Int64?
         if let conversion = resolved.conversion, let runtime = nearest.runtime {
             bytes = Int64(runtime * Double(conversion.bytesPerSecond))
@@ -54,6 +54,7 @@ enum DownloadTarget {
         }
         var parts = [name]
         if quality != .original, resolved == .original { parts.append("the original") }
+        if resolved != .original { parts.append(resolved.level.label) }
         if let bytes { parts.append((resolved == .original ? "" : "up to ") + bytes.formatted(.byteCount(style: .file))) }
         return parts.joined(separator: ", ")
     }

@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
+import Remotes
 import SwiftUI
 
 /// The player on a TV: the picture, driven by the remote.
@@ -117,6 +118,16 @@ struct TVPlayerScreen: View {
             if let tab { panel = tab }
         }
         .onDisappear { hideTask?.cancel() }
+        #if DEBUG
+        .onChange(of: playback.phase == .playing && playback.quality != nil) { _, ready in
+            guard ready, AppModel.opensQualityMenu, panel == nil, !hasMessage else { return }
+            panel = .quality
+            Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                focusedTab = .quality
+            }
+        }
+        #endif
     }
 
     private var isPlaying: Bool { playback.phase == .playing }
@@ -285,7 +296,7 @@ struct TVPlayerScreen: View {
         var parts = playback.isPaused
             ? ["Press to play", "Left and right: 5 minutes"]
             : ["Press to pause", "Left: back 10 seconds", "Right: forward 30 seconds"]
-        parts.append(playback.chapters.isEmpty ? "Down: subtitles, speed, sleep timer" : "Down: chapters and more")
+        parts.append(playback.chapters.isEmpty ? "Down: subtitles, quality, speed, sleep timer" : "Down: chapters and more")
         return parts.joined(separator: "  ·  ")
     }
 
@@ -335,13 +346,14 @@ struct TVPlayerScreen: View {
     // MARK: The panel
 
     enum PanelTab: Hashable {
-        case chapters, sound, subtitles, speed, sleep
+        case chapters, sound, subtitles, quality, speed, sleep
 
         var title: String {
             switch self {
             case .chapters: "Chapters"
             case .sound: "Sound"
             case .subtitles: "Subtitles"
+            case .quality: "Quality"
             case .speed: "Speed"
             case .sleep: "Sleep Timer"
             }
@@ -353,6 +365,7 @@ struct TVPlayerScreen: View {
         if !playback.chapters.isEmpty { tabs.append(.chapters) }
         if playback.audioTracks.count > 1 { tabs.append(.sound) }
         if !playback.subtitleTracks.isEmpty { tabs.append(.subtitles) }
+        if playback.quality != nil { tabs.append(.quality) }
         return tabs + [.speed, .sleep]
     }
 
@@ -379,10 +392,15 @@ struct TVPlayerScreen: View {
             VStack(alignment: .leading, spacing: 30) {
                 HStack(spacing: 20) {
                     ForEach(tabs, id: \.self) { item in
-                        Button(item.title) { panel = item }
-                            .buttonStyle(.bordered)
-                            .tint(item == tab ? .white : nil)
-                            .focused($focusedTab, equals: item)
+                        Button { panel = item } label: {
+                            // The panel's white would stay on the light pill
+                            // of the focus: dark there, as tvOS has it.
+                            Text(item.title)
+                                .foregroundStyle(focusedTab == item ? Color.black : Color.white)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(item == tab ? .white : nil)
+                        .focused($focusedTab, equals: item)
                     }
                 }
                 .focusSection()
@@ -445,6 +463,17 @@ struct TVPlayerScreen: View {
                 }
                     .id(track.id)
             }
+        case .quality:
+            ForEach(StreamLevel.allCases) { level in
+                choice(
+                    level.label, detail: level.pictureLabel ?? "The file as it is", isChosen: playback.quality == level,
+                    key: "quality/\(level.rawValue)"
+                ) {
+                    playback.setQuality(level)
+                    closePanel()
+                }
+                .id(level.rawValue)
+            }
         case .speed:
             ForEach(PlaybackSettings.rates, id: \.self) { rate in
                 choice(
@@ -504,6 +533,7 @@ struct TVPlayerScreen: View {
         case .chapters: playback.currentChapter.map { "chapters/\($0)" }
         case .sound: playback.audioTracks.first(where: \.isSelected).map { "sound/\($0.id)" }
         case .subtitles: "subtitles/" + (playback.subtitleTracks.first(where: \.isSelected).map { "\($0.id)" } ?? "off")
+        case .quality: playback.quality.map { "quality/\($0.rawValue)" }
         case .speed: "speed/\(playback.rate)"
         case .sleep:
             switch playback.sleepTimer {
@@ -520,6 +550,7 @@ struct TVPlayerScreen: View {
         case .chapters: if let current = playback.currentChapter { reader.scrollTo(current, anchor: .leading) }
         case .sound: if let id = playback.audioTracks.first(where: \.isSelected)?.id { reader.scrollTo(id, anchor: .leading) }
         case .subtitles: reader.scrollTo(playback.subtitleTracks.first(where: \.isSelected)?.id ?? -1, anchor: .leading)
+        case .quality: if let quality = playback.quality { reader.scrollTo(quality.rawValue, anchor: .leading) }
         case .speed, .sleep: break
         }
     }

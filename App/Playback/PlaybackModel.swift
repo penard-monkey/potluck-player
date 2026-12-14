@@ -75,11 +75,13 @@ final class PlaybackModel: Identifiable {
     }
 
     /// What a sitting keeps from one episode to the next: the speed, the
-    /// tracks chosen by hand and the sleep timer.
+    /// tracks and the quality chosen by hand, and the sleep timer.
     struct Carryover {
         var rate = 1.0
         var tracks = TrackOverride()
         var sleepTimer: SleepTimer?
+        /// Nil follows the setting for the network the server is reached on.
+        var quality: StreamLevel?
     }
 
     let item: Item
@@ -116,6 +118,13 @@ final class PlaybackModel: Identifiable {
     /// Set once an episode has ended and another one follows it.
     private(set) var ending: Ending?
     private(set) var output: Output = .here
+    /// The quality asked for: the person's choice in this sitting, else the
+    /// setting for the network the server is reached on. Nil when there is
+    /// no choice to make: a download, or AirPlay.
+    private(set) var quality: StreamLevel?
+    /// Said under the Quality menu when the file plays as it is although a
+    /// conversion was asked for: it is lighter than the level.
+    private(set) var qualityNote: String?
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let firstCopy: Copy?
@@ -143,6 +152,16 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     /// The tracks the person chose by hand during this sitting.
     @ObservationIgnored private var trackOverride: TrackOverride
+    /// The quality chosen by hand in this sitting, by the menu.
+    @ObservationIgnored private var chosenQuality: StreamLevel?
+    /// The server's conversion in use, to stop once it is left.
+    @ObservationIgnored private var conversion: (connection: RemoteConnection, playSessionID: String)?
+    /// The sound and subtitle streams of the copy, for a converted stream,
+    /// which carries one sound track and draws subtitles into the picture.
+    @ObservationIgnored private var sourceStreams: (copy: CopyID, streams: [SourceStream])?
+    /// The source's tracks picked by hand for a converted stream of this
+    /// copy: the sound's index, and the subtitles' (nil inside for off).
+    @ObservationIgnored private var pickedTracks: (copy: CopyID, audio: Int?, subtitle: Int??)?
     /// The downloaded file played in place of a server's copy, while it is.
     @ObservationIgnored private var localFile: URL?
     @ObservationIgnored private var isPlayingLocal = false
@@ -152,6 +171,11 @@ final class PlaybackModel: Identifiable {
         self.item = item
         rate = carryover.rate
         trackOverride = carryover.tracks
+        #if DEBUG
+        chosenQuality = carryover.quality ?? AppModel.launchQuality
+        #else
+        chosenQuality = carryover.quality
+        #endif
         switch item {
         case let .film(entry):
             title = entry.movie.title
@@ -177,10 +201,15 @@ final class PlaybackModel: Identifiable {
 
     /// What the next episode keeps from this one.
     var carryover: Carryover {
-        Carryover(rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer)
+        Carryover(
+            rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer, quality: chosenQuality
+        )
     }
 
     var isPaused: Bool { phase == .paused }
+
+    /// Whether the stream playing is the server's conversion.
+    var isConverted: Bool { conversion != nil }
 
     // MARK: Starting and stopping
 
@@ -229,12 +258,23 @@ final class PlaybackModel: Identifiable {
         player.stop()
         if phase != .ended { await session?.stopped(at: last) }
         session = nil
+        await stopConverting()
+    }
+
+    /// Tells the server to stop the conversion that was in use.
+    private func stopConverting() async {
+        guard let conversion else { return }
+        self.conversion = nil
+        try? await conversion.connection.stopConverting(playSessionID: conversion.playSessionID)
     }
 
     private func start(_ copy: Copy) async {
-        guard let connection = try? await app.store.connection(for: copy.remoteID),
-              let url = streamURL(of: copy, from: connection)
-        else {
+        guard let connection = try? await app.store.connection(for: copy.remoteID) else {
+            await copyFailed(.connectionLost, at: position)
+            return
+        }
+        let playSessionID = UUID().uuidString
+        guard let stream = await stream(of: copy, from: connection, playSessionID: playSessionID) else {
             await copyFailed(.connectionLost, at: position)
             return
         }
@@ -242,12 +282,19 @@ final class PlaybackModel: Identifiable {
         streamAddress = connection.address
         serverName = app.serverName(copy.remoteID)
         logName = app.logName(copy.remoteID)
+        conversion = stream.isConverted ? (connection, playSessionID) : nil
         let session: PlaybackSession
         switch (item, copy) {
         case let (.episode(entry, _), .episode(file)):
-            session = PlaybackSession(episode: entry.episode, copy: file, connection: connection, history: app.history)
+            session = PlaybackSession(
+                episode: entry.episode, copy: file, connection: connection, history: app.history,
+                playSessionID: playSessionID, isConverted: stream.isConverted
+            )
         case let (.film(entry), .film(file)):
-            session = PlaybackSession(movie: entry.movie, copy: file, connection: connection, history: app.history)
+            session = PlaybackSession(
+                movie: entry.movie, copy: file, connection: connection, history: app.history,
+                playSessionID: playSessionID, isConverted: stream.isConverted
+            )
         default:
             phase = .failed("This file could not be played.")
             return
@@ -255,8 +302,9 @@ final class PlaybackModel: Identifiable {
         self.session = session
         phase = .loading
         lastMovement = .now
-        Log.playback("Playing \(logItem) from \(logName) at \(position.formattedAsTime)")
-        player.play(url, from: position)
+        let how = stream.level.map { " at \($0.rawValue)" } ?? ""
+        Log.playback("Playing \(logItem) from \(logName)\(how), \(connection.address.network.phrase), at \(position.formattedAsTime)")
+        player.play(stream.url, from: position)
         let start = position
         Task { await session.started(at: start) }
     }
@@ -275,6 +323,8 @@ final class PlaybackModel: Identifiable {
         }
         self.session = session
         isPlayingLocal = true
+        quality = nil
+        qualityNote = nil
         copy = nil
         streamAddress = nil
         serverName = "your downloads"
@@ -319,6 +369,16 @@ final class PlaybackModel: Identifiable {
     }
 
     func selectSubtitles(_ id: PlayerTrack.ID?) {
+        if isConverted, let copy {
+            // The server draws them into the picture: the stream is asked
+            // for again with them.
+            let track = subtitleTracks.first { $0.id == id }
+            trackOverride.subtitle = track.map { .track(language: $0.language, isForced: $0.isForced) } ?? .off
+            pickedTracks = (copy.id, pickedTracks?.copy == copy.id ? pickedTracks?.audio : nil, .some(id))
+            Log.playback("Subtitles changed on a converted stream; asking for it again")
+            restartStream()
+            return
+        }
         player.selectSubtitleTrack(id)
         subtitleTracks = player.subtitleTracks
         // Kept for another copy and the next episode, by language.
@@ -327,6 +387,15 @@ final class PlaybackModel: Identifiable {
     }
 
     func selectAudio(_ id: PlayerTrack.ID) {
+        if isConverted, let copy {
+            // A converted stream carries one sound track: it is asked for
+            // again with this one.
+            if let language = audioTracks.first(where: { $0.id == id })?.language { trackOverride.audioLanguage = language }
+            pickedTracks = (copy.id, id, pickedTracks?.copy == copy.id ? pickedTracks?.subtitle : nil)
+            Log.playback("Sound changed on a converted stream; asking for it again")
+            restartStream()
+            return
+        }
         player.selectAudioTrack(id)
         audioTracks = player.audioTracks
         if let language = audioTracks.first(where: { $0.id == id })?.language {
@@ -338,6 +407,43 @@ final class PlaybackModel: Identifiable {
         self.rate = rate
         player.setRate(rate)
         Log.playback("Speed \(rate.formattedAsRate)")
+    }
+
+    /// Plays on at another quality from the same position. It lasts for
+    /// the rest of the sitting: the next episode, and another copy.
+    func setQuality(_ level: StreamLevel) {
+        guard quality != nil else { return }
+        chosenQuality = level
+        // The default for the network is already playing: it stays.
+        guard level != quality else { return }
+        Log.playback("Quality \(level.rawValue)")
+        restartStream()
+    }
+
+    /// Asks for the same copy again from the position reached: after a
+    /// change of quality, or of tracks on a converted stream.
+    private func restartStream() {
+        guard let copy, !isPlayingLocal, output == .here, !isChangingCopy else { return }
+        #if !os(tvOS)
+        guard !(player is AirPlayPlayer) else { return }
+        #endif
+        isChangingCopy = true
+        let reached = player.position > .zero ? player.position : position
+        position = reached
+        player.stop()
+        if let session {
+            Task { await session.stopped(at: reached) }
+        }
+        session = nil
+        let leaving = conversion
+        conversion = nil
+        if let leaving {
+            Task { try? await leaving.connection.stopConverting(playSessionID: leaving.playSessionID) }
+        }
+        Task {
+            await start(copy)
+            isChangingCopy = false
+        }
     }
 
     /// The chapter the position is in.
@@ -423,13 +529,20 @@ final class PlaybackModel: Identifiable {
     private func handle(_ event: PlayerEvent) async {
         switch event {
         case .tracksLoaded:
-            chooseTracks()
+            if isConverted {
+                // The sound and subtitles were chosen when it was asked for.
+                chapters = player.chapters
+            } else {
+                chooseTracks()
+            }
 
         case let .position(newPosition):
             if newPosition != position { lastMovement = .now }
             position = newPosition
-            if player.subtitleTracks != subtitleTracks { subtitleTracks = player.subtitleTracks }
-            if player.audioTracks != audioTracks { audioTracks = player.audioTracks }
+            if !isConverted {
+                if player.subtitleTracks != subtitleTracks { subtitleTracks = player.subtitleTracks }
+                if player.audioTracks != audioTracks { audioTracks = player.audioTracks }
+            }
             if phase == .loading {
                 phase = .playing
                 Log.playback("Picture from \(logName) at \(newPosition.formattedAsTime)")
@@ -525,6 +638,10 @@ final class PlaybackModel: Identifiable {
             Task { await session.stopped(at: position) }
         }
         session = nil
+        if let leaving = conversion {
+            conversion = nil
+            Task { try? await leaving.connection.stopConverting(playSessionID: leaving.playSessionID) }
+        }
         phase = .loading
 
         // The same server may still answer at another of its addresses
@@ -586,15 +703,89 @@ final class PlaybackModel: Identifiable {
         await start(next)
     }
 
-    /// What the player in use is given: the file as it is, or for an
-    /// AirPlay device, the server's converted version.
-    private func streamURL(of copy: Copy, from connection: RemoteConnection) -> URL? {
+    /// What the player in use is given, and how.
+    private struct Stream {
+        let url: URL
+        let isConverted: Bool
+        /// The level the stream was asked at; nil for AirPlay.
+        let level: StreamLevel?
+    }
+
+    /// The stream for the player in use: for an AirPlay device, the
+    /// server's converted version for TVs; otherwise the quality asked for
+    /// (`chosenQuality`, else the setting for the network the server is
+    /// reached on): the file as it is, or the server's conversion at that
+    /// level, with the sound and subtitles the person's languages ask for.
+    private func stream(of copy: Copy, from connection: RemoteConnection, playSessionID: String) async -> Stream? {
         #if !os(tvOS)
         if player is AirPlayPlayer {
+            quality = nil
+            qualityNote = nil
             return connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+                .map { Stream(url: $0, isConverted: false, level: nil) }
         }
         #endif
-        return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+        let wanted = chosenQuality ?? PlaybackSettings.quality(for: connection.address.network)
+        quality = wanted
+        let level = wanted.resolved(width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate)
+        guard let conversion = level.conversion else {
+            qualityNote = wanted == .original ? nil : "This file is lighter than \(wanted.label): it plays as it is."
+            if wanted == .original { restoreEngineTracks() }
+            return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+                .map { Stream(url: $0, isConverted: false, level: .original) }
+        }
+        qualityNote = nil
+        let tracks = await convertedTracks(of: copy, from: connection)
+        let url = connection.hlsStreamURL(
+            itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, conversion: conversion, playSessionID: playSessionID,
+            audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle
+        )
+        return url.map { Stream(url: $0, isConverted: true, level: level) }
+    }
+
+    /// Leaving a converted stream for the file as it is: its tracks are the
+    /// engine's again, once it lists them.
+    private func restoreEngineTracks() {
+        if sourceStreams != nil, !isConverted {
+            audioTracks = []
+            subtitleTracks = []
+        }
+    }
+
+    /// The source's sound and subtitle streams for a converted stream of a
+    /// copy, as the person's languages choose them (or as picked by hand),
+    /// and shown in the menus as its tracks. Without the server's list, the
+    /// server's own choice of sound and no subtitles.
+    private func convertedTracks(of copy: Copy, from connection: RemoteConnection) async -> (audio: Int?, subtitle: Int?) {
+        if sourceStreams?.copy != copy.id {
+            let streams = (try? await connection.sourceStreams(
+                itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, timeout: .seconds(8)
+            )) ?? []
+            sourceStreams = (copy.id, streams)
+        }
+        let streams = sourceStreams?.streams ?? []
+        func track(_ stream: SourceStream) -> PlayerTrack {
+            PlayerTrack(
+                id: stream.index, title: stream.title, languageCode: stream.language, isForced: stream.isForced,
+                isDefault: stream.isDefault, isSelected: stream.isDefault, fallbackName: stream.displayTitle ?? "Track \(stream.index)"
+            )
+        }
+        let audio = streams.filter { $0.kind == .audio }.map(track)
+        let subtitles = streams.filter { $0.kind == .subtitle }.map(track)
+        let choice = PlaybackSettings.trackPreferences.choose(audio: audio, subtitles: subtitles, keeping: trackOverride)
+        var chosenAudio = choice.audio
+        var chosenSubtitle = choice.subtitle
+        if let picked = pickedTracks, picked.copy == copy.id {
+            if let id = picked.audio { chosenAudio = id }
+            if let id = picked.subtitle { chosenSubtitle = id }
+        }
+        audioTracks = audio.map { $0.selected($0.id == chosenAudio) }
+        subtitleTracks = subtitles.map { $0.selected($0.id == chosenSubtitle) }
+        chapters = []
+        let sound = audio.first { $0.id == chosenAudio }?.language ?? "unknown"
+        let shown = subtitles.first { $0.id == chosenSubtitle }.map { $0.language ?? "unknown" }
+        Log.playback("Converted stream: \(audio.count) sound, \(subtitles.count) subtitles. Sound \(sound), subtitles \(shown ?? "off")")
+        return (chosenAudio, chosenSubtitle)
     }
 
     /// The address a remote answers at now, when it is not `address`. The
@@ -733,6 +924,24 @@ extension PlaybackModel {
             case let .episode(copy): copy.sources.first?.id
             }
         }
+
+        var video: VideoInfo? {
+            switch self {
+            case let .film(copy): copy.sources.first?.video
+            case let .episode(copy): copy.sources.first?.video
+            }
+        }
+
+        /// The file's average bitrate, in bits a second, from its size and
+        /// length.
+        var bitrate: Int? {
+            let (size, runtime): (Int64?, TimeInterval?) = switch self {
+            case let .film(copy): (copy.sources.first?.sizeInBytes, copy.runtime)
+            case let .episode(copy): (copy.sources.first?.sizeInBytes, copy.runtime)
+            }
+            guard let size, let runtime, runtime > 0, size > 0 else { return nil }
+            return Int(Double(size) * 8 / runtime)
+        }
     }
 }
 
@@ -817,6 +1026,14 @@ extension PlaybackModel {
 
         let wasPaused = isPaused
         player.stop()
+        // The device fetches its own stream: the conversion this screen
+        // played, if any, is over, and there is no quality to choose.
+        if let leaving = conversion {
+            conversion = nil
+            Task { try? await leaving.connection.stopConverting(playSessionID: leaving.playSessionID) }
+        }
+        quality = nil
+        qualityNote = nil
         adopt(sender)
         listen(to: sender)
         // This screen played on while the stream was readied.
@@ -885,12 +1102,16 @@ extension PlaybackModel {
         listen(to: local)
         // While waiting for a server, the next copy starts on this player.
         guard let copy else { return }
+        await stopConverting()
+        let playSessionID = session?.playSessionID ?? UUID().uuidString
         guard let connection = try? await app.store.connection(for: copy.remoteID),
-              let url = streamURL(of: copy, from: connection)
+              let stream = await stream(of: copy, from: connection, playSessionID: playSessionID)
         else {
             await copyFailed(.connectionLost, at: position)
             return
         }
+        let url = stream.url
+        if stream.isConverted { conversion = (connection, playSessionID) }
         Log.playback("Playing here again from \(logName) at \(position.formattedAsTime)")
         streamAddress = connection.address
         phase = .loading

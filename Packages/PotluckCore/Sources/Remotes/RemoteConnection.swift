@@ -430,6 +430,118 @@ public final class RemoteConnection: Sendable {
         return client.url(with: Request<Data>(path: "/Videos/\(itemID)/stream.\(container)", query: query), queryAPIKey: true)
     }
 
+    // MARK: Converted streams (HLS)
+
+    /// The length of a segment of a converted stream, in seconds.
+    public static let segmentLength = 6
+
+    /// The address of the server's converted version at a level, as HLS
+    /// (`master.m3u8`): H.264 and AAC in fragmented MP4 segments of
+    /// `segmentLength` seconds, within the level's bitrate and picture.
+    /// Both the width and the height are given: the server leaves out a
+    /// height alone when the picture is wider than it is tall.
+    ///
+    /// `audioStreamIndex` and `subtitleStreamIndex` are the source's
+    /// stream indexes (`SourceStream.index`); the subtitles are drawn into
+    /// the picture, since a converted stream carries none of its own.
+    /// `playSessionID` ties the conversion to the playback reports and is
+    /// what `stopConverting` stops. It carries the token, so it must not
+    /// be logged or shown.
+    public func hlsStreamURL(
+        itemID: String, mediaSourceID: String?, conversion: StreamLevel.Conversion, playSessionID: String,
+        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil
+    ) -> URL? {
+        var query: [(String, String?)] = [
+            ("MediaSourceId", mediaSourceID ?? itemID),
+            ("DeviceId", remote.deviceID),
+            ("PlaySessionId", playSessionID),
+            ("VideoCodec", "h264"),
+            ("AudioCodec", "aac"),
+            ("SegmentContainer", "mp4"),
+            ("SegmentLength", String(Self.segmentLength)),
+            ("MinSegments", "1"),
+            ("MaxStreamingBitrate", String(conversion.bitrate)),
+            ("VideoBitrate", String(conversion.videoBitrate)),
+            ("AudioBitrate", String(conversion.audioBitrate)),
+            ("TranscodingMaxAudioChannels", String(conversion.audioChannels)),
+            ("MaxWidth", String(conversion.maxWidth)),
+            ("MaxHeight", String(conversion.maxHeight)),
+            ("AllowVideoStreamCopy", "false"),
+            ("AllowAudioStreamCopy", "false"),
+            ("BreakOnNonKeyFrames", "false"),
+        ]
+        if let audioStreamIndex { query.append(("AudioStreamIndex", String(audioStreamIndex))) }
+        if let subtitleStreamIndex {
+            query.append(("SubtitleStreamIndex", String(subtitleStreamIndex)))
+            query.append(("SubtitleMethod", "Encode"))
+        }
+        return client.url(with: Request<Data>(path: "/Videos/\(itemID)/master.m3u8", query: query), queryAPIKey: true)
+    }
+
+    /// Fetches a converted stream's playlist, or anything else at an
+    /// address of this server's: the master playlist's address, or one a
+    /// playlist gave. Refuses an address on another host, so the token
+    /// in it goes nowhere else.
+    public func fetch(_ url: URL, timeout: Duration = defaultTimeout) async throws -> Data {
+        guard let base = address.url, url.host() == base.host(), url.port == base.port, url.scheme == base.scheme else {
+            throw RemoteError.invalidAddress
+        }
+        return try await Self.mappingErrors {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = timeout.seconds
+            let session = URLSession(configuration: Self.sessionConfiguration())
+            defer { session.finishTasksAndInvalidate() }
+            let (data, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200 ..< 300).contains(status) else {
+                throw status == 401 ? RemoteError.unauthorized : RemoteError.server(status: status)
+            }
+            return data
+        }
+    }
+
+    /// A converted stream's segments: the master playlist at `url` is read,
+    /// then the one variant it lists.
+    public func hlsSegments(at url: URL, timeout: Duration = defaultTimeout) async throws -> HLSMediaPlaylist {
+        let master = try await fetch(url, timeout: timeout)
+        guard let variant = HLSMediaPlaylist.variant(inMaster: String(decoding: master, as: UTF8.self), relativeTo: url) else {
+            throw RemoteError.invalidResponse("no variant in the playlist")
+        }
+        let media = try await fetch(variant, timeout: timeout)
+        guard let playlist = HLSMediaPlaylist(String(decoding: media, as: UTF8.self), relativeTo: variant) else {
+            throw RemoteError.invalidResponse("an unreadable playlist")
+        }
+        return playlist
+    }
+
+    /// Stops the server's conversion for a playback, once it ends or moves
+    /// to another level, so the server stops working on it at once.
+    public func stopConverting(playSessionID: String, timeout: Duration = .seconds(5)) async throws {
+        let request = Request<Void>(
+            path: "/Videos/ActiveEncodings", method: "DELETE",
+            query: [("DeviceId", remote.deviceID), ("PlaySessionId", playSessionID)]
+        )
+        try await send(request, timeout: timeout)
+    }
+
+    /// The sound and subtitle streams of a copy's file, as the server read
+    /// them: what a converted stream can be asked to carry.
+    public func sourceStreams(itemID: String, mediaSourceID: String?, timeout: Duration = defaultTimeout) async throws -> [SourceStream] {
+        struct Info: Decodable {
+            struct Source: Decodable {
+                let Id: String?
+                let MediaStreams: [SourceStream]?
+            }
+
+            let MediaSources: [Source]?
+        }
+        let request = Request<Data>(path: "/Items/\(itemID)/PlaybackInfo", query: [("UserId", remote.userID)])
+        let info: Info = try await decoded(for: request, timeout: timeout)
+        let sources = info.MediaSources ?? []
+        let source = sources.first { $0.Id == (mediaSourceID ?? itemID) } ?? sources.first
+        return (source?.MediaStreams ?? []).filter { $0.kind == .audio || $0.kind == .subtitle }
+    }
+
     // MARK: Errors
 
     private static func decoded<T: Decodable>(

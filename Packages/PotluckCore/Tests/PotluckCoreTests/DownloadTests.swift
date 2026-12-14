@@ -14,7 +14,7 @@ import Synchronization
 import Testing
 
 /// Copies and connections a test decides, for the downloader.
-private final class StandInSources: DownloadSources, @unchecked Sendable {
+final class StandInSources: DownloadSources, @unchecked Sendable {
     private let state = Mutex<[DownloadCopy]>([])
     private let servers: [RemoteID: StubServer]
     private let broadcast = Broadcast<Void>()
@@ -101,44 +101,49 @@ private final class StandInSources: DownloadSources, @unchecked Sendable {
 
     // MARK: Sizes and requests
 
-    @Test func aSizeNotSmallerThanTheFileIsTheOriginal() {
+    @Test func aSizeNotHeavierThanTheFileIsTheOriginal() {
         let small = VideoInfo(width: 1280, height: 534)
-        #expect(DownloadQuality.p720.resolved(for: small) == .original)
-        #expect(DownloadQuality.p1080.resolved(for: small) == .original)
-        #expect(DownloadQuality.p480.resolved(for: small) == .p480)
-        #expect(DownloadQuality.p1080.resolved(for: VideoInfo(width: 3840, height: 1602)) == .p1080)
+        // 1 GB for two hours: about 1.1 Mbps.
+        let size: Int64 = 1_000_000_000
+        #expect(DownloadQuality.p720.resolved(for: small, sizeInBytes: size, runtime: 7200) == .original)
+        #expect(DownloadQuality.p1080.resolved(for: small, sizeInBytes: size, runtime: 7200) == .original)
+        #expect(DownloadQuality.p480.resolved(for: small, sizeInBytes: size, runtime: 7200) == .p480)
+        #expect(DownloadQuality.p1080.resolved(for: VideoInfo(width: 3840, height: 1602), sizeInBytes: size, runtime: 7200) == .p1080)
         // A file the server never measured is converted.
         #expect(DownloadQuality.p720.resolved(for: nil) == .p720)
+        #expect(DownloadQuality.p720.resolved(for: small) == .p720)
         #expect(DownloadQuality.standard == .p1080)
     }
 
     @Test func theOriginalIsTheFileAsItIs() async throws {
         let sources = StandInSources([Fixtures.a: StubServer("download-original") { _, _ in .failure(.badServerResponse) }])
         let connection = try await sources.connection(for: Fixtures.a)
-        let request = try #require(copy(Fixtures.a, width: 1280, height: 720).request(at: .p720, from: connection))
+        let copy = copy(Fixtures.a, width: 1280, height: 720)
+        #expect(copy.resolved(.p720) == .original)
+        let request = try #require(copy.originalRequest(from: connection))
         #expect(request.url.path() == "/Videos/item-server-a-user/stream")
         #expect(query(request.url)["static"] == "true" || query(request.url)["Static"] == "true")
         #expect(request.fileExtension == "mkv")
-        #expect(request.estimate == nil)
     }
 
     @Test func aSmallerSizeIsConvertedByTheServer() async throws {
         let sources = StandInSources([Fixtures.a: StubServer("download-converted") { _, _ in .failure(.badServerResponse) }])
         let connection = try await sources.connection(for: Fixtures.a)
-        let request = try #require(copy(Fixtures.a, runtime: 100).request(at: .p480, from: connection, playSessionID: "s"))
-        #expect(request.url.path() == "/Videos/item-server-a-user/stream.mp4")
-        let query = query(request.url)
+        let copy = copy(Fixtures.a, runtime: 100)
+        #expect(copy.resolved(.p480) == .p480)
+        let url = try #require(copy.convertedRequest(at: .p480, from: connection, playSessionID: "s"))
+        #expect(url.path() == "/Videos/item-server-a-user/master.m3u8")
+        let query = query(url)
         #expect(query["MediaSourceId"] == "source-server-a-user")
         #expect(query["VideoCodec"] == "h264")
         #expect(query["AudioCodec"] == "aac")
         #expect(query["MaxHeight"] == "480")
         #expect(query["MaxWidth"] == "854")
-        #expect(query["VideoBitrate"] == "1500000")
+        #expect(query["MaxStreamingBitrate"] == "1500000")
         #expect(query["DeviceId"] == "device-1")
         #expect(query["PlaySessionId"] == "s")
-        #expect(request.fileExtension == "mp4")
         // At most the bitrate for the length, and never more than the file.
-        #expect(request.estimate == min(Int64(100 * (1_500_000 + 128_000) / 8), Int64(Self.fileBytes.count)))
+        #expect(copy.estimate(at: .p480) == min(Int64(100 * 1_500_000 / 8), Int64(Self.fileBytes.count)))
     }
 
     @Test func extensionsComeFromTheContainer() {

@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
+import AVFoundation
 import CatalogCache
 import Downloads
 import Foundation
@@ -11,6 +12,7 @@ import HealthChecks
 import JellyfinAPI
 import Merging
 import Remotes
+import Synchronization
 import Testing
 import WatchHistory
 
@@ -755,8 +757,72 @@ extension DevServerTests {
         #expect(String(decoding: head.dropFirst(4).prefix(4), as: UTF8.self) == "ftyp")
         let convertedSize = try secondFile.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         #expect(Int64(convertedSize) < (chapters.movie.copies.first?.sources.first?.sizeInBytes ?? 0) / 2)
+        // Made from HLS segments, joined into one file that plays: as long
+        // as the film, with a picture within the size asked for.
+        #expect(second.segmentCount == 31)
+        try await expectPlayable(secondFile, length: 180.7, maxHeight: 480)
 
         await manager.removeAll()
         await core.cleanUp()
+    }
+
+    /// A converted download from server a while the server goes away for
+    /// a few seconds and comes back: it carries on from the segments it
+    /// has, and the file plays to the film's length.
+    @Test func aConvertedDownloadSurvivesTheServerGoingAway() async throws {
+        let core = try await Core()
+        await core.load()
+        let lines = Mutex<[String]>([])
+        let store = DownloadStore(dataDirectory: core.directory)
+        let manager = DownloadManager(
+            store: store, sources: LibrarySources(library: core.library, store: core.store, health: core.health),
+            configuration: .ephemeral, retryDelay: .milliseconds(500), maxRetryDelay: .seconds(4),
+            recheckInterval: .seconds(3), log: { line in lines.withLock { $0.append(line) } }
+        )
+        await manager.start()
+        let steel = try await core.entry("Tears of Steel")
+        let download = await manager.download(.film(steel.id), title: steel.movie.title, quality: .p480)
+
+        for _ in 0 ..< 240 where (await store.download(download.id)?.segmentsDone ?? 0) < 15 {
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let before = try #require(await store.download(download.id))
+        #expect(before.state == .downloading)
+        #expect(before.resolvedQuality == .p480)
+        try DevServers.run("offline", "a")
+        try await Task.sleep(for: .seconds(6))
+        try DevServers.run("online", "a")
+
+        for _ in 0 ..< 600 {
+            let state = await store.download(download.id)?.state
+            if state == .done || { if case .failed = state { true } else { false } }() { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        let done = try #require(await store.download(download.id))
+        #expect(done.state == .done)
+        let file = try #require(await store.file(for: [steel.id]))
+        if let keep = ProcessInfo.processInfo.environment["POTLUCK_KEEP_DOWNLOAD"] {
+            try? FileManager.default.copyItem(at: file, to: URL(fileURLWithPath: keep))
+        }
+        try await expectPlayable(file, length: 734.2, maxHeight: 480)
+        let log = lines.withLock { $0 }
+        #expect(log.contains { $0.contains("carrying on with") })
+        #expect(log.contains { $0.contains("B/s") })
+        #expect(!log.contains { $0.contains("127.0.0.1") || $0.contains("Tears") || $0.contains("ApiKey") })
+
+        await manager.removeAll()
+        await core.cleanUp()
+    }
+
+    /// AVFoundation opens the file and finds it as long as `length`, with a
+    /// picture no taller than `maxHeight`.
+    private func expectPlayable(_ file: URL, length: TimeInterval, maxHeight: Int) async throws {
+        let asset = AVURLAsset(url: file)
+        #expect(try await asset.load(.isPlayable))
+        let duration = try await asset.load(.duration).seconds
+        #expect(abs(duration - length) < 1.5, "duration \(duration)")
+        let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let size = try await video.load(.naturalSize)
+        #expect(Int(size.height) <= maxHeight)
     }
 }

@@ -6,6 +6,7 @@
 
 import Foundation
 import PlayerKit
+import Remotes
 
 /// The person's languages for sound and subtitles, and when subtitles show.
 /// Kept on this device (`UserDefaults`), and applied by `PlaybackModel` when
@@ -51,6 +52,31 @@ enum PlaybackSettings {
         }
     }
 
+    // MARK: Quality
+
+    /// The quality a film or an episode starts at, by the kind of network
+    /// its server is reached on: at home the file as it is, away a
+    /// conversion that fits a phone's connection. The person can change it
+    /// while watching, for the rest of the sitting.
+    static let qualityAtHomeKey = "qualityAtHome"
+    static let qualityAwayKey = "qualityAway"
+    static let defaultQualityAtHome = StreamLevel.original
+    static let defaultQualityAway = StreamLevel.mbps6
+
+    static func quality(for network: RemoteAddress.Network) -> StreamLevel {
+        let defaults = UserDefaults.standard
+        switch network {
+        case .local:
+            return quality(stored: defaults.string(forKey: qualityAtHomeKey) ?? "", default: defaultQualityAtHome)
+        case .tailscale, .other:
+            return quality(stored: defaults.string(forKey: qualityAwayKey) ?? "", default: defaultQualityAway)
+        }
+    }
+
+    static func quality(stored: String, default level: StreamLevel) -> StreamLevel {
+        StreamLevel(name: stored) ?? level
+    }
+
     // MARK: In the player
 
     /// The speeds offered in the player.
@@ -58,6 +84,13 @@ enum PlaybackSettings {
 
     /// The sleep timer's choices, in minutes.
     static let sleepMinutes = [15, 30, 45, 60]
+}
+
+extension StreamLevel {
+    /// What the Quality menu and the setting show: "6 Mbps", "Original".
+    var title: String {
+        pictureLabel.map { "\(label) (\($0))" } ?? label
+    }
 }
 
 extension TrackPreferences.Subtitles {

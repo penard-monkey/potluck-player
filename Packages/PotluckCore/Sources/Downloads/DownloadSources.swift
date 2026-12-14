@@ -18,6 +18,9 @@ public struct DownloadCopy: Sendable, Equatable {
     public let sizeInBytes: Int64?
     public let container: String?
     public let runtime: TimeInterval?
+    /// False while its server is reconnecting (`RemoteHealth.reconnecting`):
+    /// still a copy to try, after those whose server answers.
+    public var isAnswering = true
 
     public init(id: CopyID, mediaSourceID: String?, video: VideoInfo?, sizeInBytes: Int64?, container: String?, runtime: TimeInterval?) {
         self.id = id
@@ -38,39 +41,35 @@ public struct DownloadCopy: Sendable, Equatable {
         self.init(id: copy.id, mediaSourceID: source?.id, video: source?.video, sizeInBytes: source?.sizeInBytes, container: source?.container, runtime: copy.runtime)
     }
 
-    /// What a download of this copy at `quality` fetches, from `connection`
-    /// (which must be to the copy's remote): the address, which carries the
-    /// token and must not be logged, the file's extension, and when the
-    /// server will not say, an estimate of its size.
-    public func request(at quality: DownloadQuality, from connection: RemoteConnection, playSessionID: String = UUID().uuidString)
-        -> (url: URL, fileExtension: String, estimate: Int64?)?
-    {
-        let itemID = id.itemID
-        let sourceID = mediaSourceID ?? itemID
-        guard let conversion = quality.resolved(for: video).conversion else {
-            guard let url = connection.directStreamURL(itemID: itemID, mediaSourceID: sourceID) else { return nil }
-            return (url, Self.fileExtension(of: container), nil)
-        }
-        let query: [(String, String?)] = [
-            ("MediaSourceId", sourceID),
-            ("PlaySessionId", playSessionID),
-            ("Static", "false"),
-            ("VideoCodec", "h264"),
-            ("AudioCodec", "aac"),
-            ("MaxWidth", String(conversion.maxWidth)),
-            ("MaxHeight", String(conversion.maxHeight)),
-            ("VideoBitrate", String(conversion.videoBitrate)),
-            ("AudioBitrate", String(conversion.audioBitrate)),
-            ("MaxAudioChannels", String(conversion.audioChannels)),
-            ("AllowVideoStreamCopy", "true"),
-            ("AllowAudioStreamCopy", "true"),
-        ]
-        let container = DownloadQuality.Conversion.container
-        guard let url = connection.convertedStreamURL(itemID: itemID, container: container, query: query) else { return nil }
-        // The most it can be; the file is never larger than the original.
-        var estimate = runtime.map { Int64($0 * Double(conversion.bytesPerSecond)) }
-        if let estimate0 = estimate, let sizeInBytes { estimate = min(estimate0, sizeInBytes) }
-        return (url, container, estimate)
+    /// The size a download of this copy at `quality` is made at: the
+    /// original when the file is no heavier than the size asked for.
+    public func resolved(_ quality: DownloadQuality) -> DownloadQuality {
+        quality.resolved(for: video, sizeInBytes: sizeInBytes, runtime: runtime)
+    }
+
+    /// The address of the file as it is, from `connection` (which must be
+    /// to the copy's remote), and its extension. The address carries the
+    /// token and must not be logged.
+    public func originalRequest(from connection: RemoteConnection) -> (url: URL, fileExtension: String)? {
+        guard let url = connection.directStreamURL(itemID: id.itemID, mediaSourceID: mediaSourceID ?? id.itemID) else { return nil }
+        return (url, Self.fileExtension(of: container))
+    }
+
+    /// The address of the server's conversion of this copy at a size, as
+    /// HLS. It carries the token and must not be logged.
+    public func convertedRequest(at quality: DownloadQuality, from connection: RemoteConnection, playSessionID: String) -> URL? {
+        guard let conversion = quality.conversion else { return nil }
+        return connection.hlsStreamURL(
+            itemID: id.itemID, mediaSourceID: mediaSourceID ?? id.itemID, conversion: conversion, playSessionID: playSessionID
+        )
+    }
+
+    /// The most a conversion at `quality` can weigh: the bitrate for the
+    /// length, and never more than the file.
+    public func estimate(at quality: DownloadQuality) -> Int64? {
+        guard let conversion = quality.conversion, let runtime else { return sizeInBytes }
+        let estimate = Int64(runtime * Double(conversion.bytesPerSecond))
+        return sizeInBytes.map { min($0, estimate) } ?? estimate
     }
 
     /// The extension a file keeps, from the server's container. The server
@@ -112,11 +111,23 @@ public struct LibrarySources: DownloadSources {
         case let .film(id):
             guard let movie = await library.entry(for: id)?.movie else { return [] }
             let snapshot = await health.check(Array(movie.remoteIDs))
-            return CopyChooser.ranked(movie.copies, health: snapshot).map(DownloadCopy.init)
+            return Self.copies(CopyChooser.ranked(movie.copies, health: snapshot), DownloadCopy.init, health: snapshot)
         case let .episode(id, show):
             guard let episode = await library.show(for: show)?.show.episode(for: id) else { return [] }
             let snapshot = await health.check(Array(episode.remoteIDs))
-            return CopyChooser.ranked(episode.copies, health: snapshot).map(DownloadCopy.init)
+            return Self.copies(CopyChooser.ranked(episode.copies, health: snapshot), DownloadCopy.init, health: snapshot)
+        }
+    }
+
+    /// The copies in the chooser's order (answering servers first, then
+    /// those reconnecting), each saying whether its server answers.
+    static func copies<Copy: CatalogCopy>(
+        _ ranked: [Copy], _ make: (Copy) -> DownloadCopy, health: HealthSnapshot
+    ) -> [DownloadCopy] {
+        ranked.map { copy in
+            var download = make(copy)
+            if case .reconnecting = health[copy.remoteID] { download.isAnswering = false }
+            return download
         }
     }
 

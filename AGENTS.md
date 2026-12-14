@@ -273,6 +273,16 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   set the speed, the sleep timer and a chapter once playback starts. The
   languages setting goes in as launch arguments: `-preferredLanguages es,en
   -subtitleMode always` (`off`, `forcedOnly`, `foreignAudio`, `always`).
+- `POTLUCK_QUALITY=3mbps` (`original`, `20mbps`, `10mbps`, `6mbps`,
+  `3mbps`, `1.5mbps`, `720kbps`) plays at that quality whatever the
+  network, as if chosen in the player. The setting per network goes in as
+  launch arguments: `-qualityAtHome 3mbps -qualityAway 720kbps`.
+  `POTLUCK_QUALITY_AT=15:original` changes it 15 seconds after playback
+  starts, as the menu would.
+  `POTLUCK_QUALITY_MENU=1` shows the Quality choices once a stream plays,
+  for pictures: a SwiftUI menu cannot be opened from code, so on the Mac,
+  iPad and iPhone they come in a popover beside the Quality button, with
+  the menu's own items; on the TV it is the panel's Quality tab.
 - `POTLUCK_REMOTES` also takes addresses with a scheme or a path: an entry
   that starts with `http://` or `https://` is `<address>|name|password`
   (`https://demo.example/jellyfin|review|pw`), the old
@@ -701,10 +711,10 @@ the Apple TV, where typing a password with the remote is slow.
   is what does it. Never approve codes on the virtual machine's or a real
   server.
 
-## Chapters, speed, sleep timer and languages
+## Chapters, speed, quality, sleep timer and languages
 
 The player has the stream's chapters, its sound and subtitle tracks, the
-speed and a sleep timer, on every platform: menus in the top bar on the
+quality, the speed and a sleep timer, on every platform: menus in the top bar on the
 Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
 
 - **Through the `Player` protocol only**: `audioTracks`, `chapters`,
@@ -740,6 +750,39 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
 - The dev film "Potluck Awkward - Languages and Chapters" (server a) has
   three sound tracks, full and forced subtitles and six chapters, each
   caption naming its track and its time.
+
+### Quality
+
+- **Levels** (`StreamLevel`, in `Remotes`): Original, the file as it is
+  (what the player always did), then the server's conversion at 20, 10
+  and 6 Mbps (1080p), 3 Mbps (720p), 1.5 Mbps (480p) and 720 kbps (360p).
+  A level the file is already lighter than plays the file as it is
+  (`StreamLevel.resolved`), and the menu says so.
+- **A conversion is Jellyfin's HLS** (`RemoteConnection.hlsStreamURL`:
+  `/Videos/<id>/master.m3u8`, H.264 and AAC in fragmented MP4 segments of
+  six seconds, both `MaxWidth` and `MaxHeight`, since a wide film ignores
+  `MaxHeight` alone). mpv and VLC both play it and seek in it
+  (`ConvertedStreamTests` in PlayerKit, with `POTLUCK_DEV_SERVERS=1`).
+- **The setting is per kind of network**, in the servers screen beside the
+  languages (`PlaybackSettings.quality(for:)`, from `RemoteAddress.network`
+  of the address in use): at home Original, away (Tailscale or the
+  internet) 6 Mbps, until changed.
+- **Chosen in the player, it lasts the sitting** (`Carryover.quality`):
+  the next episode and another copy after a server stops. A change plays
+  on from the same place.
+- **A converted stream carries one sound track and draws subtitles into
+  the picture.** The menus then list the file's own streams (from
+  `/Items/<id>/PlaybackInfo`, `SourceStream`), chosen by
+  `TrackPreferences` as for the file, and picking another asks for the
+  stream again from the same place. It has no chapters.
+- **The server is told**: `PlaybackSession` reports with the stream's
+  `PlaySessionId` and the transcode play method, and the app stops the
+  conversion (`DELETE /Videos/ActiveEncodings`, `stopConverting`) when
+  playback ends, the level or copy changes, or AirPlay takes over.
+- **No Quality menu** for a download (the file on the device) or while
+  sending to AirPlay (the device fetches its own converted stream).
+- The log says the level and the network kind, never the playlist's or a
+  segment's address.
 
 ## Plain http
 
@@ -1024,17 +1067,31 @@ server.
   online; started again by itself), done, failed.
 - **Original is the file as it is** (`/Videos/<id>/stream?static=true`),
   with ranges, so a paused or dropped download carries on from where it
-  was when the same copy is back at the same address. **A smaller size is
-  converted by the server while it is fetched**
-  (`/Videos/<id>/stream.mp4`, H.264 and AAC, fragmented MP4: a Matroska made
-  this way has no length and cannot be seeked). It keeps one sound track and
-  no subtitles, has no ranges, so a drop starts it again, and its size is
-  only an estimate until it ends. A size not smaller than the file
+  was when the same copy is back at the same address.
+- **A smaller size is the player's HLS conversion, fetched segment by
+  segment** (`SegmentDownloads.swift`): 480p is 1.5 Mbps, 720p 3 Mbps,
+  1080p 6 Mbps (`DownloadQuality.level`). Up to three segments are on
+  their way at once; each is kept in `<id>.parts/` as it arrives, with
+  `parts.json` saying which copy, size and segment lengths they belong
+  to. A drop, a relaunch or another server carries on from the segments
+  already there: another copy whose conversion starts with the same bytes
+  (the same file on another server) keeps them, any other starts again.
+  It keeps one sound track and no subtitles, and its size is an estimate
+  until it ends. A size not smaller than the file
   (`DownloadQuality.resolved`) downloads the original.
-- **When a copy fails** the next attempt checks the servers again and goes
-  to another address or copy; a server that answers with an error status
-  is left for the rest of that download. After five failed attempts in a
-  row it waits for a server to come back.
+- **Joined into one MP4 at the end**, not kept as a playlist: one file
+  like any other download, which both engines and AVFoundation play.
+  Stream copy is off so that every job of the server cuts the segments
+  alike, and the join numbers the fragments again in order: a conversion
+  started again partway numbers them from 1, and AVFoundation stopped at
+  that point.
+- **It never gives up while a server holding it answers.** After a failed
+  attempt it tries again after 1 s, doubling to at most 60 s
+  (`DownloadManager.backoff`), checking the servers again each time and
+  going to another address or copy; a server that refuses (an error
+  status) three times running is left for the rest of that download. It
+  waits only when no server holding it is online, and fails for good only
+  when the device is out of space or cannot write.
 - **On the device only**: the files and the list (`downloads.json`) are in
   the data folder's `Downloads` folder, left out of backups. Files are named
   by the download's ID, never the title. A finished download whose file is
@@ -1054,11 +1111,24 @@ server.
   `PlaybackSession` that has no connection: history is kept as usual and
   no server is told. If the file does not play, a server's copy takes over.
   AirPlay is not offered from a download.
+- **On the iPhone and iPad, segments go through the background session
+  too.** Those on their way finish while the app is suspended, and when
+  the system wakes the app for them the next ones are asked for before it
+  is told the app is done (`urlSessionDidFinishEvents`). Segments left
+  from an earlier launch are cancelled at the next one and asked for again
+  (at most three); those already on the device are kept. Tried in the
+  iPad simulator with the app in front only: the wake-up path is untried
+  on a device.
 - **The log** names a download by the start of its own ID and the network
-  kind, never a title, a file or the address (which carries the token).
+  kind, never a title, a file or the address (which carries the token). It
+  says how many segments it carries on with and the throughput in bytes a
+  second, every 30 seconds and on average at the end, never a playlist's
+  or a segment's address.
 - `POTLUCK_DOWNLOAD='Tears of Steel@480p'` downloads at launch in a debug
   build (with `POTLUCK_EPISODE` for a show), and `POTLUCK_TAB=downloads`
-  shows the list. The dev films are the ones to download: never download
+  shows the list. `POTLUCK_DOWNLOAD_BLIP=20` drops every download's
+  connection 20 seconds after launch, as a network blip would (`=20,45`
+  for several). The dev films are the ones to download: never download
   from the servers on the virtual machine, whose library is the person's.
 
 ## Dev servers
