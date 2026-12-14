@@ -70,6 +70,9 @@ extension RemoteHealth {
             "Checking…"
         case let .online(responseTime):
             "Online · \(max(1, Int((responseTime.inSeconds * 1000).rounded()))) ms"
+        case .reconnecting:
+            // A blip, most often: its titles still play. Kept quiet.
+            "Reconnecting…"
         case let .offline(lastSeen):
             lastSeen.map { "Offline · last seen \($0.formattedAsAgo)" } ?? "Offline · never reached"
         case .needsSignIn:
@@ -81,6 +84,7 @@ extension RemoteHealth {
         switch self {
         case .unknown: .gray
         case .online: .green
+        case .reconnecting: .yellow
         case .offline: .red
         case .needsSignIn: .orange
         }

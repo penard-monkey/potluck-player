@@ -604,7 +604,8 @@ ID and the account's (`RemoteID`), never an address.
   address cannot be removed.
 - **The local network wins.** `HealthMonitor` checks the address in use; when
   it stops answering, every address is tried before the remote counts as
-  offline. Every address is also tried each minute
+  not answering (reconnecting, then offline: see "Offline after a grace
+  window"). Every address is also tried each minute
   (`addressRecheckInterval`), and at once on `recheckAddresses()`, which the
   app calls when the network changes (`NetworkChanges`, `NWPathMonitor`) and
   when it comes to the front. Of the addresses that answer, one on the local
@@ -635,6 +636,41 @@ ID and the account's (`RemoteID`), never an address.
   nothing else is left.
 - The log names the kind of network a server is reached on, never the
   address it switched to.
+
+## Offline after a grace window
+
+A server that stops answering is not offline at once: networks blip, above
+all on an iPad away from home over Tailscale.
+
+- **`HealthMonitor` checks every 5 s; a remote that answered and then does
+  not is `.reconnecting(since:lastResponseTime:)`** for
+  `Settings.offlineAfter` (45 s), checked every 2 s
+  (`reconnectingInterval`), every address tried as usual, local first. Only
+  when it has not answered for the whole window is it `.offline`. An answer
+  ends the window at once, with no step through offline. `recheckAddresses()`
+  (the app coming to the front, the network changing) starts the window the
+  same way. Tests set the clock (`now:`), never sleep through a window.
+- **No window without an answer first.** A remote that has not answered since
+  launch (`.unknown`), or needs sign-in, goes straight to offline, so startup
+  is what it was. There is no shortcut for a refused connection either: a
+  server restarting or waking refuses for a moment too.
+- **`isOnline` means answering at the last check; `isAvailable` also counts
+  reconnecting.** A reconnecting remote's titles stay playable
+  (`nearestCopy`, `isPlayable`), it stays a download source
+  (`CopyChooser.ranked`, after every online remote), and Continue Watching
+  keeps it. The catalog is not fetched from it, posters are not asked of it,
+  and its blip does not make the catalog fetch again.
+- **Failover does not wait for the window, and never goes to a reconnecting
+  remote.** `MergedLibrary.nextCopy` asks `CopyChooser` with
+  `answeringOnly`: after a copy fails, playback carries on from another
+  address, then another copy on a server answering now, or waits for one. The
+  stall check and "another address" use `isOnline` too.
+- **On screen** it is "Reconnecting…" with a yellow dot: the servers screen,
+  the banner on Home (and the TV's), a title's server line. The servers
+  toolbar button and the TV's Servers tab stay quiet. A switch over
+  `RemoteHealth` must handle `.reconnecting`.
+- **The log** says a server stopped answering and is reconnecting, answers
+  again, or went offline after the window, with the kind of network only.
 
 ## Quick Connect
 

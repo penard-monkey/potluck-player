@@ -67,8 +67,13 @@ private struct Core {
     let a: Remote
     let b: Remote
 
+    /// The grace window before a server counts as offline, short for tests.
+    static let offlineAfter: Duration = .seconds(6)
+
     init() async throws {
-        health = HealthMonitor(store: store, settings: .init(interval: .seconds(1), timeout: .seconds(2)))
+        health = HealthMonitor(
+            store: store, settings: .init(interval: .seconds(1), timeout: .seconds(2), offlineAfter: Self.offlineAfter)
+        )
         cache = CatalogCache(directory: directory)
         refresher = CatalogRefresher(store: store, health: health, cache: cache)
         library = MergedLibrary(store: store, health: health, cache: cache)
@@ -402,11 +407,11 @@ struct DevServerTests {
 
     // MARK: Offline and back
 
-    @Test func aServerThatRefusesConnectionsIsOfflineUntilItComesBack() async throws {
+    @Test func aServerThatRefusesConnectionsIsReconnectingThenOfflineUntilItComesBack() async throws {
         try await offlineAndBack(hang: false)
     }
 
-    @Test func aServerThatHangsIsOfflineUntilItComesBack() async throws {
+    @Test func aServerThatHangsIsReconnectingThenOfflineUntilItComesBack() async throws {
         try await offlineAndBack(hang: true)
     }
 
@@ -427,12 +432,29 @@ struct DevServerTests {
             let snapshot = await core.health.checkAll()
             #expect(clock.now - started < .seconds(4))
 
-            guard case let .offline(lastSeen) = snapshot[core.a.id] else {
-                throw DevServers.Failure(message: "server a should be offline, is \(String(describing: snapshot[core.a.id]))")
+            // Inside the grace window: reconnecting, its titles still play,
+            // but playback never carries on to it.
+            guard case .reconnecting = snapshot[core.a.id] else {
+                throw DevServers.Failure(message: "server a should be reconnecting, is \(String(describing: snapshot[core.a.id]))")
             }
+            #expect(snapshot[core.b.id]?.isOnline == true)
+            let steelInWindow = try await core.entry("Tears of Steel")
+            #expect(steelInWindow.isPlayable)
+            #expect(steelInWindow.nearestCopy?.remoteID == core.a.id)
+            #expect(await core.library.nextCopy(
+                for: steelInWindow.movie.id, afterFailureOf: [steelInWindow.movie.copies[0].id]
+            ) == nil)
+            #expect(await core.library.nextCopy(for: steelInWindow.movie.id, afterFailureOf: []) == nil)
+
+            // Past the window: offline.
+            let state = await core.waitUntil(core.a, within: 20) { if case .offline = $0 { true } else { false } }
+            guard case let .offline(lastSeen) = state else {
+                throw DevServers.Failure(message: "server a should be offline, is \(state)")
+            }
+            #expect(clock.now - started >= Core.offlineAfter)
             #expect(try #require(lastSeen) <= Date())
             #expect(try #require(lastSeen) >= before.addingTimeInterval(-60))
-            #expect(snapshot[core.b.id]?.isOnline == true)
+            #expect(await core.health.health(of: core.b.id).isOnline)
 
             // The saved catalog is still served: every film is still listed.
             #expect(await core.library.entries().map(\.id) == listed)

@@ -56,7 +56,8 @@ struct TVHomeScreen: View {
         app.remotes.contains {
             switch app.health(of: $0.id) {
             case .offline, .needsSignIn: true
-            case .online, .unknown: false
+            // Reconnecting is kept quiet: its titles still play.
+            case .online, .unknown, .reconnecting: false
             }
         }
     }
@@ -79,7 +80,7 @@ struct TVLibraryScreen: View {
     private var troubled: [Remote] {
         app.remotes.filter {
             switch app.health(of: $0.id) {
-            case .offline, .needsSignIn: true
+            case .offline, .needsSignIn, .reconnecting: true
             case .online, .unknown: false
             }
         }
@@ -220,7 +221,7 @@ private struct TVFavouritesRow: View {
     }
 }
 
-/// Says which servers are away, above the grid.
+/// Says which servers are away or reconnecting, above the grid.
 private struct TVServerTrouble: View {
     @Environment(AppModel.self) private var app
     let remotes: [Remote]

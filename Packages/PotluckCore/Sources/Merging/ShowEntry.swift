@@ -24,9 +24,10 @@ public struct EpisodeEntry: Identifiable, Sendable, Equatable {
 
     public var id: MovieID { episode.id }
 
-    /// The file to play, or nil when no remote holding the episode is online.
+    /// The file to play, or nil when no remote holding the episode is online
+    /// or reconnecting.
     public var nearestCopy: EpisodeCopy? {
-        copies.first { $0.health.isOnline }?.copy
+        copies.first { $0.health.isAvailable }?.copy
     }
 
     /// True when the episode is downloaded to this device.
