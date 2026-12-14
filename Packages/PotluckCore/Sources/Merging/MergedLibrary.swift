@@ -24,9 +24,10 @@ public struct LibraryEntry: Identifiable, Sendable, Equatable {
 
     public var id: MovieID { movie.id }
 
-    /// The copy to play, or nil when no remote holding the film is online.
+    /// The copy to play, or nil when no remote holding the film is online
+    /// or reconnecting.
     public var nearestCopy: MovieCopy? {
-        copies.first { $0.health.isOnline }?.copy
+        copies.first { $0.health.isAvailable }?.copy
     }
 
     /// True when the film is downloaded to this device, which plays it
@@ -173,11 +174,13 @@ public actor MergedLibrary {
     ///
     /// `failed` holds every copy that has failed so far in this playback.
     /// The remotes holding the film are checked again first, so the choice
-    /// is made on fresh information. Nil means no other copy is online.
+    /// is made on fresh information. Only a remote answering now is taken:
+    /// one reconnecting, often the one that just failed, is not. Nil means no
+    /// other copy is online.
     public func nextCopy(for id: MovieID, afterFailureOf failed: Set<CopyID>) async -> MovieCopy? {
         guard let movie = await entry(for: id)?.movie else { return nil }
         let snapshot = await health.check(Array(movie.remoteIDs))
-        return CopyChooser.nearest(of: movie.copies, health: snapshot, excluding: failed)
+        return CopyChooser.nearest(of: movie.copies, health: snapshot, excluding: failed, answeringOnly: true)
     }
 
     /// The copy to carry on with when playback of an episode fails, chosen
@@ -191,6 +194,6 @@ public actor MergedLibrary {
     ) async -> EpisodeCopy? {
         guard let episode = await self.show(for: show)?.show.episode(for: episode) else { return nil }
         let snapshot = await health.check(Array(episode.remoteIDs))
-        return CopyChooser.nearest(of: episode.copies, health: snapshot, excluding: failed)
+        return CopyChooser.nearest(of: episode.copies, health: snapshot, excluding: failed, answeringOnly: true)
     }
 }

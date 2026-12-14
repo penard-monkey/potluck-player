@@ -114,6 +114,8 @@ func describe(_ state: RemoteHealth) -> String {
         "not checked yet"
     case .online:
         "online"
+    case let .reconnecting(since, _):
+        "reconnecting since " + since.formatted(clockFormat)
     case let .offline(lastSeen):
         "OFFLINE, last seen " + (lastSeen?.formatted(clockFormat) ?? "never")
     case .needsSignIn:
@@ -134,7 +136,7 @@ func render(_ entry: ShowEntry) -> [String] {
             // A server with two files of one episode holds it once.
             var seen: Set<RemoteID> = []
             for status in episode.copies where seen.insert(status.copy.remoteID).inserted {
-                held[status.copy.remoteID, default: (0, status.health.isOnline)].count += 1
+                held[status.copy.remoteID, default: (0, status.health.isAvailable)].count += 1
             }
         }
         let servers = held.sorted { $0.key < $1.key }
@@ -168,7 +170,7 @@ func render(_ entries: [LibraryEntry], _ shows: [ShowEntry], _ snapshot: HealthS
     }
     for entry in entries {
         let title = entry.movie.title + (entry.movie.year.map { " (\($0))" } ?? "")
-        let where_ = entry.copies.map { name($0.copy.remoteID) + ($0.health.isOnline ? "" : " (off)") }.joined(separator: ", ")
+        let where_ = entry.copies.map { name($0.copy.remoteID) + ($0.health.isAvailable ? "" : " (off)") }.joined(separator: ", ")
         let status = entry.nearestCopy.map { "plays from \(name($0.remoteID))" }
             ?? "UNAVAILABLE, last seen " + (entry.lastSeen?.formatted(clockFormat) ?? "never")
         let id = entry.movie.id.isShared ? entry.movie.id.rawValue : "no IDs"

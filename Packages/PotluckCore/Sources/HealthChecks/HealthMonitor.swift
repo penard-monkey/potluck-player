@@ -11,9 +11,18 @@ import Remotes
 ///
 /// A check is one small request that needs a valid token. An answer means
 /// online, a refused token means needs sign-in, and anything else (refused
-/// connection, no answer within the timeout, a server error) means offline.
+/// connection, no answer within the timeout, a server error) means no answer.
 /// Remotes are checked side by side, so one that hangs does not hold up the
 /// others.
+///
+/// A remote that answered and then stops answering is not offline at once:
+/// networks blip, more so away from home. It is reconnecting for a grace
+/// window (`Settings.offlineAfter`), checked more often
+/// (`Settings.reconnectingInterval`), and counts as offline only when it has
+/// not answered for the whole window. An answer at any point ends the
+/// window. A remote that has not answered since launch has no window: it is
+/// offline at its first check, as before. There is no shortcut for a refused
+/// connection: a server restarting or waking refuses for a moment too.
 ///
 /// A remote with several addresses is checked at the one in use. When that
 /// one stops answering, every address is tried before the remote counts as
@@ -34,17 +43,28 @@ public actor HealthMonitor {
         /// How often every address of a remote with several is tried, while
         /// the one in use keeps answering.
         public var addressRecheckInterval: Duration
+        /// How long a remote that answered before has to go without
+        /// answering before it counts as offline. Until then it is
+        /// reconnecting, and its titles stay playable.
+        public var offlineAfter: Duration
+        /// The pause between two rounds of checks while a remote is
+        /// reconnecting.
+        public var reconnectingInterval: Duration
 
         public init(
             interval: Duration = .seconds(5),
             timeout: Duration = .seconds(3),
             sampleCount: Int = 5,
-            addressRecheckInterval: Duration = .seconds(60)
+            addressRecheckInterval: Duration = .seconds(60),
+            offlineAfter: Duration = .seconds(45),
+            reconnectingInterval: Duration = .seconds(2)
         ) {
             self.interval = interval
             self.timeout = timeout
             self.sampleCount = max(1, sampleCount)
             self.addressRecheckInterval = addressRecheckInterval
+            self.offlineAfter = offlineAfter
+            self.reconnectingInterval = min(reconnectingInterval, interval)
         }
     }
 
@@ -150,7 +170,7 @@ public actor HealthMonitor {
     }
 
     /// The snapshot now, then again each time a remote changes state
-    /// (online, offline, needs sign-in). A response time that only moved is
+    /// (online, reconnecting, offline, needs sign-in). A response time that only moved is
     /// not announced; read `snapshot` for the latest one.
     public func updates() -> AsyncStream<HealthSnapshot> {
         changes.stream(startingWith: states)
@@ -164,15 +184,21 @@ public actor HealthMonitor {
     // MARK: Checking
 
     /// Starts checking every few seconds, beginning now.
+    /// While a remote is reconnecting, the rounds come faster.
     public func start() {
         guard loop == nil else { return }
-        let interval = settings.interval
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.checkAll()
-                try? await Task.sleep(for: interval)
+                guard let pause = await self?.checkAndPause() else { return }
+                try? await Task.sleep(for: pause)
             }
         }
+    }
+
+    private func checkAndPause() async -> Duration {
+        await checkAll()
+        let reconnecting = states.values.contains { if case .reconnecting = $0 { true } else { false } }
+        return reconnecting ? settings.reconnectingInterval : settings.interval
     }
 
     public func stop() {
@@ -320,7 +346,7 @@ public actor HealthMonitor {
             health = .needsSignIn
         case .noAnswer:
             samples[id] = nil
-            health = .offline(lastSeen: lastSeen[id])
+            health = withoutAnswer(id, after: states[id])
         }
 
         let before = states[id]
@@ -328,6 +354,22 @@ public actor HealthMonitor {
         let changed = before.map { !$0.isSameState(as: health) } ?? true
         saveLastSeen(force: changed)
         if changed { changes.send(states) }
+    }
+
+    /// The state of a remote that did not answer, given its state before.
+    private func withoutAnswer(_ id: RemoteID, after before: RemoteHealth?) -> RemoteHealth {
+        let date = now()
+        switch before {
+        case let .online(time):
+            // It answered at the last check: a blip until it lasts.
+            return .reconnecting(since: date, lastResponseTime: time)
+        case let .reconnecting(since, time):
+            let window = settings.offlineAfter
+            let waited = Duration.milliseconds(Int64((date.timeIntervalSince(since) * 1000).rounded()))
+            return waited < window ? .reconnecting(since: since, lastResponseTime: time) : .offline(lastSeen: lastSeen[id])
+        case .unknown, .offline, .needsSignIn, nil:
+            return .offline(lastSeen: lastSeen[id])
+        }
     }
 
     private func forget(except current: Set<RemoteID>) {

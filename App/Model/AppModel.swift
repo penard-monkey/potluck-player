@@ -219,7 +219,12 @@ final class AppModel {
                 }
             },
             Task { [self] in
-                for await snapshot in await health.updates() { healthSnapshot = snapshot }
+                var before: HealthSnapshot = [:]
+                for await snapshot in await health.updates() {
+                    logChanges(from: before, to: snapshot)
+                    before = snapshot
+                    healthSnapshot = snapshot
+                }
             },
             Task { [self] in
                 for await addresses in await store.addressUpdates() {
@@ -326,6 +331,28 @@ final class AppModel {
 
     func health(of id: RemoteID) -> RemoteHealth {
         healthSnapshot[id] ?? .unknown
+    }
+
+    /// Says in the log when a server starts reconnecting, goes offline or
+    /// answers again: its name and the kind of network, never an address.
+    private func logChanges(from before: HealthSnapshot, to after: HealthSnapshot) {
+        for (id, state) in after {
+            let previous = before[id]
+            guard !(previous?.isSameState(as: state) ?? false) else { continue }
+            let network = addressesInUse[id].map { " " + $0.network.phrase } ?? ""
+            switch state {
+            case .reconnecting:
+                Log.app("\(logName(id)) stopped answering\(network); reconnecting")
+            case .offline:
+                if case .reconnecting = previous { Log.app("\(logName(id)) did not answer for the grace window; offline") }
+                else { Log.app("\(logName(id)) is offline") }
+            case .online:
+                if case .reconnecting = previous { Log.app("\(logName(id)) answers again\(network)") }
+                else if case .offline = previous { Log.app("\(logName(id)) is back\(network)") }
+            case .unknown, .needsSignIn:
+                break
+            }
+        }
     }
 
     /// The address a remote is used at now: the one the health checks

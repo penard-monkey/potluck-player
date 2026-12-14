@@ -18,11 +18,12 @@ import SwiftUI
 struct HomeScreen: View {
     @Environment(AppModel.self) private var app
 
-    /// Remotes that are not online, which explain greyed-out titles.
+    /// Remotes that are not online, which explain greyed-out titles, and
+    /// those reconnecting, whose titles still play.
     private var troubled: [Remote] {
         app.remotes.filter {
             switch app.health(of: $0.id) {
-            case .offline, .needsSignIn: true
+            case .offline, .needsSignIn, .reconnecting: true
             case .online, .unknown: false
             }
         }

@@ -251,7 +251,8 @@ struct ServersButton: View {
         app.remotes.contains {
             switch app.health(of: $0.id) {
             case .offline, .needsSignIn: true
-            case .online, .unknown: false
+            // Reconnecting is kept quiet: its titles still play.
+            case .online, .unknown, .reconnecting: false
             }
         }
     }
@@ -336,8 +337,8 @@ struct SortMenu: View {
     }
 }
 
-/// Says which servers are away, above the home screen. Opens the servers
-/// screen.
+/// Says which servers are away or reconnecting, above the home screen.
+/// Opens the servers screen.
 struct ServerTroubleBanner: View {
     @Environment(AppModel.self) private var app
     let remotes: [Remote]

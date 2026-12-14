@@ -77,8 +77,9 @@ public actor CatalogRefresher {
         let now = ContinuousClock.now
         for (id, state) in snapshot {
             guard state.isOnline else {
-                // Fetch again as soon as it is back.
-                refreshedAt[id] = nil
+                // Fetch again as soon as it is back from offline; a blip
+                // inside the grace window does not call for a new fetch.
+                if !state.isAvailable { refreshedAt[id] = nil }
                 continue
             }
             if let last = refreshedAt[id], now - last < interval { continue }
