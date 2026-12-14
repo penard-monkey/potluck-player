@@ -190,7 +190,7 @@ extension DownloadManager.Runner {
         if job.inFlight.isEmpty {
             if let failure = job.failure {
                 running[id] = nil
-                stop(job)
+                await stop(job)
                 switch failure {
                 case let .refused(status):
                     await segmentsFailed(id, copy: job.copyID, reason: .refused(status))
@@ -297,7 +297,7 @@ extension DownloadManager.Runner {
     /// Joins the initialisation segment and every segment, in order, into
     /// the download's file, then removes the parts.
     private func join(_ id: UUID, _ job: SegmentJob) async {
-        stop(job)
+        await stop(job)
         let parts = job.parts
         let count = job.count
         let output = store.folder.appending(path: "\(id.uuidString).joining")
@@ -344,11 +344,13 @@ extension DownloadManager.Runner {
     }
 
     /// Ends an attempt's transfers and the server's work on it.
-    func stop(_ job: SegmentJob) {
+    /// Cancels the segments on their way and tells the server to stop
+    /// converting, waiting for its answer (a few seconds at most): once a
+    /// removal, a pause or a join is over, nothing of the job is left
+    /// running behind it.
+    func stop(_ job: SegmentJob) async {
         for task in job.inFlight.values { task.cancel() }
-        let connection = job.connection
-        let session = job.playSessionID
-        Task { try? await connection.stopConverting(playSessionID: session) }
+        try? await job.connection.stopConverting(playSessionID: job.playSessionID)
     }
 
     /// The download's size, from what the segments on disk weigh for their

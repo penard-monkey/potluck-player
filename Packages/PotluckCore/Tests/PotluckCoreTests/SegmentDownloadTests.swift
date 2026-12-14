@@ -20,6 +20,9 @@ final class HLSStub: @unchecked Sendable {
     let count: Int
     let initBytes: Data
     private let segmentRequests = Mutex<[Int: Int]>([:])
+    private let stops = Mutex(0)
+    /// How many times the conversion was stopped (`DELETE /Videos/ActiveEncodings`).
+    var stopCount: Int { stops.withLock { $0 } }
     private let answer: @Sendable (_ index: Int, _ attempt: Int) -> StubServer.Answer?
     private(set) var server: StubServer!
 
@@ -31,7 +34,9 @@ final class HLSStub: @unchecked Sendable {
         self.count = count
         self.initBytes = initBytes
         self.answer = answer
-        server = StubServer(name) { [unowned self] _, request in self.respond(request) }
+        // The stub server is registered for the whole run and may be asked
+        // after this test is over: it must not reach a freed stand-in.
+        server = StubServer(name) { [weak self] _, request in self?.respond(request) ?? .json(404, "{}") }
     }
 
     static func bytes(of index: Int) -> Data {
@@ -66,7 +71,10 @@ final class HLSStub: @unchecked Sendable {
             let attempt = segmentRequests.withLock { $0[index, default: 0] += 1; return $0[index]! }
             return answer(index, attempt) ?? .bytes(200, Self.bytes(of: index), chunks: 2, pause: .milliseconds(5))
         }
-        if path.hasSuffix("/Videos/ActiveEncodings") { return .json(204, "") }
+        if path.hasSuffix("/Videos/ActiveEncodings") {
+            stops.withLock { $0 += 1 }
+            return .json(204, "")
+        }
         return .json(404, "{}")
     }
 }
@@ -526,5 +534,8 @@ final class HLSStub: @unchecked Sendable {
         await manager.remove(download.id)
         #expect(!FileManager.default.fileExists(atPath: manager.store.partsFolder(of: download.id).path))
         #expect(await manager.store.all.isEmpty)
+        // The server was told before the removal was over: nothing of it
+        // is left to reach the server later.
+        #expect(hls.stopCount == 1)
     }
 }

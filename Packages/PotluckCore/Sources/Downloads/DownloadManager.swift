@@ -577,7 +577,7 @@ extension DownloadManager {
             case let .segments(job):
                 // What is on disk stays; it carries on from there.
                 running[id] = nil
-                stop(job)
+                await stop(job)
             }
             log("Download \(Self.label(id)) paused")
         }
@@ -599,7 +599,7 @@ extension DownloadManager {
                     task.cancel()
                 case let .segments(job):
                     running[id] = nil
-                    stop(job)
+                    await stop(job)
                 }
             }
             await store.remove(id)
@@ -616,7 +616,7 @@ extension DownloadManager {
                     task.cancel()
                 case let .segments(job):
                     running[id] = nil
-                    stop(job)
+                    await stop(job)
                 }
             }
             await store.removeAll()
