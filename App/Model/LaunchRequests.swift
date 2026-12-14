@@ -87,6 +87,15 @@ import WatchHistory
 ///   countdown into the next episode quickly.
 /// - `POTLUCK_WATCHED=s1e1,s1e2`: with `POTLUCK_OPEN_SHOW`, mark these
 ///   episodes of it watched first, for pictures of a show partly watched.
+/// - `POTLUCK_QUALITY=3mbps`: play at this quality (`original`, `20mbps`,
+///   `10mbps`, `6mbps`, `3mbps`, `1.5mbps`, `720kbps`) whatever the network,
+///   as if chosen in the player's Quality menu. The setting for each kind
+///   of network can be given as launch arguments: `-qualityAtHome 3mbps
+///   -qualityAway 720kbps`.
+/// - `POTLUCK_QUALITY_AT=15:original`: 15 seconds after playback starts,
+///   change the quality as the menu would.
+/// - `POTLUCK_QUALITY_MENU=1`: once a stream plays, show the Quality
+///   choices (on the TV, the panel's Quality tab), for pictures.
 /// - `POTLUCK_RATE=1.5`: once playback starts, play at this speed.
 ///   `POTLUCK_SLEEP=0.5` sets the sleep timer to that many minutes (`end`
 ///   for the end of the film or episode). `POTLUCK_CHAPTER=3` jumps to that
@@ -100,12 +109,34 @@ import WatchHistory
 ///   `original`; 1080p when left out). When no film matches, the first
 ///   show that does, with the episode `POTLUCK_EPISODE` names (else its
 ///   first). Not on the Apple TV.
+/// - `POTLUCK_DOWNLOAD_BLIP=20`: 20 seconds after launch, drop every
+///   download's connection as a network blip would
+///   (`DownloadManager.simulateDroppedConnection`); `=20,45` does it at each
+///   of these times. Not on the Apple TV.
 /// - `POTLUCK_DEBUG_BUTTON=hidden`: no debug button on the iPad and iPhone,
 ///   for pictures of the app (`DebugState`).
 ///
 /// What these log never repeats the text they were given: it is often part
 /// of a title (`Log`).
 extension AppModel {
+    /// `POTLUCK_QUALITY`: the quality every playback starts at, as if
+    /// chosen in the player. Nil when not asked for.
+    static let launchQuality: StreamLevel? = {
+        guard let name = ProcessInfo.processInfo.environment["POTLUCK_QUALITY"] else { return nil }
+        guard let level = StreamLevel(name: name) else {
+            Log.playback("POTLUCK_QUALITY: no such quality (want original, 20mbps, 10mbps, 6mbps, 3mbps, 1.5mbps or 720kbps)")
+            return nil
+        }
+        Log.playback("POTLUCK_QUALITY: playing at \(level.rawValue)")
+        return level
+    }()
+
+    /// `POTLUCK_QUALITY_MENU=1`: the player shows the Quality choices once
+    /// a stream plays, for pictures: beside the Quality button on the Mac,
+    /// iPad and iPhone (a SwiftUI menu cannot be opened from code, so it is
+    /// the same choices in a popover), and the panel's Quality tab on the TV.
+    static let opensQualityMenu = ProcessInfo.processInfo.environment["POTLUCK_QUALITY_MENU"] == "1"
+
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
 
@@ -166,6 +197,20 @@ extension AppModel {
         if let wanted = environment["POTLUCK_DOWNLOAD"] {
             let episode = environment["POTLUCK_EPISODE"]
             Task { await downloadAtLaunch(wanted, episode: episode) }
+        }
+        if let times = environment["POTLUCK_DOWNLOAD_BLIP"] {
+            let seconds = times.split(separator: ",").compactMap { Double($0) }.sorted()
+            if seconds.isEmpty { Log.app("POTLUCK_DOWNLOAD_BLIP: cannot read it (want seconds, as 20 or 20,45)") }
+            let manager = downloads.manager
+            Task {
+                var elapsed = 0.0
+                for at in seconds {
+                    try? await Task.sleep(for: .seconds(at - elapsed))
+                    elapsed = at
+                    Log.app("POTLUCK_DOWNLOAD_BLIP: dropping the downloads' connections")
+                    await manager.simulateDroppedConnection()
+                }
+            }
         }
         #endif
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
@@ -383,6 +428,18 @@ extension AppModel {
 
     private func seekIfAsked(_ environment: [String: String]) async {
         await applyPlayerRequests(environment)
+        if let change = environment["POTLUCK_QUALITY_AT"] {
+            let parts = change.split(separator: ":", maxSplits: 1)
+            if parts.count == 2, let seconds = Double(parts[0]), let level = StreamLevel(name: String(parts[1])) {
+                Task {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    Log.playback("POTLUCK_QUALITY_AT: changing to \(level.rawValue)")
+                    playback?.setQuality(level)
+                }
+            } else {
+                Log.playback("POTLUCK_QUALITY_AT: cannot read it (want seconds:level, as 15:original)")
+            }
+        }
         let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }
         guard seek.count == 2 else { return }
         try? await Task.sleep(for: .seconds(seek[0]))

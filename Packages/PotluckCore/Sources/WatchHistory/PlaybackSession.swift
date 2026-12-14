@@ -38,7 +38,13 @@ public actor PlaybackSession {
     private let connection: RemoteConnection?
     private let history: WatchHistoryStore
     private let reportInterval: Duration
-    private let playSessionID = UUID().uuidString
+    /// What the reports are tied to on the server. For a converted stream,
+    /// the one its address carries, so the server ties the conversion to
+    /// this playback and ends it when the playback stops.
+    public nonisolated let playSessionID: String
+    /// Whether the server converts the stream (HLS at a level) rather than
+    /// sending the file as it is.
+    private let isConverted: Bool
     private var lastReport: ContinuousClock.Instant?
     private var wasPaused = false
 
@@ -51,8 +57,12 @@ public actor PlaybackSession {
         copy: MovieCopy,
         connection: RemoteConnection?,
         history: WatchHistoryStore,
-        reportInterval: Duration = .seconds(10)
+        reportInterval: Duration = .seconds(10),
+        playSessionID: String = UUID().uuidString,
+        isConverted: Bool = false
     ) {
+        self.playSessionID = playSessionID
+        self.isConverted = isConverted
         self.movieID = movie.id
         self.copyID = copy.id
         self.historyIDs = [movie.id]
@@ -71,8 +81,12 @@ public actor PlaybackSession {
         copy: EpisodeCopy,
         connection: RemoteConnection?,
         history: WatchHistoryStore,
-        reportInterval: Duration = .seconds(10)
+        reportInterval: Duration = .seconds(10),
+        playSessionID: String = UUID().uuidString,
+        isConverted: Bool = false
     ) {
+        self.playSessionID = playSessionID
+        self.isConverted = isConverted
         self.movieID = episode.id
         self.copyID = copy.id
         self.historyIDs = episode.historyIDs(playing: copy)
@@ -128,7 +142,7 @@ public actor PlaybackSession {
             isPaused: isPaused,
             itemID: copyID.itemID,
             mediaSourceID: mediaSourceID,
-            playMethod: .directPlay,
+            playMethod: isConverted ? .transcode : .directPlay,
             playSessionID: playSessionID,
             positionTicks: Self.ticks(position)
         )

@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import PlayerKit
+import Remotes
 import SwiftUI
 
 /// The player: the picture, with controls over it that fade while playing.
@@ -16,6 +17,8 @@ struct PlayerScreen: View {
     @State private var hideTask: Task<Void, Never>?
     /// The slider's own position while it is being dragged.
     @State private var scrub: Double?
+    /// The Quality choices shown in a popover: `POTLUCK_QUALITY_MENU`.
+    @State private var showsQualityList = false
 
     var body: some View {
         ZStack {
@@ -66,6 +69,14 @@ struct PlayerScreen: View {
         .animation(.easeInOut(duration: 0.25), value: playback.notice)
         .onAppear { revealControls() }
         .onDisappear { hideTask?.cancel() }
+        #if DEBUG
+        .onChange(of: playback.phase == .playing && playback.quality != nil) { _, ready in
+            guard ready, AppModel.opensQualityMenu, !showsQualityList else { return }
+            hideTask?.cancel()
+            showsControls = true
+            showsQualityList = true
+        }
+        #endif
         #if !os(macOS)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -280,6 +291,14 @@ struct PlayerScreen: View {
             if playback.audioTracks.count > 1 || !playback.subtitleTracks.isEmpty {
                 menu("captions.bubble", label: "Sound and Subtitles") { trackItems }
             }
+            if let quality = playback.quality {
+                menu("dial.medium", label: "Quality", text: quality == .original ? nil : quality.label) { qualityItems }
+                    .popover(isPresented: $showsQualityList) {
+                        List { qualityItems }
+                            .frame(minWidth: 300, minHeight: 540)
+                            .presentationCompactAdaptation(.popover)
+                    }
+            }
             menu("gauge.with.needle", label: "Speed", text: playback.rate == 1 ? nil : playback.rate.formattedAsRate) {
                 Picker("Speed", selection: Binding(get: { playback.rate }, set: { playback.setRate($0) })) {
                     ForEach(PlaybackSettings.rates, id: \.self) { Text($0.formattedAsRate).tag($0) }
@@ -329,6 +348,22 @@ struct PlayerScreen: View {
                     checked(track.name, track.isSelected) { playback.selectSubtitles(track.id) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var qualityItems: some View {
+        Section {
+            ForEach(StreamLevel.allCases) { level in
+                checked(level.title, playback.quality == level) {
+                    playback.setQuality(level)
+                    revealControls()
+                }
+            }
+        } header: {
+            Text("Quality")
+        } footer: {
+            Text(playback.qualityNote ?? "For the rest of this sitting. Original is the file as it is; the others are made smaller by the server.")
         }
     }
 

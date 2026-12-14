@@ -23,6 +23,8 @@ struct TVServersScreen: View {
     @AppStorage(EngineSetting.key) private var engineName = EngineSetting.current.rawValue
     @AppStorage(PlaybackSettings.languagesKey) private var languages = ""
     @AppStorage(PlaybackSettings.subtitlesKey) private var subtitleMode = PlaybackSettings.defaultSubtitles.rawValue
+    @AppStorage(PlaybackSettings.qualityAtHomeKey) private var qualityAtHome = PlaybackSettings.defaultQualityAtHome.rawValue
+    @AppStorage(PlaybackSettings.qualityAwayKey) private var qualityAway = PlaybackSettings.defaultQualityAway.rawValue
 
     private var languageNames: String {
         PlaybackSettings.languages(stored: languages).map { TrackLanguage.name(of: $0) }.formatted(.list(type: .and, width: .narrow))
@@ -98,6 +100,12 @@ struct TVServersScreen: View {
                 Picker("Subtitles", selection: $subtitleMode) {
                     ForEach(TrackPreferences.Subtitles.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
                 }
+                Picker("Quality at Home", selection: $qualityAtHome) {
+                    ForEach(StreamLevel.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                Picker("Quality Away", selection: $qualityAway) {
+                    ForEach(StreamLevel.allCases) { Text($0.title).tag($0.rawValue) }
+                }
                 if Engine.available.count > 1 {
                     Picker("Player", selection: $engineName) {
                         ForEach(Engine.available) { Text($0.displayName).tag($0.rawValue) }
@@ -107,7 +115,8 @@ struct TVServersScreen: View {
                 Text("Playback")
             } footer: {
                 Text(PlaybackSettings.subtitles(stored: subtitleMode).explanation
-                    + " You can still change the sound and subtitles while watching: swipe down."
+                    + " Quality at home is for a server reached on your local network; away, over Tailscale or the internet."
+                    + " You can still change the sound, subtitles and quality while watching: swipe down."
                     + (Engine.available.count > 1 ? " The player applies from the next film you start." : ""))
             }
 
