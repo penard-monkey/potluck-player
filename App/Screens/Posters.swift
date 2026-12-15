@@ -92,3 +92,36 @@ extension ShowEntry {
         return episodeCount == 1 ? "1 episode" : "\(episodeCount) episodes"
     }
 }
+
+/// A person's picture, round, or their initials when no server has one.
+struct PersonPicture: View {
+    @Environment(AppModel.self) private var app
+    let name: String
+    let sources: [PosterLoader.Source]
+    @State private var image: PlatformImage?
+
+    var body: some View {
+        Circle()
+            .fill(.gray.opacity(0.2))
+            .overlay {
+                if let image {
+                    Image(platformImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Text(initials)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .clipShape(Circle())
+            .task(id: sources) {
+                if let loaded = await app.posters.poster(from: sources) { image = loaded }
+            }
+            .accessibilityHidden(true)
+    }
+
+    private var initials: String {
+        name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+    }
+}

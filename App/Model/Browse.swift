@@ -259,3 +259,152 @@ extension AppModel {
         }
     }
 }
+
+// MARK: What every platform's browsing screens say
+
+extension LibraryIndex.Genre {
+    /// `12 films, 3 shows`.
+    var countLine: String {
+        var parts: [String] = []
+        if movieCount > 0 { parts.append(movieCount == 1 ? "1 film" : "\(movieCount) films") }
+        if showCount > 0 { parts.append(showCount == 1 ? "1 show" : "\(showCount) shows") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// What a person is credited in, by kind of part.
+struct PersonCredits {
+    struct Credit {
+        let item: CatalogItem
+        /// The character, or the year with the job.
+        let caption: String?
+    }
+
+    struct Group {
+        let kind: PersonKind
+        let items: [Credit]
+    }
+
+    let groups: [Group]
+
+    init(name: String, in index: LibraryIndex) {
+        let target = MatchName(name)
+        var kinds: Set<PersonKind> = []
+        for metadata in index.movies.map(\.movie.metadata) + index.shows.map(\.show.metadata) {
+            for person in metadata.people where MatchName(person.name) == target {
+                kinds.insert(person.kind)
+            }
+        }
+        let known: [PersonKind] = [.actor, .guestStar, .director, .writer, .producer, .composer]
+        let ordered = known.filter(kinds.contains) + kinds.subtracting(known).sorted()
+        groups = ordered.map { kind in
+            let movies = index.movies(with: name, as: kind).map { entry in
+                (item: CatalogItem.movie(entry), date: entry.movie.releaseDay, metadata: entry.movie.metadata,
+                 year: entry.movie.year)
+            }
+            let shows = index.shows(with: name, as: kind).map { entry in
+                (item: CatalogItem.show(entry), date: entry.show.metadata.releaseDate ?? entry.show.year.map { Date.firstDay(of: $0) },
+                 metadata: entry.show.metadata, year: entry.show.year)
+            }
+            let items = (movies + shows)
+                .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+                .map { credit in
+                    let role = credit.metadata.people
+                        .first { MatchName($0.name) == target && $0.kind == kind }?.role
+                        .flatMap { $0.isEmpty ? nil : $0 }
+                    let year = credit.year.map { String($0) }
+                    let caption = [year, role].compactMap(\.self).joined(separator: " · ")
+                    return Credit(item: credit.item, caption: caption.isEmpty ? nil : caption)
+                }
+            return Group(kind: kind, items: items)
+        }
+        .filter { !$0.items.isEmpty }
+    }
+
+    /// `Actor in 4 films and 2 shows`.
+    var summary: String {
+        let titles = Set(groups.flatMap { $0.items.map(\.item.id) })
+        let films = titles.count { if case .movie = $0 { true } else { false } }
+        let shows = titles.count - films
+        var parts: [String] = []
+        if films > 0 { parts.append(films == 1 ? "1 film" : "\(films) films") }
+        if shows > 0 { parts.append(shows == 1 ? "1 show" : "\(shows) shows") }
+        let roles = groups.map(\.kind.singular).joined(separator: ", ")
+        guard !parts.isEmpty else { return "" }
+        return "\(roles) · \(parts.joined(separator: " and ")) on your servers"
+    }
+}
+
+extension PersonKind {
+    /// A person page's heading for the part.
+    var heading: String {
+        switch self {
+        case .actor: "Acting"
+        case .guestStar: "Guest Appearances"
+        case .director: "Directing"
+        case .writer: "Writing"
+        case .producer: "Producing"
+        case .composer: "Music"
+        default: rawValue
+        }
+    }
+
+    /// `Director`, `Actor`.
+    var singular: String {
+        switch self {
+        case .guestStar: "Guest Star"
+        default: rawValue
+        }
+    }
+}
+
+extension MergedMovie {
+    /// The release date, else the 1st of January of its year.
+    var releaseDay: Date? {
+        metadata.releaseDate ?? year.map { Date.firstDay(of: $0) }
+    }
+}
+
+extension Date {
+    /// The 1st of January of a year, in UTC.
+    static func firstDay(of year: Int) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar.date(from: DateComponents(year: year, month: 1, day: 1)) ?? .distantPast
+    }
+}
+
+extension LibraryIndex.Collection {
+    /// `3 films`, `2 films and a show`.
+    var countLine: String {
+        var parts: [String] = []
+        if !movies.isEmpty { parts.append(movies.count == 1 ? "1 film" : "\(movies.count) films") }
+        if !shows.isEmpty { parts.append(shows.count == 1 ? "1 show" : "\(shows.count) shows") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+extension ShowEntry {
+    /// The newest episode and when it came: `S2 E5 · 3 days ago`.
+    var newestEpisodeLine: String? {
+        let newest = episodes
+            .compactMap { entry in entry.episode.dateAdded.map { (entry.episode, $0) } }
+            .max { $0.1 < $1.1 }
+        guard let (episode, date) = newest else { return nil }
+        return "\(episode.shortLabel) · \(date.formattedAsAgo)"
+    }
+}
+
+extension AppModel {
+    /// The collections a show is in.
+    func collections(containing show: MergedShow) -> [LibraryIndex.Collection] {
+        let ids = Set(show.allIDs)
+        return index?.collections.filter { $0.collection.showIDs.contains(where: ids.contains) } ?? []
+    }
+
+    /// The collections a film is in, under any of its IDs.
+    func collections(containing movie: MergedMovie) -> [LibraryIndex.Collection] {
+        let ids = Set(movie.allIDs)
+        return index?.collections.filter { $0.collection.movieIDs.contains(where: ids.contains) } ?? []
+    }
+}
