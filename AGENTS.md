@@ -331,6 +331,26 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   Settings → Privacy & Security → Local Network. Until then requests fail
   with "The Internet connection appears to be offline".
 
+**Touching the iPad or iPhone app from a terminal.** `scripts/touch` starts
+the app in a booted iPad or iPhone simulator through a UI test
+(`dev/touch/`), taps, drags the player's time bar and saves pictures:
+the way to check a gesture, which launch requests cannot make.
+
+```sh
+worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
+  wait=14,tap=0.5:0.4,tap=0.5:0.495,hold=thumb>0.55:0.89 \
+  .worktrees-attachments/agent POTLUCK_DATA_DIR=/tmp/potluck-touch \
+  POTLUCK_REMOTES='127.0.0.1:8196:viewer:potluck-dev' POTLUCK_OPEN='Big Buck' POTLUCK_AUTOPLAY=1
+```
+
+- The runner waits for the app to settle before each touch, long enough
+  for the player's controls to hide while a film plays: pause it first
+  (the second tap above) when a step needs them.
+- A drag on the time bar acts from where it starts: `thumb` starts on the
+  thumb. A point as `x:y` in the window, above or below the bar, slows
+  the drag (fine scrubbing).
+- The log says `Seek to <time>` when a seek is asked for.
+
 ## Apple TV
 
 The Apple TV app is the target `PotluckPlayerTV` (scheme of the same name),

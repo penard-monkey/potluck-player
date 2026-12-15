@@ -15,8 +15,8 @@ struct PlayerScreen: View {
 
     @State private var showsControls = true
     @State private var hideTask: Task<Void, Never>?
-    /// The slider's own position while it is being dragged.
-    @State private var scrub: Double?
+    /// The time bar is being dragged: the controls stay up meanwhile.
+    @State private var isScrubbing = false
     /// The Quality choices shown in a popover: `POTLUCK_QUALITY_MENU`.
     @State private var showsQualityList = false
 
@@ -427,33 +427,25 @@ struct PlayerScreen: View {
     }
 
     private var timeline: some View {
-        let length = playback.duration?.inSeconds ?? 0
-        let shown = scrub ?? playback.position.inSeconds
-        return HStack(spacing: 12) {
-            Text(Duration.seconds(shown).formattedAsTime)
-                .monospacedDigit()
-            if length > 0 {
-                Slider(
-                    value: Binding(get: { min(shown, length) }, set: { scrub = $0 }),
-                    in: 0 ... length
-                ) { editing in
-                    if editing {
-                        hideTask?.cancel()
-                    } else if let target = scrub {
-                        playback.seek(to: .seconds(target))
-                        scrub = nil
-                        revealControls()
-                    }
-                }
-                .tint(.white)
-                .disabled(!canControl)
-                Text(Duration.seconds(length).formattedAsTime)
-                    .monospacedDigit()
+        HStack(spacing: 12) {
+            if let length = playback.duration, length > .zero {
+                TimeBar(
+                    position: playback.position,
+                    length: length,
+                    isEnabled: canControl,
+                    onDragging: { dragging in
+                        isScrubbing = dragging
+                        if dragging { hideTask?.cancel() } else { revealControls() }
+                    },
+                    onSeek: { playback.seek(to: $0) }
+                )
             } else {
+                Text(playback.position.formattedAsTime)
+                    .monospacedDigit()
+                    .font(.callout)
                 Spacer()
             }
         }
-        .font(.callout)
     }
 
     private func button(
@@ -480,7 +472,7 @@ struct PlayerScreen: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled, isPlaying, scrub == nil { showsControls = false }
+            if !Task.isCancelled, isPlaying, !isScrubbing { showsControls = false }
         }
     }
 

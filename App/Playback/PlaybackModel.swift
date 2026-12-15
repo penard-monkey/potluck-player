@@ -361,6 +361,7 @@ final class PlaybackModel: Identifiable {
         if let duration { target = min(target, duration - .seconds(1)) }
         position = target
         lastMovement = .now
+        Log.playback("Seek to \(target.formattedAsTime)")
         Task { await player.seek(to: target) }
     }
 

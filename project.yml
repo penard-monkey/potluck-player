@@ -173,6 +173,7 @@ targets:
           - Screens/TitleDetailScreen.swift
           - Screens/ShowDetailScreen.swift
           - Screens/PlayerScreen.swift
+          - Screens/TimeBar.swift
           - Screens/ServersScreen.swift
           - Screens/LanguagesScreen.swift
           - Screens/AboutScreen.swift
@@ -237,6 +238,22 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.penard.potluckplayer.tvremote
         GENERATE_INFOPLIST_FILE: YES
 
+  # Touches the iPad and iPhone app in a simulator (a drag on the player's
+  # time bar), for scripts/touch. Built only when that script asks for it,
+  # through its own scheme, so the app's scheme is unchanged.
+  PotluckPlayerTouch:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: dev/touch
+    dependencies:
+      - target: PotluckPlayer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.penard.potluckplayer.touch
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+
 schemes:
   # Run, test and profile build the everyday target, with both engines.
   # Archive builds the release target, with mpv only: nobody has to remember
@@ -263,3 +280,11 @@ schemes:
         - PotluckPlayerTVRemote
     archive:
       config: Release
+  PotluckPlayerTouch:
+    build:
+      targets:
+        PotluckPlayer: [test]
+    test:
+      config: Debug
+      targets:
+        - PotluckPlayerTouch
