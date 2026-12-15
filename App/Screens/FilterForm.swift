@@ -152,7 +152,11 @@ struct FilterForm: View {
         } header: {
             Text("Genres")
         } footer: {
+            #if os(tvOS)
+            Text("Select a genre once to include it and again to leave it out. Titles with any included genre are kept.")
+            #else
             Text("Tap a genre once to include it and again to leave it out. Titles with any included genre are kept.")
+            #endif
         }
     }
 
