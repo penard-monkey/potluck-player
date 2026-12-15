@@ -85,6 +85,16 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
         return added
     }
 
+    /// Adds several downloads in order, as one request (a season, a whole
+    /// show), and starts them in turn. Those whose item already has a
+    /// download give that one instead.
+    @discardableResult
+    public func download(_ downloads: [Download]) async -> [Download] {
+        let added = await store.add(downloads)
+        await runner.pump()
+        return added
+    }
+
     public func pause(_ id: UUID) async { await runner.pause(id) }
 
     /// Resumes a paused download, or tries a failed one again.
@@ -92,6 +102,9 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
 
     /// Stops a download and removes it and its file.
     public func remove(_ id: UUID) async { await runner.remove(id) }
+
+    /// Stops several downloads and removes them and their files.
+    public func remove(_ ids: Set<UUID>) async { await runner.remove(ids) }
 
     public func removeAll() async { await runner.removeAll() }
 
@@ -416,8 +429,7 @@ extension DownloadManager {
             running[id] = Attempt(kind: .file(task), address: address)
             await store.update(id) { download in
                 download.state = .downloading
-                download.copyID = copy.id
-                download.mediaSourceID = copy.mediaSourceID
+                download.chose(copy)
                 download.resolvedQuality = .original
                 download.fileExtension = request.fileExtension
                 download.resumeAddress = nil
@@ -591,6 +603,21 @@ extension DownloadManager {
         }
 
         func remove(_ id: UUID) async {
+            await stopForRemoval(id)
+            await store.remove(id)
+            log("Download \(Self.label(id)) removed")
+            await pump()
+        }
+
+        func remove(_ ids: Set<UUID>) async {
+            for id in ids { await stopForRemoval(id) }
+            await store.remove(ids)
+            log("\(ids.count) downloads removed")
+            await pump()
+        }
+
+        /// Stops what is under way for a download about to be removed.
+        private func stopForRemoval(_ id: UUID) async {
             if var attempt = running[id] {
                 switch attempt.kind {
                 case let .file(task):
@@ -602,9 +629,6 @@ extension DownloadManager {
                     await stop(job)
                 }
             }
-            await store.remove(id)
-            log("Download \(Self.label(id)) removed")
-            await pump()
         }
 
         func removeAll() async {

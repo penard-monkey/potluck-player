@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import CatalogCache
+import Downloads
 import HealthChecks
 import Merging
 import Search
@@ -21,6 +22,11 @@ struct ShowDetailScreen: View {
     /// The season on show; nil until the person picks one, which means the
     /// season of the episode to play next.
     @State private var pickedSeason: Int?
+    /// A season's or the show's downloads waiting to be confirmed.
+    @State private var downloadRequest: EpisodeDownloadRequest?
+    /// `POTLUCK_DOWNLOAD_MENU`: a download menu's items in a popover, for
+    /// pictures.
+    @State private var menuPicture: String?
 
     /// The season number that stands for episodes with no number.
     private static let unnumbered = -1
@@ -60,6 +66,17 @@ struct ShowDetailScreen: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .navigationTitle(entry.show.title)
+                .episodeDownloadConfirmation($downloadRequest)
+                .onAppear { takeLaunchDownload(entry) }
+                .onChange(of: app.launchEpisodeDownload) { takeLaunchDownload(entry) }
+                #if DEBUG
+                .task {
+                    // After the page has settled, so the popover has its place.
+                    guard let wanted = AppModel.downloadMenuPicture else { return }
+                    try? await Task.sleep(for: .seconds(1))
+                    menuPicture = wanted
+                }
+                #endif
             } else {
                 ContentUnavailableView(
                     "No longer in the library",
@@ -114,6 +131,20 @@ struct ShowDetailScreen: View {
                     )
                 }
                 FavouriteButton(isFavourite: app.isFavourite(show)) { app.setFavourite($0, for: show) }
+                EpisodeDownloadMenu(
+                    show: entry, episodes: entry.seasons.flatMap(\.episodes),
+                    choices: [
+                        EpisodeDownloadChoice(selection: .all, name: "All Episodes"),
+                        EpisodeDownloadChoice(selection: .unwatched, name: "Unwatched Episodes"),
+                    ],
+                    noun: "Show", request: $downloadRequest
+                )
+                .popover(isPresented: picturing("show")) {
+                    menuItems(entry, episodes: entry.seasons.flatMap(\.episodes), choices: [
+                        EpisodeDownloadChoice(selection: .all, name: "All Episodes"),
+                        EpisodeDownloadChoice(selection: .unwatched, name: "Unwatched Episodes"),
+                    ])
+                }
             }
             .buttonStyle(.borderless)
 
@@ -227,6 +258,14 @@ struct ShowDetailScreen: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer()
+                    if season != Self.unnumbered {
+                        let choice = EpisodeDownloadChoice(selection: .season(season), name: name(ofSeason: season))
+                        EpisodeDownloadMenu(show: entry, episodes: list, choices: [choice], noun: "Season", request: $downloadRequest)
+                            .font(.callout)
+                            .popover(isPresented: picturing("season")) {
+                                menuItems(entry, episodes: list, choices: [choice])
+                            }
+                    }
                     Button(allWatched ? "Mark Season as Unwatched" : "Mark Season as Watched") {
                         app.setPlayed(!allWatched, for: list)
                     }
@@ -242,6 +281,37 @@ struct ShowDetailScreen: View {
                 }
             }
         }
+    }
+
+    // MARK: Downloading a season or the show
+
+    /// `POTLUCK_DOWNLOAD_SEASON`: plans what the launch asked for and asks
+    /// to confirm it, on the season asked for.
+    private func takeLaunchDownload(_ entry: ShowEntry) {
+        guard let asked = app.launchEpisodeDownload, entry.show.allIDs.contains(asked.show) else { return }
+        app.launchEpisodeDownload = nil
+        let name: String
+        switch asked.selection {
+        case let .season(number):
+            pickedSeason = number
+            name = self.name(ofSeason: number)
+        case .all: name = "All Episodes"
+        case .unwatched: name = "Unwatched Episodes"
+        }
+        downloadRequest = EpisodeDownloadRequest(batch: app.downloadPlan(asked.selection, of: entry, at: asked.quality), name: name)
+    }
+
+    private func picturing(_ menu: String) -> Binding<Bool> {
+        Binding(get: { menuPicture == menu }, set: { if !$0 { menuPicture = nil } })
+    }
+
+    /// A download menu's items as a list, for pictures: a menu cannot be
+    /// opened from code.
+    private func menuItems(_ entry: ShowEntry, episodes: [EpisodeEntry], choices: [EpisodeDownloadChoice]) -> some View {
+        List {
+            EpisodeDownloadItems(show: entry, state: app.downloads.state(of: episodes), choices: choices, request: $downloadRequest)
+        }
+        .frame(minWidth: 280, minHeight: 300)
     }
 
     private func summary(of episodes: [EpisodeEntry]) -> String {

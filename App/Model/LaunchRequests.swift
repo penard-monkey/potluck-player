@@ -110,6 +110,15 @@ import WatchHistory
 ///   `original`; 1080p when left out). When no film matches, the first
 ///   show that does, with the episode `POTLUCK_EPISODE` names (else its
 ///   first). Not on the Apple TV.
+/// - `POTLUCK_DOWNLOAD_SEASON='<show>@s1'`: open the first show whose name
+///   contains this and ask to download that season, as its menu would,
+///   with the confirmation up (nothing is queued until it is pressed).
+///   `@all` asks for every episode, `@unwatched` for those not watched; a
+///   size may follow (`@s1@720p`). With `POTLUCK_DOWNLOAD_CONFIRM=1` it is
+///   queued at once, with no question. Not on the Apple TV.
+/// - `POTLUCK_DOWNLOAD_MENU=season` (or `show`): on a show's page, the
+///   season's (or the show's) download menu in a popover, for pictures,
+///   since a menu cannot be opened from code. Not on the Apple TV.
 /// - `POTLUCK_DOWNLOAD_BLIP=20`: 20 seconds after launch, drop every
 ///   download's connection as a network blip would
 ///   (`DownloadManager.simulateDroppedConnection`); `=20,45` does it at each
@@ -137,6 +146,17 @@ extension AppModel {
     /// iPad and iPhone (a SwiftUI menu cannot be opened from code, so it is
     /// the same choices in a popover), and the panel's Quality tab on the TV.
     static let opensQualityMenu = ProcessInfo.processInfo.environment["POTLUCK_QUALITY_MENU"] == "1"
+
+    /// `POTLUCK_DOWNLOAD_MENU=season|show`: a show's page shows that
+    /// download menu's items in a popover, for pictures.
+    static let downloadMenuPicture: String? = {
+        guard let menu = ProcessInfo.processInfo.environment["POTLUCK_DOWNLOAD_MENU"] else { return nil }
+        guard ["season", "show"].contains(menu) else {
+            Log.app("POTLUCK_DOWNLOAD_MENU: no such menu (want season or show)")
+            return nil
+        }
+        return menu
+    }()
 
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
@@ -198,6 +218,10 @@ extension AppModel {
         if let wanted = environment["POTLUCK_DOWNLOAD"] {
             let episode = environment["POTLUCK_EPISODE"]
             Task { await downloadAtLaunch(wanted, episode: episode) }
+        }
+        if let wanted = environment["POTLUCK_DOWNLOAD_SEASON"] {
+            let confirmed = environment["POTLUCK_DOWNLOAD_CONFIRM"] == "1"
+            Task { await downloadEpisodesAtLaunch(wanted, confirmed: confirmed) }
         }
         if let times = environment["POTLUCK_DOWNLOAD_BLIP"] {
             let seconds = times.split(separator: ",").compactMap { Double($0) }.sorted()
@@ -326,6 +350,51 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.app("POTLUCK_DOWNLOAD: no title matches")
+    }
+
+    /// `POTLUCK_DOWNLOAD_SEASON`: waits for the show to be listed, opens its
+    /// page, and asks about the season or the show there; queues it at once
+    /// when `confirmed`.
+    private func downloadEpisodesAtLaunch(_ request: String, confirmed: Bool) async {
+        let parts = request.split(separator: "@").map(String.init)
+        guard parts.count >= 2 else {
+            Log.app("POTLUCK_DOWNLOAD_SEASON: cannot read it (want <show>@s1, @all or @unwatched, then an optional @720p)")
+            return
+        }
+        let selection: EpisodeSelection
+        switch parts[1].lowercased() {
+        case "all": selection = .all
+        case "unwatched": selection = .unwatched
+        case let season where season.hasPrefix("s") && Int(season.dropFirst()) != nil:
+            selection = .season(Int(season.dropFirst())!)
+        default:
+            Log.app("POTLUCK_DOWNLOAD_SEASON: no such choice (want s1, all or unwatched)")
+            return
+        }
+        var quality = DownloadQuality.standard
+        if parts.count > 2 {
+            guard let asked = DownloadQuality(rawValue: parts[2].lowercased()) else {
+                Log.app("POTLUCK_DOWNLOAD_SEASON: no such size (want 480p, 720p, 1080p or original)")
+                return
+            }
+            quality = asked
+        }
+        for _ in 0 ..< 120 {
+            if let show = showEntries.first(where: { $0.show.title.localizedCaseInsensitiveContains(parts[0]) }) {
+                section = .shows
+                path = [.show(show.id)]
+                if confirmed {
+                    let batch = downloadPlan(selection, of: show, at: quality)
+                    Log.app("POTLUCK_DOWNLOAD_SEASON: queueing \(batch.count), \(batch.alreadyThere) already there")
+                    downloads.queue(batch)
+                } else {
+                    launchEpisodeDownload = LaunchEpisodeDownload(show: show.id, selection: selection, quality: quality)
+                }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        Log.app("POTLUCK_DOWNLOAD_SEASON: no show matches")
     }
     #endif
 

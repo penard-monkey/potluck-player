@@ -120,8 +120,7 @@ extension DownloadManager.Runner {
         let estimate = Self.estimate(job, fallback: copy.estimate(at: quality))
         await store.update(id) { download in
             download.state = .downloading
-            download.copyID = copy.id
-            download.mediaSourceID = copy.mediaSourceID
+            download.chose(copy)
             download.resolvedQuality = quality
             download.fileExtension = "mp4"
             download.resumeAddress = nil

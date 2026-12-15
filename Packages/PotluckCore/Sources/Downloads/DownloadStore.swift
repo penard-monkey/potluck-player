@@ -50,9 +50,10 @@ public actor DownloadStore {
         downloads.first { $0.id == id }
     }
 
-    /// The download of an item, under any of its IDs.
+    /// The download of an item, under any of its IDs: its own, or a file
+    /// of several episodes that holds it.
     public func download(for ids: [MovieID]) -> Download? {
-        downloads.first { ids.contains($0.item.historyID) }
+        downloads.first { ids.contains($0.item.historyID) } ?? downloads.first { $0.covers(ids) }
     }
 
     /// The list now, then again each time it changes.
@@ -62,14 +63,21 @@ public actor DownloadStore {
 
     /// The finished file of an item, when it is on the device.
     public func file(for ids: [MovieID]) -> URL? {
-        guard let download = downloads.first(where: { $0.isDone && ids.contains($0.item.historyID) }) else { return nil }
+        guard let download = downloads.first(where: { $0.isDone && $0.covers(ids) }) else { return nil }
         let url = fileURL(of: download)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// The history IDs of every finished download.
+    /// The history IDs of every finished download, with every episode of
+    /// a file holding several.
     public var downloadedIDs: Set<MovieID> {
-        Set(downloads.filter(\.isDone).map(\.item.historyID))
+        Set(downloads.filter(\.isDone).flatMap(\.historyIDs))
+    }
+
+    /// The space left on the device for downloads, when the system says.
+    public nonisolated var availableBytes: Int64? {
+        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        return values?.volumeAvailableCapacityForImportantUsage ?? values?.volumeAvailableCapacity.map(Int64.init)
     }
 
     public nonisolated func fileURL(of download: Download) -> URL {
@@ -100,14 +108,28 @@ public actor DownloadStore {
 
     // MARK: Changing
 
-    /// Adds a download, unless the item already has one, which is returned
-    /// instead.
+    /// Adds a download, unless the item already has one (or is in a file
+    /// of several episodes that has one), which is returned instead.
     @discardableResult
     public func add(_ download: Download) -> Download {
-        if let existing = downloads.first(where: { $0.item.historyID == download.item.historyID }) { return existing }
-        downloads.append(download)
-        changed()
-        return download
+        add([download])[0]
+    }
+
+    /// Adds several downloads in order, saving once. Each one whose item
+    /// already has a download gives that one instead.
+    @discardableResult
+    public func add(_ new: [Download]) -> [Download] {
+        var added = false
+        let result = new.map { download in
+            if let existing = downloads.first(where: { $0.covers([download.item.historyID]) }) {
+                return existing
+            }
+            downloads.append(download)
+            added = true
+            return download
+        }
+        if added { changed() }
+        return result
     }
 
     /// Changes one download. `save` false keeps the change in memory only
@@ -118,6 +140,15 @@ public actor DownloadStore {
         change(&downloads[index])
         changed(save: save)
         return downloads[index]
+    }
+
+    /// Removes several downloads and their files, saving once.
+    public func remove(_ ids: Set<UUID>) {
+        let gone = downloads.filter { ids.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        downloads.removeAll { ids.contains($0.id) }
+        gone.forEach(removeFiles)
+        changed()
     }
 
     /// Removes a download and its files.
