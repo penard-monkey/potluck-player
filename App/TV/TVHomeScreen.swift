@@ -11,23 +11,27 @@ import Remotes
 import SwiftUI
 import WatchHistory
 
-/// The tabs along the top of the TV's screen.
-enum TVTab: Hashable {
-    case films, shows, search, servers
+/// The tabs along the top of the TV's screen, by the names launch
+/// requests give them (`POTLUCK_TAB`).
+enum TVTab: String, Hashable {
+    case home, films, shows, search, servers
 }
 
-/// The first screen: films, shows, search and the servers, as tabs.
+/// The first screen: home, films, shows, search and the servers, as tabs.
 struct TVHomeScreen: View {
     @Environment(AppModel.self) private var app
-    @State private var tab: TVTab = .films
 
     var body: some View {
-        TabView(selection: $tab) {
+        @Bindable var app = app
+        TabView(selection: $app.tvTab) {
+            Tab("Home", systemImage: "house", value: TVTab.home) {
+                TVBrowseHome()
+            }
             Tab("Films", systemImage: "film", value: TVTab.films) {
-                TVLibraryScreen(section: .films)
+                TVLibraryScreen(scope: .films)
             }
             Tab("Shows", systemImage: "tv", value: TVTab.shows) {
-                TVLibraryScreen(section: .shows)
+                TVLibraryScreen(scope: .shows)
             }
             Tab("Search", systemImage: "magnifyingglass", value: TVTab.search) {
                 TVSearchScreen()
@@ -36,18 +40,18 @@ struct TVHomeScreen: View {
                 TVServersScreen()
             }
         }
-        .onChange(of: tab) { _, tab in
+        .onChange(of: app.tvTab) { _, tab in
             if tab == .films { app.section = .films }
             if tab == .shows { app.section = .shows }
         }
         // Asked for from elsewhere: a launch request, or an empty library's
         // button.
-        .onChange(of: app.section, initial: true) { _, section in
-            if tab == .films || tab == .shows { tab = section == .films ? .films : .shows }
+        .onChange(of: app.section) { _, section in
+            if app.tvTab == .films || app.tvTab == .shows { app.tvTab = section == .films ? .films : .shows }
         }
         .onChange(of: app.showsServers, initial: true) { _, wanted in
             guard wanted else { return }
-            tab = .servers
+            app.tvTab = .servers
             app.showsServers = false
         }
     }
@@ -63,31 +67,21 @@ struct TVHomeScreen: View {
     }
 }
 
-/// The merged catalog as a grid of posters, films or shows, under the row
-/// of things to carry on with. A title with no online copy is greyed out
-/// with the reason.
-struct TVLibraryScreen: View {
-    @Environment(AppModel.self) private var app
-    let section: LibrarySection
+/// What the tabs show before there is anything to browse: no servers yet,
+/// or nothing loaded yet. Nil once there is a catalog.
+struct TVLibraryEmptyState: View {
+    @Environment(AppModel.self) private var environmentApp
+    private let noServers: Bool
+    private let loaded: Bool
 
-    private var isEmpty: Bool { app.entries.isEmpty && app.showEntries.isEmpty }
-
-    private var sectionIsEmpty: Bool {
-        section == .films ? app.entries.isEmpty : app.showEntries.isEmpty
-    }
-
-    /// Remotes that are not online, which explain greyed-out titles.
-    private var troubled: [Remote] {
-        app.remotes.filter {
-            switch app.health(of: $0.id) {
-            case .offline, .needsSignIn, .reconnecting: true
-            case .online, .unknown: false
-            }
-        }
+    init?(app: AppModel) {
+        guard app.entries.isEmpty, app.showEntries.isEmpty else { return nil }
+        noServers = app.remotes.isEmpty
+        loaded = app.hasLoadedLibrary
     }
 
     var body: some View {
-        if app.remotes.isEmpty, isEmpty {
+        if noServers {
             ContentUnavailableView {
                 Label("No servers yet", systemImage: "server.rack")
             } description: {
@@ -96,53 +90,45 @@ struct TVLibraryScreen: View {
                 appear here by themselves, through iCloud Keychain. You can also add one here.
                 """)
             } actions: {
-                Button("Servers") { app.showsServers = true }
+                Button("Servers") { environmentApp.showsServers = true }
             }
-        } else if isEmpty {
+        } else {
             ContentUnavailableView(
-                app.hasLoadedLibrary ? "Nothing here yet" : "Loading…",
+                loaded ? "Nothing here yet" : "Loading…",
                 systemImage: "film.stack",
                 description: Text("Films and shows appear once one of your servers has answered.")
             )
-        } else if sectionIsEmpty {
-            ContentUnavailableView(
-                section == .films ? "No films" : "No shows",
-                systemImage: section == .films ? "film.stack" : "tv",
-                description: Text("None of your servers has any.")
-            )
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 44) {
-                    if !troubled.isEmpty {
-                        TVServerTrouble(remotes: troubled)
-                    }
-                    if !app.continueWatching.isEmpty {
-                        TVContinueWatchingRow(items: app.continueWatching)
-                    }
-                    TVFavouritesRow(section: section)
-                    TVPosterGrid(films: section == .films ? app.entries : [], shows: section == .shows ? app.showEntries : [])
-                }
-            }
         }
     }
 }
 
-/// Posters in a grid: films, shows, or both.
-struct TVPosterGrid: View {
-    var films: [LibraryEntry] = []
-    var shows: [ShowEntry] = []
+/// Films and shows in a grid of posters.
+struct TVItemGrid: View {
+    let items: [CatalogItem]
+    /// Shown under a title in place of its usual line.
+    var caption: (CatalogItem) -> String? = { _ in nil }
 
     var body: some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 240, maximum: 260), spacing: 48, alignment: .top)],
             spacing: 56
         ) {
-            ForEach(films) { entry in
-                TVFilmLink(entry: entry)
+            ForEach(items) { item in
+                TVItemLink(item: item, caption: caption(item))
             }
-            ForEach(shows) { entry in
-                TVShowLink(entry: entry)
-            }
+        }
+    }
+}
+
+/// A film's or show's poster, opening its page, with its menu.
+struct TVItemLink: View {
+    let item: CatalogItem
+    var caption: String?
+
+    var body: some View {
+        switch item {
+        case let .movie(entry): TVFilmLink(entry: entry, caption: caption)
+        case let .show(entry): TVShowLink(entry: entry, caption: caption)
         }
     }
 }
@@ -152,11 +138,12 @@ struct TVPosterGrid: View {
 struct TVFilmLink: View {
     @Environment(AppModel.self) private var app
     let entry: LibraryEntry
+    var caption: String?
 
     var body: some View {
         let isPlayed = app.watchEntry(for: entry.movie)?.isPlayed == true
         NavigationLink(value: Route.title(entry.id)) {
-            TVPosterCard(entry: entry)
+            TVPosterCard(entry: entry, caption: caption)
         }
         .buttonStyle(.card)
         .contextMenu {
@@ -172,11 +159,12 @@ struct TVFilmLink: View {
 struct TVShowLink: View {
     @Environment(AppModel.self) private var app
     let entry: ShowEntry
+    var caption: String?
 
     var body: some View {
         let isWatched = app.isWatched(entry)
         NavigationLink(value: Route.show(entry.id)) {
-            TVShowCard(entry: entry)
+            TVShowCard(entry: entry, caption: caption)
         }
         .buttonStyle(.card)
         .contextMenu {
@@ -188,41 +176,25 @@ struct TVShowLink: View {
     }
 }
 
-/// The favourite films or shows, most recently added first, in a row above
-/// the grid. Nothing is shown when there are none.
-private struct TVFavouritesRow: View {
+/// The favourite films and shows, most recently added first. Nothing is
+/// shown when there are none.
+struct TVFavouritesRow: View {
     @Environment(AppModel.self) private var app
-    let section: LibrarySection
 
     var body: some View {
-        let films = section == .films ? app.favouriteFilms : []
-        let shows = section == .shows ? app.favouriteShows : []
+        let films = app.favouriteFilms
+        let shows = app.favouriteShows
         if !films.isEmpty || !shows.isEmpty {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Favourites")
-                    .font(.headline)
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 48) {
-                        ForEach(films) { entry in
-                            TVFilmLink(entry: entry).frame(width: 250)
-                        }
-                        ForEach(shows) { entry in
-                            TVShowLink(entry: entry).frame(width: 250)
-                        }
-                    }
-                }
-                .scrollClipDisabled()
+            TVRow(title: "Favourites") {
+                ForEach(films) { TVFilmLink(entry: $0).frame(width: TVMetrics.posterWidth) }
+                ForEach(shows) { TVShowLink(entry: $0).frame(width: TVMetrics.posterWidth) }
             }
-            // A row narrower than the screen is missed when moving down from
-            // the far right without this.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .focusSection()
         }
     }
 }
 
-/// Says which servers are away or reconnecting, above the grid.
-private struct TVServerTrouble: View {
+/// Says which servers are away or reconnecting, above the rows.
+struct TVServerTrouble: View {
     @Environment(AppModel.self) private var app
     let remotes: [Remote]
 
@@ -246,6 +218,7 @@ private struct TVServerTrouble: View {
 struct TVPosterCard: View {
     @Environment(AppModel.self) private var app
     let entry: LibraryEntry
+    var caption: String?
 
     var body: some View {
         let reason = entry.unavailableReason(serverName: app.serverName)
@@ -253,7 +226,7 @@ struct TVPosterCard: View {
 
         TVCardLayout(
             title: entry.movie.title,
-            line: entry.movie.year.map { String($0) },
+            line: caption ?? entry.movie.year.map { String($0) },
             reason: reason
         ) {
             PosterImage(title: entry.movie.title, sources: app.posterSources(for: entry))
@@ -278,11 +251,12 @@ struct TVPosterCard: View {
 struct TVShowCard: View {
     @Environment(AppModel.self) private var app
     let entry: ShowEntry
+    var caption: String?
 
     var body: some View {
         TVCardLayout(
             title: entry.show.title,
-            line: entry.availabilitySummary,
+            line: caption ?? entry.availabilitySummary,
             reason: entry.unavailableReason(health: { app.health(of: $0) }, serverName: app.serverName)
         ) {
             PosterImage(title: entry.show.title, systemImage: "tv", sources: app.posterSources(for: entry))
@@ -298,7 +272,7 @@ struct TVShowCard: View {
 
 /// A poster with its name under it, greyed with the reason when it cannot
 /// be played.
-private struct TVCardLayout<Poster: View>: View {
+struct TVCardLayout<Poster: View>: View {
     let title: String
     let line: String?
     let reason: String?
@@ -363,9 +337,9 @@ struct TVProgressBar: View {
     }
 }
 
-/// What to carry on with, in a row above the grid: the next episode of each
-/// show the person has started, and films stopped partway through.
-private struct TVContinueWatchingRow: View {
+/// What to carry on with, in a row: the next episode of each show the
+/// person has started, and films stopped partway through.
+struct TVContinueWatchingRow: View {
     @Environment(AppModel.self) private var app
     let items: [ContinueItem]
 
@@ -397,6 +371,7 @@ private struct TVContinueWatchingRow: View {
             }
             .scrollClipDisabled()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .focusSection()
     }
 
@@ -499,32 +474,5 @@ private struct TVContinueCard: View {
             else { return nil }
             return (next.position, length)
         }
-    }
-}
-
-/// Films and shows by name, original title, people, genres, studios,
-/// collections, tags and overview. Typing with a remote is slow, so it
-/// finds as each letter is entered.
-struct TVSearchScreen: View {
-    @Environment(AppModel.self) private var app
-    @State private var search = ""
-
-    private var words: String { search.trimmingCharacters(in: .whitespaces) }
-
-    var body: some View {
-        let films = words.isEmpty ? [] : app.films(matching: words)
-        let shows = words.isEmpty ? [] : app.shows(matching: words)
-        ScrollView {
-            if words.isEmpty {
-                Text("Search films and shows by title, person or genre.")
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 60)
-            } else if films.isEmpty, shows.isEmpty {
-                ContentUnavailableView.search(text: search)
-            } else {
-                TVPosterGrid(films: films, shows: shows)
-            }
-        }
-        .searchable(text: $search, prompt: "Films and shows")
     }
 }

@@ -22,17 +22,27 @@ struct TVTitleScreen: View {
 
     var body: some View {
         if let entry {
-            HStack(alignment: .top, spacing: 70) {
-                PosterImage(title: entry.movie.title, sources: app.posterSources(for: entry))
-                    .saturation(entry.isPlayable ? 1 : 0)
-                    .opacity(entry.isPlayable ? 1 : 0.5)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .frame(width: 420)
-                details(entry)
-                Spacer(minLength: 0)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 60) {
+                    HStack(alignment: .top, spacing: 70) {
+                        PosterImage(title: entry.movie.title, sources: app.posterSources(for: entry))
+                            .saturation(entry.isPlayable ? 1 : 0)
+                            .opacity(entry.isPlayable ? 1 : 0.5)
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .frame(width: 420)
+                        details(entry)
+                        Spacer(minLength: 0)
+                    }
+                    TVTitleExtras(
+                        id: .movie(entry.id),
+                        metadata: entry.movie.metadata,
+                        collections: app.collections(containing: entry.movie)
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.top, 20)
+                .padding(.bottom, 40)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.top, 20)
         } else {
             ContentUnavailableView(
                 "No longer in the library",
@@ -115,6 +125,7 @@ struct TVTitleScreen: View {
         var facts: [String] = []
         if let year = movie.year { facts.append(String(year)) }
         if let runtime = movie.runtime { facts.append(runtime.formattedAsLength) }
+        facts += movie.metadata.factsForTV
         if watch?.isPlayed == true { facts.append("Watched") }
         return facts.joined(separator: " · ")
     }
@@ -142,6 +153,17 @@ private struct TVCopyRow: View {
         var facts: [String] = []
         if let container = source.container { facts.append(container.uppercased()) }
         if let size = source.sizeInBytes { facts.append(size.formatted(.byteCount(style: .file))) }
+        return facts
+    }
+}
+
+extension MergedMetadata {
+    /// The age rating and the scores, for a title's line of facts.
+    var factsForTV: [String] {
+        var facts: [String] = []
+        if let rating = officialRating { facts.append(rating) }
+        if let score = communityRating { facts.append("★ \(score.formatted(.number.precision(.fractionLength(1))))") }
+        if let critics = criticRating { facts.append("Critics \(Int(critics.rounded()))%") }
         return facts
     }
 }

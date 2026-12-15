@@ -41,7 +41,13 @@ struct TVShowScreen: View {
                         Spacer(minLength: 0)
                     }
                     episodes(entry, next: next)
+                    TVTitleExtras(
+                        id: .show(entry.id),
+                        metadata: entry.show.metadata,
+                        collections: app.collections(containing: entry.show)
+                    )
                 }
+                .padding(.bottom, 40)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
@@ -130,6 +136,7 @@ struct TVShowScreen: View {
     private func facts(_ entry: ShowEntry, isWatched: Bool) -> String {
         var facts: [String] = []
         if let year = entry.show.year { facts.append(String(year)) }
+        facts += entry.show.metadata.factsForTV
         let seasons = entry.seasons.count(where: { !$0.isSpecials })
         if seasons > 0 { facts.append(seasons == 1 ? "1 season" : "\(seasons) seasons") }
         facts.append(entry.episodeCount == 1 ? "1 episode" : "\(entry.episodeCount) episodes")

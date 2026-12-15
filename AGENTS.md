@@ -343,7 +343,22 @@ may change how the other app builds or behaves.**
   of `App/` the TV target leaves out (the other platforms' entry point,
   screens and debug screens); the other target leaves out `App/TV`. A view
   both need goes in a file both build (`App/Screens/Posters.swift`,
-  `Formatting.swift`, `SignInProblem.swift`).
+  `Formatting.swift`, `SignInProblem.swift`, `FlowLayout.swift`,
+  `FilterForm.swift`), and what both browsing screens say of the catalog
+  (`PersonCredits`, the count lines) in `App/Model/Browse.swift`.
+- **It browses as the other platforms do.** Tabs along the top: Home,
+  Films, Shows, Search, Servers (`TVTab`, kept in `AppModel.tvTab`;
+  `AppModel.tab` stays at home on the TV, since one navigation, `path`,
+  goes over every tab). Home has the other app's rows from
+  `BrowseSnapshot`, each ending in a "See All" card, and the genres as
+  buttons. Films, Shows and Search are grids with a Sort menu and a
+  Filters button above them (`TVGridControls`); the filters are the other
+  platforms' `FilterForm` in a sheet (age ratings on a page of their own,
+  since tvOS has no disclosure groups), kept per grid as there. Search is
+  `.searchable` over `AppModel.searchText`. Every `Route` has a TV screen
+  (`App/TV/TVBrowseScreens.swift`); `.downloads` says downloads are kept
+  elsewhere. A film's and a show's page end with its collections, genres,
+  directors and writers as buttons, the cast and More Like This.
 - **Everything is reached by moving the focus with the remote.** Something
   that cannot take the focus cannot be scrolled to or pressed: text that
   must be read in full is made focusable (the licence texts), and a row
@@ -1018,8 +1033,9 @@ or sorts goes through it; do not filter `entries` by hand.
 
 ## Browsing
 
-The Mac, iPad and iPhone app (not the Apple TV's, which has its own
-screens) opens on a home screen of rows.
+The Mac, iPad and iPhone app opens on a home screen of rows. The Apple
+TV has the same rows, grids and pages in screens of its own (see "Apple
+TV").
 
 - **Navigation is one `TabView` with `.sidebarAdaptable`**: a sidebar on
   the Mac and the iPad (Home, Films, Shows, Genres, Collections, Search),
@@ -1045,9 +1061,10 @@ screens) opens on a home screen of rows.
 - **More Like This** on a title's page is `LibraryIndex.related(to:)` in
   the `Search` module: shared genres first, then shared people and
   collections, then the same kind, then the audience score.
-- Every route is a `Route` case; the Apple TV's navigation shows nothing
-  for the new ones until it has screens for them.
-- `POTLUCK_TAB`, `POTLUCK_BROWSE` (`genre:<name>`, `person:<name>`,
+- Every route is a `Route` case, and the Apple TV has a screen for each
+  (see "Apple TV"). A new route needs one there too.
+- `POTLUCK_TAB` (on the TV its own tabs: `home`, `films`, `shows`,
+  `search`, `servers`), `POTLUCK_BROWSE` (`genre:<name>`, `person:<name>`,
   `collection:<part of a name>`, `genres`, `collections`, `recentlyAdded`,
   `newEpisodes`) and `POTLUCK_FILTER_PANEL=1` drive them from a terminal.
 

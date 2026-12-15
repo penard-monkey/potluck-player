@@ -36,9 +36,20 @@ struct TVRootView: View {
                         TVTitleScreen(id: id)
                     case let .show(id):
                         TVShowScreen(id: id)
-                    default:
-                        // The browsing pages are the other platforms' for now.
-                        EmptyView()
+                    case let .genre(name):
+                        TVGenreScreen(name: name)
+                    case let .person(name):
+                        TVPersonScreen(name: name)
+                    case let .collection(id):
+                        TVCollectionScreen(id: id)
+                    case .genres:
+                        TVGenresScreen()
+                    case .collections:
+                        TVCollectionsScreen()
+                    case .recentlyAdded, .newEpisodes:
+                        TVTitleListScreen(route: route)
+                    case .downloads:
+                        TVUnavailableRoute()
                     }
                 }
         }
