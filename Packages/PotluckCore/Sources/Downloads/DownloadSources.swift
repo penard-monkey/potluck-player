@@ -21,6 +21,9 @@ public struct DownloadCopy: Sendable, Equatable {
     /// False while its server is reconnecting (`RemoteHealth.reconnecting`):
     /// still a copy to try, after those whose server answers.
     public var isAnswering = true
+    /// For an episode's copy, every episode its file holds; more than one
+    /// for a file holding several. Empty for a film or when unknown.
+    public var episodeNumbers: [EpisodeNumber] = []
 
     public init(id: CopyID, mediaSourceID: String?, video: VideoInfo?, sizeInBytes: Int64?, container: String?, runtime: TimeInterval?) {
         self.id = id
@@ -39,6 +42,7 @@ public struct DownloadCopy: Sendable, Equatable {
     public init(_ copy: EpisodeCopy) {
         let source = copy.sources.first
         self.init(id: copy.id, mediaSourceID: source?.id, video: source?.video, sizeInBytes: source?.sizeInBytes, container: source?.container, runtime: copy.runtime)
+        episodeNumbers = copy.numbers
     }
 
     /// The size a download of this copy at `quality` is made at: the

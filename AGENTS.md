@@ -1124,9 +1124,31 @@ server.
   says how many segments it carries on with and the throughput in bytes a
   second, every 30 seconds and on average at the end, never a playlist's
   or a segment's address.
+- **A season or a whole show in one go**: on a show's page, the season's
+  Download menu (a tap is 1080p, held for the other sizes) and the show's
+  ("All Episodes", every numbered episode outside the specials, and
+  "Unwatched Episodes", those the app's history has not watched, from the
+  next episode on). `EpisodeBatch` (in the core) plans it: one download
+  per episode, in season and episode order, skipping what is downloaded or
+  on its way; a file holding several episodes is downloaded once and
+  covers them all (`Download.otherEpisodes`); specials only when their
+  season is chosen; episodes with no number never. Episodes with no copy
+  online are queued and wait. Before anything is queued the person is told
+  how many and about how much (the file's size, or the level's bitrate
+  over the length, never more than the file) and warned when that is more
+  than the space left. `EpisodeDownloadState` gives the season's and the
+  show's state ("4 of 10 Downloaded"), with Cancel Downloads (unfinished)
+  and Remove Downloads (all). The Downloads list groups episodes under
+  their show and season (`DownloadGroup`).
 - `POTLUCK_DOWNLOAD='Tears of Steel@480p'` downloads at launch in a debug
   build (with `POTLUCK_EPISODE` for a show), and `POTLUCK_TAB=downloads`
-  shows the list. `POTLUCK_DOWNLOAD_BLIP=20` drops every download's
+  shows the list. `POTLUCK_DOWNLOAD_SEASON='<show>@s1'` (`@all`,
+  `@unwatched`, then an optional `@720p`) opens the show's page with the
+  confirmation up and queues nothing; `POTLUCK_DOWNLOAD_CONFIRM=1` queues
+  it at once. `POTLUCK_DOWNLOAD_MENU=season` (or `show`) shows that menu's
+  items in a popover, for pictures. Against the servers on the virtual
+  machine only without `POTLUCK_DOWNLOAD_CONFIRM`.
+  `POTLUCK_DOWNLOAD_BLIP=20` drops every download's
   connection 20 seconds after launch, as a network blip would (`=20,45`
   for several). The dev films are the ones to download: never download
   from the servers on the virtual machine, whose library is the person's.

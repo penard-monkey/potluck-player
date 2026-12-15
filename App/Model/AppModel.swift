@@ -80,6 +80,9 @@ final class AppModel {
     #if !os(tvOS)
     /// Films and episodes downloaded to this device.
     let downloads: DownloadsModel
+    /// `POTLUCK_DOWNLOAD_SEASON`: a season or a show to ask about
+    /// downloading, which its page takes once open.
+    var launchEpisodeDownload: LaunchEpisodeDownload?
     #endif
     let loginStorage: LoginStorage
     let usesCloudKit: Bool

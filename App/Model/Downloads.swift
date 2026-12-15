@@ -86,7 +86,7 @@ final class DownloadsModel {
                     let finishedChanged = Set(downloads.filter(\.isDone).map(\.id)) != Set(all.filter(\.isDone).map(\.id))
                     all = downloads
                     if finishedChanged || bytesUsed == 0 { await refreshSpace() }
-                    await library.setDownloaded(Set(downloads.filter(\.isDone).map(\.item.historyID)))
+                    await library.setDownloaded(Set(downloads.filter(\.isDone).flatMap(\.historyIDs)))
                 }
             },
             Task { [self] in
@@ -105,8 +105,10 @@ final class DownloadsModel {
 
     // MARK: Looking up
 
+    /// The download of a film or episode: its own, or a file of several
+    /// episodes that holds it.
     func download(for ids: [MovieID]) -> Download? {
-        all.first { ids.contains($0.item.historyID) }
+        all.first { ids.contains($0.item.historyID) } ?? all.first { $0.covers(ids) }
     }
 
     func download(for entry: LibraryEntry) -> Download? {
@@ -120,12 +122,20 @@ final class DownloadsModel {
     /// The downloads of a show's episodes.
     func downloads(of show: ShowEntry) -> [Download] {
         let ids = Set(show.episodes.flatMap(\.episode.allIDs))
-        return all.filter { ids.contains($0.item.historyID) }
+        return all.filter { $0.historyIDs.contains(where: ids.contains) }
     }
+
+    /// Where the downloads of a season, or of any set of episodes, stand.
+    func state(of episodes: [EpisodeEntry]) -> EpisodeDownloadState {
+        EpisodeDownloadState(of: episodes, in: all)
+    }
+
+    /// The space left on the device, when the system says.
+    var availableBytes: Int64? { manager.store.availableBytes }
 
     /// The finished file of a film or an episode on this device.
     func file(for ids: [MovieID]) -> URL? {
-        guard let download = all.first(where: { $0.isDone && ids.contains($0.item.historyID) }) else { return nil }
+        guard let download = all.first(where: { $0.isDone && $0.covers(ids) }) else { return nil }
         let url = manager.store.fileURL(of: download)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
@@ -143,13 +153,29 @@ final class DownloadsModel {
     }
 
     func download(_ episode: EpisodeEntry, of show: ShowEntry, at quality: DownloadQuality = .standard) {
-        let item = DownloadItem.episode(episode.id, show: show.id)
+        var download = Download(
+            item: .episode(episode.id, show: show.id), title: show.show.title, detail: episode.episode.label,
+            quality: quality, runtime: episode.nearestCopy?.runtime ?? episode.episode.runtime
+        )
+        // A file holding several episodes brings the others too.
+        if let copy = episode.nearestCopy ?? episode.episode.copies.first { download.cover(DownloadCopy(copy)) }
         Log.app("Download asked for \(Log.labels.episode(episode.episode.number, of: show.id)) at \(quality.rawValue)")
+        Task { await manager.download([download]) }
+    }
+
+    /// Queues every download of a season or a show, in order.
+    func queue(_ batch: EpisodeBatch) {
+        guard !batch.isEmpty else { return }
+        Log.app("Downloads asked for \(batch.count) episodes of \(Log.labels.show(batch.show)) at \(batch.quality.rawValue)")
+        Task { await manager.download(batch.downloads) }
+    }
+
+    /// Removes several downloads at once: a season's or a show's.
+    func remove(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
         Task {
-            await manager.download(
-                item, title: show.show.title, detail: episode.episode.label, quality: quality,
-                runtime: episode.nearestCopy?.runtime ?? episode.episode.runtime
-            )
+            await manager.remove(ids)
+            await refreshSpace()
         }
     }
 
@@ -170,6 +196,27 @@ final class DownloadsModel {
             await manager.removeAll()
             await refreshSpace()
         }
+    }
+}
+
+/// `POTLUCK_DOWNLOAD_SEASON`: what to ask about downloading, once the
+/// show's page is open.
+struct LaunchEpisodeDownload: Equatable {
+    let show: ShowID
+    let selection: EpisodeSelection
+    let quality: DownloadQuality
+}
+
+extension AppModel {
+    /// The downloads `selection` of `show` would add at `quality`, from
+    /// the app's history for "unwatched", before anything is queued.
+    func downloadPlan(_ selection: EpisodeSelection, of show: ShowEntry, at quality: DownloadQuality) -> EpisodeBatch {
+        EpisodeBatch(
+            selection, of: show, at: quality, existing: downloads.all,
+            isPlayed: { self.watchEntry(for: $0.episode)?.isPlayed == true },
+            next: nextEpisode(in: show)?.episode.episode.number,
+            detail: { $0.episode.label }
+        )
     }
 }
 #endif

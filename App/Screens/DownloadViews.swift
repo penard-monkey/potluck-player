@@ -143,6 +143,201 @@ struct DownloadButton: View {
     }
 }
 
+// MARK: - A season or a whole show
+
+/// A season's or a show's episodes asked for, waiting for the person to
+/// confirm before anything is queued.
+struct EpisodeDownloadRequest: Identifiable {
+    let id = UUID()
+    let batch: EpisodeBatch
+    /// What was asked for, for the question: "Season 1", "All Episodes".
+    let name: String
+}
+
+/// One way of choosing episodes to download, with its name in the menu.
+struct EpisodeDownloadChoice {
+    let selection: EpisodeSelection
+    /// "Season 1", "All Episodes", "Unwatched Episodes".
+    let name: String
+}
+
+/// The download menu of a season (tap downloads it at 1080p, hold for the
+/// other sizes) or of a show (all episodes or the unwatched ones), with its
+/// state: how many are downloaded, and whether some are on their way.
+struct EpisodeDownloadMenu: View {
+    @Environment(AppModel.self) private var app
+    let show: ShowEntry
+    /// The episodes whose state it shows: the season's, or the show's.
+    let episodes: [EpisodeEntry]
+    let choices: [EpisodeDownloadChoice]
+    /// "Season" or "Show", for the label before anything is downloaded.
+    let noun: String
+    @Binding var request: EpisodeDownloadRequest?
+
+    var body: some View {
+        let state = app.downloads.state(of: episodes)
+        Group {
+            if choices.count == 1, !state.isComplete {
+                Menu {
+                    EpisodeDownloadItems(show: show, state: state, choices: choices, request: $request)
+                } label: {
+                    label(state)
+                } primaryAction: {
+                    EpisodeDownloadItems.ask(choices[0], at: .standard, show: show, app: app, request: $request)
+                }
+            } else {
+                Menu {
+                    EpisodeDownloadItems(show: show, state: state, choices: choices, request: $request)
+                } label: {
+                    label(state)
+                }
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help(choices.count == 1 ? "Download the \(noun.lowercased()) at 1080p; hold for other sizes" : "Download episodes of the show")
+    }
+
+    @ViewBuilder
+    private func label(_ state: EpisodeDownloadState) -> some View {
+        if state.isComplete {
+            Label("\(noun) Downloaded", systemImage: "checkmark.circle.fill")
+        } else if state.isEmpty {
+            Label("Download \(noun)", systemImage: "arrow.down.circle")
+        } else if state.active > 0 {
+            Label {
+                Text("\(state.downloaded) of \(state.episodes) Downloaded").monospacedDigit()
+            } icon: {
+                DownloadRing(progress: state.progress)
+            }
+        } else {
+            Label("\(state.downloaded) of \(state.episodes) Downloaded", systemImage: "arrow.down.circle")
+        }
+    }
+}
+
+/// What a season's or a show's download menu offers: the sizes for each
+/// choice, then cancelling what is still on its way and removing what is
+/// there. Also shown in a popover for pictures (`POTLUCK_DOWNLOAD_MENU`).
+struct EpisodeDownloadItems: View {
+    @Environment(AppModel.self) private var app
+    let show: ShowEntry
+    let state: EpisodeDownloadState
+    let choices: [EpisodeDownloadChoice]
+    @Binding var request: EpisodeDownloadRequest?
+
+    var body: some View {
+        if !state.isComplete {
+            ForEach(choices, id: \.name) { choice in
+                if choices.count == 1 {
+                    Section("Download \(choice.name)") { sizes(for: choice) }
+                } else {
+                    Menu("Download \(choice.name)", systemImage: "arrow.down.circle") { sizes(for: choice) }
+                }
+            }
+        }
+        let downloads = app.downloads
+        if !state.unfinishedIDs.isEmpty {
+            Button("Cancel Downloads", systemImage: "xmark") { downloads.remove(state.unfinishedIDs) }
+        }
+        if !state.downloadIDs.isEmpty {
+            Button("Remove Downloads", systemImage: "trash", role: .destructive) { downloads.remove(state.downloadIDs) }
+        }
+    }
+
+    private func sizes(for choice: EpisodeDownloadChoice) -> some View {
+        ForEach(offeredSizes) { quality in
+            Button(Self.sizeName(quality)) {
+                Self.ask(choice, at: quality, show: show, app: app, request: $request)
+            }
+        }
+    }
+
+    /// "1080p, 6 Mbps".
+    static func sizeName(_ quality: DownloadQuality) -> String {
+        quality == .original ? "Original" : "\(quality.rawValue), \(quality.level.label)"
+    }
+
+    /// Works out what the choice adds and asks the person to confirm.
+    @MainActor
+    static func ask(_ choice: EpisodeDownloadChoice, at quality: DownloadQuality, show: ShowEntry, app: AppModel, request: Binding<EpisodeDownloadRequest?>) {
+        request.wrappedValue = EpisodeDownloadRequest(batch: app.downloadPlan(choice.selection, of: show, at: quality), name: choice.name)
+    }
+}
+
+extension View {
+    /// Asks before queueing a season's or a show's downloads: how many
+    /// episodes, about how much, and whether that is more than the space
+    /// left on the device.
+    func episodeDownloadConfirmation(_ request: Binding<EpisodeDownloadRequest?>) -> some View {
+        modifier(EpisodeDownloadConfirmation(request: request))
+    }
+}
+
+private struct EpisodeDownloadConfirmation: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Binding var request: EpisodeDownloadRequest?
+
+    func body(content: Content) -> some View {
+        let shown = request
+        content.alert(
+            shown.map(title) ?? "",
+            isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
+            presenting: shown
+        ) { asked in
+            if asked.batch.isEmpty {
+                Button("OK") {}
+            } else {
+                Button(asked.batch.count == 1 ? "Download 1 Episode" : "Download \(asked.batch.count) Episodes") {
+                    app.downloads.queue(asked.batch)
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        } message: { asked in
+            Text(message(asked))
+        }
+    }
+
+    private func title(_ asked: EpisodeDownloadRequest) -> String {
+        asked.batch.isEmpty ? "Nothing to Download" : "Download \(asked.name)?"
+    }
+
+    private func message(_ asked: EpisodeDownloadRequest) -> String {
+        let batch = asked.batch
+        if batch.isEmpty {
+            return batch.alreadyThere > 0
+                ? "Every episode is already downloaded or on its way."
+                : "There are no episodes to download."
+        }
+        let size = batch.quality == .original ? "Original" : batch.quality.rawValue
+        let episodes = batch.count == 1 ? "1 episode" : "\(batch.count) episodes"
+        var lines: [String] = []
+        if batch.estimatedBytes > 0 {
+            var bytes = "about \(batch.estimatedBytes.formatted(.byteCount(style: .file)))"
+            if batch.unknownSizes > 0 { bytes += ", and \(batch.unknownSizes) of unknown size" }
+            lines.append("\(episodes) at \(size), \(bytes).")
+        } else {
+            lines.append("\(episodes) at \(size).")
+        }
+        if batch.alreadyThere > 0 {
+            lines.append(batch.alreadyThere == 1
+                ? "1 other is already downloaded or on its way."
+                : "\(batch.alreadyThere) others are already downloaded or on their way.")
+        }
+        if batch.waitingCount > 0 {
+            lines.append(batch.waitingCount == 1
+                ? "1 has no server online now and will wait for one."
+                : "\(batch.waitingCount) have no server online now and will wait for one.")
+        }
+        let available = app.downloads.availableBytes
+        if batch.exceeds(available: available), let available {
+            lines.append("That is more than the \(available.formatted(.byteCount(style: .file))) free on this device.")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 /// A small ring filling as a download comes in.
 struct DownloadRing: View {
     let progress: Double?
@@ -325,22 +520,39 @@ struct DownloadsScreen: View {
 
     var body: some View {
         let downloads = app.downloads
-        let active = downloads.all.filter { !$0.isDone }
-        let done = downloads.all.filter(\.isDone).reversed()
+        let groups = DownloadGroup.grouped(downloads.all)
+        let films = groups.compactMap { group -> Download? in
+            if case let .film(download) = group { return download }
+            return nil
+        }
+        let shows = groups.compactMap { group -> DownloadGroup.ShowDownloads? in
+            if case let .show(show) = group { return show }
+            return nil
+        }
         List {
             Section {
                 LabeledContent("On this device", value: downloads.bytesUsed.formatted(.byteCount(style: .file)))
             } footer: {
                 Text("Downloads stay on this device only. They are not backed up or synced, and they play with no server online.")
             }
-            if !active.isEmpty {
-                Section("Downloading") {
-                    ForEach(active) { DownloadRow(download: $0) }
+            if !films.isEmpty {
+                Section("Films") {
+                    ForEach(films) { DownloadRow(download: $0) }
                 }
             }
-            if !done.isEmpty {
-                Section("Downloaded") {
-                    ForEach(Array(done)) { DownloadRow(download: $0) }
+            // Each show's episodes under it, by season, in order.
+            ForEach(shows) { show in
+                Section {
+                    ForEach(show.seasons) { season in
+                        if show.seasons.count > 1 || season.number != 1 {
+                            Text(seasonName(season.number))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(season.downloads) { DownloadRow(download: $0, showsTitle: false) }
+                    }
+                } header: {
+                    ShowDownloadsHeader(show: show)
                 }
             }
         }
@@ -368,12 +580,62 @@ struct DownloadsScreen: View {
             Text("They can be downloaded again while a server holding them is online.")
         }
     }
+
+    private func seasonName(_ number: Int?) -> String {
+        switch number {
+        case nil: "Other"
+        case 0: "Specials"
+        case let number?: "Season \(number)"
+        }
+    }
 }
 
-/// One download in the list.
+/// A show's heading in the downloads list: its name, how many episodes
+/// and how many are still coming, and what can be done with them all.
+private struct ShowDownloadsHeader: View {
+    @Environment(AppModel.self) private var app
+    let show: DownloadGroup.ShowDownloads
+
+    var body: some View {
+        let all = show.downloads
+        let unfinished = Set(all.filter { !$0.isDone }.map(\.id))
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(show.title)
+                Text(summary(all, unfinished: unfinished.count))
+                    .font(.caption)
+                    .textCase(nil)
+            }
+            Spacer()
+            Menu {
+                if !unfinished.isEmpty {
+                    Button("Cancel Downloads", systemImage: "xmark") { app.downloads.remove(unfinished) }
+                }
+                Button("Remove Downloads", systemImage: "trash", role: .destructive) {
+                    app.downloads.remove(Set(all.map(\.id)))
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("Downloads of this show")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .fixedSize()
+        }
+    }
+
+    private func summary(_ all: [Download], unfinished: Int) -> String {
+        let count = all.count == 1 ? "1 episode" : "\(all.count) episodes"
+        return unfinished == 0 ? count : "\(count) · \(unfinished) still to come"
+    }
+}
+
+/// One download in the list. Under a show's heading, `showsTitle` false
+/// leads with the episode instead of the show's name.
 private struct DownloadRow: View {
     @Environment(AppModel.self) private var app
     let download: Download
+    var showsTitle = true
 
     var body: some View {
         let found = DownloadedTitle(download, in: app)
@@ -386,10 +648,10 @@ private struct DownloadRow: View {
                         .frame(width: 48)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(download.title)
+                        Text(showsTitle ? download.title : download.detail ?? download.title)
                             .font(.body.weight(.medium))
                             .lineLimit(1)
-                        Text([download.detail, DownloadState.quality(download)].compactMap { $0 }.joined(separator: " · "))
+                        Text([showsTitle ? download.detail : nil, DownloadState.quality(download)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if !download.isDone {

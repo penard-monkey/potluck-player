@@ -65,6 +65,10 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     public var resolvedQuality: DownloadQuality?
     /// The copy it comes, or came, from.
     public var copyID: CopyID?
+    /// For an episode in a file holding several: the history IDs of the
+    /// other episodes in it, which the file covers too. Nil otherwise, and
+    /// in lists saved before it existed.
+    public var otherEpisodes: [MovieID]?
     public var mediaSourceID: String?
     /// The length of the film or of the file, when known.
     public var runtime: TimeInterval?
@@ -101,6 +105,35 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     }
 
     public var isDone: Bool { state == .done }
+
+    /// Every episode or film the file holds: its item's, then the other
+    /// episodes of a file holding several.
+    public var historyIDs: [MovieID] {
+        [item.historyID] + (otherEpisodes ?? [])
+    }
+
+    /// True when the file holds the film or episode known by any of `ids`.
+    public func covers(_ ids: [MovieID]) -> Bool {
+        historyIDs.contains(where: ids.contains)
+    }
+
+    /// The copy it is coming from now. For an episode, the other episodes
+    /// that copy's file holds are covered too.
+    mutating func chose(_ copy: DownloadCopy) {
+        copyID = copy.id
+        mediaSourceID = copy.mediaSourceID
+        cover(copy)
+    }
+
+    /// For an episode, notes the other episodes `copy`'s file holds, which
+    /// downloading it brings too. A copy that does not say leaves it.
+    public mutating func cover(_ copy: DownloadCopy) {
+        if case let .episode(id, show) = item, !copy.episodeNumbers.isEmpty {
+            let showID = id.episode?.show ?? show
+            let others = copy.episodeNumbers.filter { $0 != id.episode?.number }.map { MovieID.episode($0, of: showID) }
+            otherEpisodes = others.isEmpty ? nil : others
+        }
+    }
 
     /// How far it has come, from 0 to 1, when the size is known. An
     /// estimate never reaches 1 before the end.
