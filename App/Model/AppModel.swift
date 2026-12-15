@@ -131,6 +131,11 @@ final class AppModel {
     /// The tab or sidebar item on show (Mac, iPad and iPhone; the Apple
     /// TV has its own tabs).
     var tab: AppTab = .home
+    #if os(tvOS)
+    /// The Apple TV's tab along the top. `tab` stays at home there: one
+    /// navigation, `path`, goes over every tab.
+    var tvTab: TVTab = .home
+    #endif
     /// Each tab's own navigation.
     var paths: [AppTab: [Route]] = [:]
     /// The navigation of the tab on show.

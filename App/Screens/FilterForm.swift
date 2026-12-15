@@ -152,7 +152,11 @@ struct FilterForm: View {
         } header: {
             Text("Genres")
         } footer: {
+            #if os(tvOS)
+            Text("Select a genre once to include it and again to leave it out. Titles with any included genre are kept.")
+            #else
             Text("Tap a genre once to include it and again to leave it out. Titles with any included genre are kept.")
+            #endif
         }
     }
 
@@ -198,19 +202,34 @@ struct FilterForm: View {
         let ratings = app.browse.ageRatings
         if !ratings.isEmpty {
             Section {
-                DisclosureGroup(ratingsLabel) {
-                    ForEach(ratings, id: \.self) { rating in
-                        Toggle(rating, isOn: Binding {
-                            filters.wrappedValue.ageRatings.contains(rating)
-                        } set: { on in
-                            filters.wrappedValue.ageRatings.removeAll { $0 == rating }
-                            if on { filters.wrappedValue.ageRatings.append(rating) }
-                        })
-                    }
+                #if os(tvOS)
+                // The Apple TV has no disclosure groups: the ratings are a
+                // page of their own.
+                NavigationLink {
+                    Form { ratingToggles(ratings) }
+                        .navigationTitle("Age Rating")
+                } label: {
+                    LabeledContent("Age Rating", value: ratingsLabel)
                 }
+                #else
+                DisclosureGroup(ratingsLabel) {
+                    ratingToggles(ratings)
+                }
+                #endif
             } header: {
                 Text("Age Rating")
             }
+        }
+    }
+
+    private func ratingToggles(_ ratings: [String]) -> some View {
+        ForEach(ratings, id: \.self) { rating in
+            Toggle(rating, isOn: Binding {
+                filters.wrappedValue.ageRatings.contains(rating)
+            } set: { on in
+                filters.wrappedValue.ageRatings.removeAll { $0 == rating }
+                if on { filters.wrappedValue.ageRatings.append(rating) }
+            })
         }
     }
 

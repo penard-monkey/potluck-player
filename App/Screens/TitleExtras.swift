@@ -218,17 +218,3 @@ extension ShowEntry {
             + show.unnumbered.flatMap(\.copies).flatMap(\.sources))
     }
 }
-
-extension AppModel {
-    /// The collections a show is in.
-    func collections(containing show: MergedShow) -> [LibraryIndex.Collection] {
-        let ids = Set(show.allIDs)
-        return index?.collections.filter { $0.collection.showIDs.contains(where: ids.contains) } ?? []
-    }
-
-    /// The collections a film is in, under any of its IDs.
-    func collections(containing movie: MergedMovie) -> [LibraryIndex.Collection] {
-        let ids = Set(movie.allIDs)
-        return index?.collections.filter { $0.collection.movieIDs.contains(where: ids.contains) } ?? []
-    }
-}

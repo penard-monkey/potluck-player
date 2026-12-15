@@ -65,13 +65,14 @@ import WatchHistory
 ///   chooses it. Not on the Apple TV.
 /// - `POTLUCK_SECTION=shows`: show the grid of shows (`=films` for films).
 /// - `POTLUCK_TAB=search`: open this tab (`AppTab`: home, films, shows,
-///   genres, collections, search, downloads). Not on the Apple TV.
+///   genres, collections, search, downloads). On the Apple TV its own tabs
+///   (`TVTab`: home, films, shows, search, servers).
 /// - `POTLUCK_SEARCH`: type this in the search field (the Search tab's,
-///   which it opens; the grid's on the Apple TV).
+///   which it opens).
 /// - `POTLUCK_FILTERS='{"genres":["Animation"]}'`: set these filters
 ///   (`LibraryFilters` as JSON) on the section's grid, or with
 ///   `POTLUCK_TAB=search` on the Search tab's. `POTLUCK_FILTER_PANEL=1` opens
-///   the filters beside it.
+///   the filters beside it (on the Apple TV, over it).
 /// - `POTLUCK_BROWSE=genre:<name>`: open a page once the catalog is in:
 ///   `person:<name>`, `collection:<part of its name>`, `genres`,
 ///   `collections`, `recentlyAdded` or `newEpisodes`.
@@ -216,13 +217,27 @@ extension AppModel {
         if environment["POTLUCK_IMPORT"] != nil { await importHistoryAgain() }
         if let wanted = environment["POTLUCK_SECTION"], let section = LibrarySection(rawValue: wanted.capitalized) {
             self.section = section
+            #if os(tvOS)
+            tvTab = section == .films ? .films : .shows
+            #else
             tab = section == .films ? .films : .shows
+            #endif
         }
         if let wanted = environment["POTLUCK_TAB"] {
+            #if os(tvOS)
+            // The TV's own tabs; `tab` stays at home there.
+            if let tab = TVTab(rawValue: wanted) { tvTab = tab } else { Log.app("POTLUCK_TAB: no such tab") }
+            #else
             if let tab = AppTab(rawValue: wanted) { self.tab = tab } else { Log.app("POTLUCK_TAB: no such tab") }
+            #endif
         }
+        #if os(tvOS)
+        let isSearchTab = tvTab == .search || environment["POTLUCK_SEARCH"] != nil
+        #else
+        let isSearchTab = tab == .search
+        #endif
         if let json = environment["POTLUCK_FILTERS"] {
-            let scope: BrowseScope = tab == .search ? .search : section == .films ? .films : .shows
+            let scope: BrowseScope = isSearchTab ? .search : section == .films ? .films : .shows
             if let filters = try? JSONDecoder().decode(LibraryFilters.self, from: Data(json.utf8)) {
                 browseFilters[scope] = filters
             } else {
@@ -230,7 +245,7 @@ extension AppModel {
             }
         }
         if environment["POTLUCK_FILTER_PANEL"] != nil {
-            filterPanels.insert(tab == .search ? .search : section == .films ? .films : .shows)
+            filterPanels.insert(isSearchTab ? .search : section == .films ? .films : .shows)
         }
         if let wanted = environment["POTLUCK_SORT"] {
             let parts = wanted.split(separator: ":").map(String.init)
@@ -243,7 +258,9 @@ extension AppModel {
         }
         if let text = environment["POTLUCK_SEARCH"] {
             searchText = text
-            #if !os(tvOS)
+            #if os(tvOS)
+            tvTab = .search
+            #else
             tab = .search
             #endif
         }
