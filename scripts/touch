@@ -1,0 +1,63 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+# Starts the iPad or iPhone app in a simulator and touches it, for gestures
+# that launch requests cannot make, and takes pictures from a terminal.
+#
+#     scripts/touch <simulator> <steps> [folder for pictures] [NAME=value ...]
+#
+# <simulator> is the name or ID of a booted iPad or iPhone simulator.
+# <steps> are joined by commas:
+#     tap=0.5:0.5          a tap, at fractions of the window's width and height
+#     scrub=0.2>0.7        a drag along the player's time bar, 20% to 70%;
+#                          scrub=thumb>0.7 starts where its thumb is
+#     hold=0.2>0.7         the same, the finger kept down 3 s, with a picture
+#                          <folder>/dragging.png taken during it
+#     value                the time bar's value, printed in the output
+#     wait=3               three seconds
+#     shot=name            a picture, <folder>/name.png
+# NAME=value pairs are the app's launch requests (AGENTS.md), such as
+# POTLUCK_REMOTES and POTLUCK_OPEN; POTLUCK_TOUCH_ARGUMENTS holds launch
+# arguments, such as "-playerEngine vlc".
+#
+#     scripts/touch 'iPad (A16)' wait=12,tap=0.5:0.5,scrub=0.1>0.6,wait=3,shot=after \
+#       .worktrees-attachments/agent POTLUCK_DATA_DIR=/tmp/potluck-touch \
+#       POTLUCK_REMOTES='127.0.0.1:8196:viewer:potluck-dev' \
+#       POTLUCK_OPEN='Big Buck' POTLUCK_AUTOPLAY=1
+#
+# It builds the app and the test runner the first time, so run it through
+# the gate slot on a shared machine.
+
+set -eu
+cd "$(dirname "$0")/.."
+
+simulator=$1
+steps=$2
+shots=${3:-}
+[ $# -ge 3 ] && shift 3 || shift 2
+
+case $simulator in
+    *-*-*-*-*) destination="platform=iOS Simulator,id=$simulator" ;;
+    *) destination="platform=iOS Simulator,name=$simulator" ;;
+esac
+if [ -n "$shots" ]; then
+    mkdir -p "$shots"
+    shots=$(cd "$shots" && pwd)
+fi
+
+# xcodebuild hands the test what is named TEST_RUNNER_ in its environment.
+for pair in "$@"; do
+    export "TEST_RUNNER_$pair"
+done
+export TEST_RUNNER_POTLUCK_TOUCH_STEPS="$steps"
+export TEST_RUNNER_POTLUCK_TOUCH_SHOTS="$shots"
+
+[ -d PotluckPlayer.xcodeproj ] || xcodegen generate
+exec xcodebuild test -project PotluckPlayer.xcodeproj -scheme PotluckPlayerTouch \
+    -destination "$destination" -derivedDataPath .build/xcode \
+    ${POTLUCK_PACKAGES_DIR:+-clonedSourcePackagesDirPath "$POTLUCK_PACKAGES_DIR"} \
+    -quiet
