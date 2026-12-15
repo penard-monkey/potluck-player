@@ -69,12 +69,14 @@ struct ShowDetailScreen: View {
                 .episodeDownloadConfirmation($downloadRequest)
                 .onAppear { takeLaunchDownload(entry) }
                 .onChange(of: app.launchEpisodeDownload) { takeLaunchDownload(entry) }
+                #if DEBUG
                 .task {
                     // After the page has settled, so the popover has its place.
                     guard let wanted = AppModel.downloadMenuPicture else { return }
                     try? await Task.sleep(for: .seconds(1))
                     menuPicture = wanted
                 }
+                #endif
             } else {
                 ContentUnavailableView(
                     "No longer in the library",
