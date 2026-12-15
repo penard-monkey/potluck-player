@@ -93,7 +93,9 @@ final class PlaybackModel: Identifiable {
     /// AirPlay device and back.
     private(set) var player: any Player
 
-    private(set) var phase: Phase = .loading
+    private(set) var phase: Phase = .loading {
+        didSet { if phase != oldValue { nowPlayingChanged() } }
+    }
     private(set) var position: Duration
     /// The title's length, when the catalog knows it.
     let duration: Duration?
@@ -111,7 +113,9 @@ final class PlaybackModel: Identifiable {
     /// Its own chapters, if it has any.
     private(set) var chapters: [PlayerChapter] = []
     /// The playback speed, 1 being normal.
-    private(set) var rate: Double
+    private(set) var rate: Double {
+        didSet { nowPlayingChanged() }
+    }
     private(set) var sleepTimer: SleepTimer?
     /// How long until the sleep timer pauses, while it runs on time.
     private(set) var sleepTimeLeft: Duration?
@@ -216,6 +220,9 @@ final class PlaybackModel: Identifiable {
     func begin() {
         guard tasks.isEmpty else { return }
         screen.set(true)
+        #if !os(tvOS)
+        NowPlaying.shared.take(for: self)
+        #endif
         if rate != 1 { player.setRate(rate) }
         #if !os(tvOS)
         startFollowingAirPlay()
@@ -254,6 +261,9 @@ final class PlaybackModel: Identifiable {
         countdownTask?.cancel()
         sleepTask?.cancel()
         screen.set(false)
+        #if !os(tvOS)
+        NowPlaying.shared.release(from: self)
+        #endif
         let last = player.position > .zero ? player.position : position
         player.stop()
         if phase != .ended { await session?.stopped(at: last) }
@@ -356,12 +366,39 @@ final class PlaybackModel: Identifiable {
         }
     }
 
+    /// Whether play, pause and seeks from outside the screen (headphones,
+    /// the Lock Screen, the Mac's media keys) can act now.
+    var canBeControlled: Bool {
+        switch phase {
+        case .loading, .playing, .paused: true
+        case .waiting, .failed, .ended: false
+        }
+    }
+
+    /// Plays on, when paused.
+    func play() {
+        if phase == .paused { togglePause() }
+    }
+
+    /// Pauses, when playing.
+    func pause() {
+        if phase == .playing || phase == .loading { togglePause() }
+    }
+
+    /// Tells the system what plays and where it has got to.
+    private func nowPlayingChanged() {
+        #if !os(tvOS)
+        NowPlaying.shared.update(self)
+        #endif
+    }
+
     func seek(to target: Duration) {
         var target = max(.zero, target)
         if let duration { target = min(target, duration - .seconds(1)) }
         position = target
         lastMovement = .now
         Log.playback("Seek to \(target.formattedAsTime)")
+        nowPlayingChanged()
         Task { await player.seek(to: target) }
     }
 
@@ -540,6 +577,7 @@ final class PlaybackModel: Identifiable {
         case let .position(newPosition):
             if newPosition != position { lastMovement = .now }
             position = newPosition
+            nowPlayingChanged()
             if !isConverted {
                 if player.subtitleTracks != subtitleTracks { subtitleTracks = player.subtitleTracks }
                 if player.audioTracks != audioTracks { audioTracks = player.audioTracks }
