@@ -128,6 +128,9 @@ import WatchHistory
 ///   download's connection as a network blip would
 ///   (`DownloadManager.simulateDroppedConnection`); `=20,45` does it at each
 ///   of these times. Not on the Apple TV.
+/// - `POTLUCK_WINDOW=third|half|twothirds|<points>`: the iPad app laid out
+///   at a Split View width beside a stand-in for the other app
+///   (`App/Debug/DebugMenu.swift`).
 /// - `POTLUCK_DEBUG_BUTTON=hidden`: no debug button on the iPad and iPhone,
 ///   for pictures of the app (`DebugState`).
 ///

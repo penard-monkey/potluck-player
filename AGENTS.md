@@ -139,7 +139,9 @@ playback engines make this a condition of giving the app to anyone.
   has the VLC engine (VLCKit) and `VLCEngine.install()`, which adds it to
   `PlayerEngine`. Both engines are prebuilt LGPL binaries. `AirPlay` and
   `AirPlayPlayer` (`Engines/AVFoundation`) are AirPlay's: the button, the
-  device chosen, and the AVPlayer used while sending (not on the Apple TV).
+  device chosen, and the AVPlayer used while sending (not on the Apple TV);
+  `PictureInPicture` there is the iPhone's and iPad's Picture in Picture
+  window, which the same AVPlayer feeds.
 - `Packages/OrfisKit/`: the Send Feedback form and what sends it, a copy of
   Orfis's Swift package. Only the app target uses it. Never edited here: see
   "Feedback (Orfis)".
@@ -350,6 +352,15 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   thumb. A point as `x:y` in the window, above or below the bar, slows
   the drag (fine scrubbing).
 - The log says `Seek to <time>` when a seek is asked for.
+- `button=<name>` taps a button by its accessibility label (`button=Picture
+  in Picture`), `home` sends the app to the background (the home
+  gesture; this is how automatic Picture in Picture is checked) and
+  `activate` brings it back.
+- `POTLUCK_WINDOW=third|half|twothirds|<points>` lays a debug build out at
+  a Split View width on the iPad, beside a stand-in for the other app,
+  with Split View's size class: a terminal cannot open Split View in a
+  simulator. Menus can spill over the stand-in, which a real split would
+  not let them.
 
 ## Apple TV
 
@@ -465,6 +476,9 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
 - **A change to the app's target goes in the `App` template in
   `project.yml`**, which both targets are made from. Only the VLC engine
   may differ between them.
+- **AVPlayer also plays while in Picture in Picture**: see "Picture in
+  Picture". It is an `AirPlayPlayer` made `forPictureInPicture`, which
+  never sends to a device.
 - **AirPlay has a third engine, AVPlayer (`AirPlayPlayer`), used only
   while sending to an AirPlay device**: never a `PlayerEngine` case, never
   in the engine picker. `PlaybackModel` hands over to it when a device takes
@@ -761,6 +775,61 @@ the Apple TV, where typing a password with the remote is slow.
   "Driving the app from a terminal"); `RemoteConnection.approveQuickConnect`
   is what does it. Never approve codes on the virtual machine's or a real
   server.
+
+## Picture in Picture
+
+On the iPhone and iPad (not the Mac, not the Apple TV), a film or episode
+carries on in the system's Picture in Picture window when the app goes to
+the background while it plays, or from the button in the player's top
+bar.
+
+- **mpv and VLC cannot be in the window**: they draw into layers of their
+  own, and libmpv's render API has no Metal target (OpenGL or software
+  only), so feeding it mpv's frames would mean drawing every frame in
+  software. So the window is a sample-buffer layer
+  (`PictureInPicture`, in PlayerKit), armed under the picture while
+  something plays here, and when it opens `PlaybackModel` hands over to an
+  AVPlayer, as for AirPlay: the stream is readied while mpv plays on, then
+  playback moves at the position reached (about a quarter of a second on
+  the dev servers) and AVPlayer's frames are copied into the window.
+- **What AVPlayer plays**: the file as it is when it opens it (MP4, M4V,
+  QuickTime), else the server's conversion at the quality in use (or 20
+  Mbps when Original was asked for), else the conversion for TVs
+  (`airPlayStreamURL`). A download plays from its file when it is an MP4;
+  an original in another container cannot go into the window, and the
+  player says so. A conversion is stopped as usual when it is left.
+- **Back to the everyday engine** when the window closes, from where it
+  got to, once the app is in front: its button for the full player, the
+  "Show Here" button on the player, or the app coming back to the front
+  after the window opened by itself. Opened with the button, it stays
+  open while the person browses. Closed with its own close button, it
+  pauses.
+- **While in the window**: play, pause and skip from the window, Now
+  Playing and the remote commands, the sleep timer (it pauses), history
+  and failover (the next copy is asked for AVPlayer's kind of stream) all
+  work. The countdown into the next episode waits until the app is in
+  front again, since the next episode starts on mpv.
+- **The background**: `UIBackgroundModes` `audio` is in the `App`
+  template's Info only (YAML merge in `project.yml`; the Apple TV's
+  Info.plist is unchanged). Without the window, going to the background
+  pauses playback; being only inactive (Split View, Control Center, a
+  notification) does not.
+- **The log** says when the window opens and closes and which engine
+  plays; `Picture in Picture did not open (<domain> <code>)` gives the
+  system's reason. A layer with nothing in it is refused
+  (`PGPegasusErrorDomain -1003`), which is why the layer always holds at
+  least a black frame on a clock.
+- Tried in the iPad simulator only (button, home gesture, back to the
+  app, an MKV through the conversion); not on a device.
+
+## Split View, Slide Over and Stage Manager
+
+The iPad app runs beside another app: there is no `UIRequiresFullScreen`,
+every orientation is supported and it has one scene. Narrow, the browsing
+screens use the tab bar (`.sidebarAdaptable`), and below 520 points the
+player's top bar keeps Close, the title, Picture in Picture and AirPlay
+and puts chapters, tracks, quality, speed and the sleep timer in one More
+menu. `POTLUCK_WINDOW` (above) shows it in a simulator.
 
 ## Chapters, speed, quality, sleep timer and languages
 
@@ -1177,6 +1246,14 @@ server.
   says how many segments it carries on with and the throughput in bytes a
   second, every 30 seconds and on average at the end, never a playlist's
   or a segment's address.
+- **Pause All and Resume All** on the Downloads page
+  (`DownloadManager.pauseAll`, `resumeAll`); a show's menu in the list
+  pauses and resumes its episodes. Pausing keeps what each has (resume
+  data, segments on disk), and nothing paused starts again by itself: not
+  at a relaunch, not when the background session wakes the app. Resume
+  All puts them back in the list's order, which is the queue's; failed
+  downloads stay failed. A converted download that finishes starts the
+  next in the queue at once.
 - **A season or a whole show in one go**: on a show's page, the season's
   Download menu (a tap is 1080p, held for the other sizes) and the show's
   ("All Episodes", every numbered episode outside the specials, and
@@ -1201,6 +1278,9 @@ server.
   it at once. `POTLUCK_DOWNLOAD_MENU=season` (or `show`) shows that menu's
   items in a popover, for pictures. Against the servers on the virtual
   machine only without `POTLUCK_DOWNLOAD_CONFIRM`.
+  `POTLUCK_DOWNLOAD` takes several titles joined by `;`, and
+  `POTLUCK_DOWNLOAD_PAUSE_ALL=20` (and `POTLUCK_DOWNLOAD_RESUME_ALL=40`)
+  pause and resume them all that many seconds after launch.
   `POTLUCK_DOWNLOAD_BLIP=20` drops every download's
   connection 20 seconds after launch, as a network blip would (`=20,45`
   for several). The dev films are the ones to download: never download
