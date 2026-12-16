@@ -1246,6 +1246,18 @@ server.
   says how many segments it carries on with and the throughput in bytes a
   second, every 30 seconds and on average at the end, never a playlist's
   or a segment's address.
+- **The speed on screen** comes from the same measuring as the log:
+  `TransferMeter`, one per attempt, fed by every byte as it arrives (the
+  original's, and every segment on its way, not only whole ones). It is
+  the last 8 seconds, not an average since the start, and after 15
+  seconds with no bytes the download is stalled. Each row of the
+  Downloads page says the speed and the time left, or "Stalled: nothing
+  for …"; the page's first section has the total (or "Stalled" when
+  every download is). `DownloadManager.speeds()` gives it, asked each
+  second by `DownloadsModel` while anything downloads; it is never saved.
+  Tests set the clock (`clock:`), never wait. To see a stall,
+  `dev/servers offline a --hang` for half a minute during a download of
+  "Large File" at 720p, then bring it back.
 - **Pause All and Resume All** on the Downloads page
   (`DownloadManager.pauseAll`, `resumeAll`); a show's menu in the list
   pauses and resumes its episodes. Pausing keeps what each has (resume

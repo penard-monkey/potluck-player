@@ -378,6 +378,41 @@ enum DownloadState {
         return download.isEstimate && !download.isDone ? "up to \(size)" : size
     }
 
+    /// "1.2 MB/s".
+    static func speedText(_ bytesPerSecond: Double) -> String {
+        // Not "Zero kB/s".
+        guard bytesPerSecond >= 1 else { return "0 KB/s" }
+        return "\(Int64(bytesPerSecond.rounded()).formatted(.byteCount(style: .file)))/s"
+    }
+
+    /// "1.2 MB/s · 3 min left", while bytes come; nil until the speed is
+    /// known. A stall says so instead (`stallText`).
+    static func speedLine(_ download: Download, _ speed: DownloadSpeed) -> String? {
+        guard !speed.isStalled, let rate = speed.bytesPerSecond else { return nil }
+        var parts = [speedText(rate)]
+        if let left = speed.secondsLeft(for: download) {
+            parts.append(timeLeft(left))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Stalled: nothing for 25 s".
+    static func stallText(_ speed: DownloadSpeed) -> String? {
+        guard let quiet = speed.stalledFor else { return nil }
+        let quietFor = quiet < .seconds(60)
+            ? "\(quiet.components.seconds) s"
+            : quiet.formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 1))
+        return "Stalled: nothing for \(quietFor)"
+    }
+
+    /// "3 min left", "1 hr, 5 min left", "under a minute left". An
+    /// estimate's size only makes it rougher.
+    static func timeLeft(_ seconds: TimeInterval) -> String {
+        guard seconds >= 60 else { return "under a minute left" }
+        let rounded = Duration.seconds((seconds / 60).rounded() * 60)
+        return "\(rounded.formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))) left"
+    }
+
     static func quality(_ download: Download) -> String {
         let quality = download.resolvedQuality ?? download.quality
         return quality == .original ? "Original" : quality.rawValue
@@ -531,6 +566,20 @@ struct DownloadsScreen: View {
         }
         List {
             Section {
+                // How fast everything under way comes in, together: on
+                // the page, since the toolbar folds into a menu on the iPad.
+                if let total = downloads.totalSpeed {
+                    LabeledContent {
+                        if downloads.isStalled {
+                            Text("\(Image(systemName: "exclamationmark.triangle.fill")) Stalled").foregroundStyle(.orange)
+                        } else {
+                            Text(DownloadState.speedText(total)).monospacedDigit()
+                        }
+                    } label: {
+                        Label("Downloading", systemImage: "arrow.down.circle")
+                    }
+                    .accessibilityLabel(downloads.isStalled ? "Downloads stalled" : "Downloading at \(DownloadState.speedText(total))")
+                }
                 LabeledContent("On this device", value: downloads.bytesUsed.formatted(.byteCount(style: .file)))
             } footer: {
                 Text("Downloads stay on this device only. They are not backed up or synced, and they play with no server online.")
@@ -679,10 +728,7 @@ private struct DownloadRow: View {
                         if !download.isDone {
                             ProgressView(value: download.progress ?? 0)
                         }
-                        Text(DownloadState.text(download))
-                            .font(.caption)
-                            .foregroundStyle(stateColor)
-                            .monospacedDigit()
+                        status
                     }
                     Spacer(minLength: 0)
                 }
@@ -707,6 +753,49 @@ private struct DownloadRow: View {
             Button("Delete", systemImage: "trash", role: .destructive) { app.downloads.remove(download) }
         }
         #endif
+    }
+
+    /// The state, and while it downloads its speed and time left, or that
+    /// it stalled: on one line when they fit, else on two (a narrow
+    /// window).
+    @ViewBuilder
+    private var status: some View {
+        let state = Text(DownloadState.text(download)).foregroundStyle(stateColor)
+        let speed = app.downloads.speed(of: download)
+        if let speed, let stall = DownloadState.stallText(speed) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { state; stalled(stall) }
+                VStack(alignment: .leading, spacing: 2) { state; stalled(stall) }
+            }
+            .font(.caption)
+            .monospacedDigit()
+        } else if let speed, let line = DownloadState.speedLine(download, speed) {
+            // The narrowest leaves the time left out rather than break it.
+            let rate = speed.bytesPerSecond.map(DownloadState.speedText) ?? line
+            ViewThatFits(in: .horizontal) {
+                Text("\(state) · \(Text(line).foregroundStyle(.secondary))").lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    state.lineLimit(1)
+                    Text(line).foregroundStyle(.secondary).lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    state
+                    Text(rate).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .font(.caption)
+            .monospacedDigit()
+        } else {
+            state
+                .font(.caption)
+                .monospacedDigit()
+        }
+    }
+
+    private func stalled(_ text: String) -> some View {
+        Text("\(Image(systemName: "exclamationmark.triangle.fill")) \(text)")
+            .foregroundStyle(.orange)
+            .lineLimit(1)
     }
 
     private var stateColor: Color {

@@ -45,7 +45,8 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     /// `recheckInterval` is how often waiting downloads look for a server
     /// when nothing says one is back. `segmentWindow` is how many segments
     /// of a converted download are fetched at once: the server is often a
-    /// laptop.
+    /// laptop. `clock` gives the time the speeds are measured by; tests
+    /// set it instead of waiting.
     public init(
         store: DownloadStore,
         sources: any DownloadSources,
@@ -54,12 +55,13 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
         maxRetryDelay: Duration = .seconds(60),
         recheckInterval: Duration = .seconds(60),
         segmentWindow: Int = 3,
+        clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.store = store
         self.runner = Runner(
             store: store, sources: sources, retryDelay: retryDelay, maxRetryDelay: maxRetryDelay,
-            recheckInterval: recheckInterval, segmentWindow: max(1, segmentWindow), log: log
+            recheckInterval: recheckInterval, segmentWindow: max(1, segmentWindow), clock: clock, log: log
         )
         super.init()
         let queue = OperationQueue()
@@ -117,6 +119,13 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     public func remove(_ ids: Set<UUID>) async { await runner.remove(ids) }
 
     public func removeAll() async { await runner.removeAll() }
+
+    /// How fast each download under way is coming in now, by its ID: over
+    /// the last few seconds, or stalled. Live only, never saved.
+    public func speeds() async -> [UUID: DownloadSpeed] { await runner.speeds() }
+
+    /// The meter of a download under way, for tests.
+    func meter(of id: UUID) async -> TransferMeter? { await runner.running[id]?.meter }
 
     /// Drops every transfer under way as a broken connection would, to try
     /// how downloads carry on. Debug builds and tests only.
@@ -178,11 +187,17 @@ extension DownloadManager: URLSessionDownloadDelegate {
         }
     }
 
-    public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let label = TaskLabel(downloadTask.taskDescription), label.segment == nil else { return }
-        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil
+    public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard let label = TaskLabel(downloadTask.taskDescription) else { return }
         let runner = runner
-        Task { await runner.progressed(label.id, written: totalBytesWritten, expected: expected) }
+        let identifier = downloadTask.taskIdentifier
+        if let index = label.segment {
+            // Counted as they arrive, not once the segment is whole.
+            Task { await runner.segmentProgressed(label.id, index: index, task: identifier, received: bytesWritten) }
+        } else {
+            let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil
+            Task { await runner.progressed(label.id, received: bytesWritten, written: totalBytesWritten, expected: expected) }
+        }
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -251,8 +266,19 @@ extension DownloadManager {
 
             var kind: Kind
             let address: String?
+            /// How fast it comes in, for the screens and the log.
+            var meter: TransferMeter
+            /// Where the log's last line about the speed left off.
+            var logMark: (at: ContinuousClock.Instant, received: Int64)
             var isPausing = false
             var isRemoving = false
+
+            init(kind: Kind, address: String?, at now: ContinuousClock.Instant) {
+                self.kind = kind
+                self.address = address
+                meter = TransferMeter(startedAt: now)
+                logMark = (now, 0)
+            }
 
             var fileTask: URLSessionDownloadTask? {
                 if case let .file(task) = kind { task } else { nil }
@@ -265,6 +291,7 @@ extension DownloadManager {
         let maxRetryDelay: Duration
         let recheckInterval: Duration
         let segmentWindow: Int
+        let clock: @Sendable () -> ContinuousClock.Instant
         let log: @Sendable (String) -> Void
         nonisolated(unsafe) var session: URLSession!
 
@@ -297,7 +324,8 @@ extension DownloadManager {
 
         init(
             store: DownloadStore, sources: any DownloadSources, retryDelay: Duration, maxRetryDelay: Duration,
-            recheckInterval: Duration, segmentWindow: Int, log: @escaping @Sendable (String) -> Void
+            recheckInterval: Duration, segmentWindow: Int, clock: @escaping @Sendable () -> ContinuousClock.Instant,
+            log: @escaping @Sendable (String) -> Void
         ) {
             self.store = store
             self.sources = sources
@@ -305,6 +333,7 @@ extension DownloadManager {
             self.maxRetryDelay = maxRetryDelay
             self.recheckInterval = recheckInterval
             self.segmentWindow = segmentWindow
+            self.clock = clock
             self.log = log
         }
 
@@ -319,7 +348,7 @@ extension DownloadManager {
                     task.cancel()
                     continue
                 }
-                running[label.id] = Attempt(kind: .file(task), address: nil)
+                running[label.id] = Attempt(kind: .file(task), address: nil, at: clock())
             }
             // Downloads that were running when the app stopped, with no task
             // left, start again: a converted one from its last segment.
@@ -438,7 +467,7 @@ extension DownloadManager {
 
             let task = resumes ? session.downloadTask(withResumeData: resumeData!) : session.downloadTask(with: request.url)
             task.taskDescription = TaskLabel(id: id).description
-            running[id] = Attempt(kind: .file(task), address: address)
+            running[id] = Attempt(kind: .file(task), address: address, at: clock())
             await store.update(id) { download in
                 download.state = .downloading
                 download.chose(copy)
@@ -458,9 +487,40 @@ extension DownloadManager {
             task.resume()
         }
 
-        func progressed(_ id: UUID, written: Int64, expected: Int64?) async {
+        func progressed(_ id: UUID, received: Int64, written: Int64, expected: Int64?) async {
             guard running[id]?.fileTask != nil else { return }
+            measure(id, received)
             await store.update(id, save: false) { $0.progressed(written: written, expected: expected) }
+        }
+
+        /// Bytes of an attempt under way arrived: counted for its speed,
+        /// which the log gives every half minute.
+        func measure(_ id: UUID, _ bytes: Int64) {
+            guard var attempt = running[id] else { return }
+            let now = clock()
+            attempt.meter.add(bytes, at: now)
+            logThroughput(id, &attempt, at: now)
+            running[id] = attempt
+        }
+
+        /// Logs the speed every half minute: bytes a second and the kind of
+        /// network, never an address or a title.
+        private func logThroughput(_ id: UUID, _ attempt: inout Attempt, at now: ContinuousClock.Instant) {
+            let elapsed = (now - attempt.logMark.at).seconds
+            guard elapsed >= 30 else { return }
+            let rate = Int(Double(attempt.meter.received - attempt.logMark.received) / elapsed)
+            switch attempt.kind {
+            case let .segments(job):
+                log("Download \(Self.label(id)): \(rate) B/s, segment \(job.done.count) of \(job.count), network \(job.connection.address.network)")
+            case .file:
+                log("Download \(Self.label(id)): \(rate) B/s")
+            }
+            attempt.logMark = (now, attempt.meter.received)
+        }
+
+        func speeds() -> [UUID: DownloadSpeed] {
+            let now = clock()
+            return running.mapValues { $0.meter.speed(at: now) }
         }
 
         /// The original's transfer ended.
