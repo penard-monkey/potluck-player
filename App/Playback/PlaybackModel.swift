@@ -94,7 +94,12 @@ final class PlaybackModel: Identifiable {
     private(set) var player: any Player
 
     private(set) var phase: Phase = .loading {
-        didSet { if phase != oldValue { nowPlayingChanged() } }
+        didSet {
+            if phase != oldValue {
+                nowPlayingChanged()
+                pictureInPictureStateChanged()
+            }
+        }
     }
     private(set) var position: Duration
     /// The title's length, when the catalog knows it.
@@ -121,7 +126,25 @@ final class PlaybackModel: Identifiable {
     private(set) var sleepTimeLeft: Duration?
     /// Set once an episode has ended and another one follows it.
     private(set) var ending: Ending?
-    private(set) var output: Output = .here
+    private(set) var output: Output = .here {
+        didSet { if output != oldValue { pictureInPictureStateChanged() } }
+    }
+    #if os(iOS)
+    /// Whether the picture is in the Picture in Picture window.
+    private(set) var isInPictureInPicture = false
+    /// The window, armed while something plays here (`PictureInPicture`).
+    private(set) var pictureInPicture: PictureInPicture?
+    @ObservationIgnored private var pictureInPictureTask: Task<Void, Never>?
+    /// The window closed while the app was not in front: the everyday
+    /// engine takes over again once it is.
+    @ObservationIgnored private var handsBackWhenActive = false
+    /// The window was opened with the player's button: it stays when the
+    /// app comes back to the front. Opened by the system as the app went,
+    /// it closes then.
+    @ObservationIgnored private var openedByButton = false
+    /// The app is closing the window to show the picture here again.
+    @ObservationIgnored private var bringingBack = false
+    #endif
     /// The quality asked for: the person's choice in this sitting, else the
     /// setting for the network the server is reached on. Nil when there is
     /// no choice to make: a download, or AirPlay.
@@ -227,6 +250,9 @@ final class PlaybackModel: Identifiable {
         #if !os(tvOS)
         startFollowingAirPlay()
         #endif
+        #if os(iOS)
+        setUpPictureInPicture()
+        #endif
         listen(to: player)
         tasks = [
             Task { [weak self] in
@@ -256,6 +282,11 @@ final class PlaybackModel: Identifiable {
         listener?.cancel()
         #if !os(tvOS)
         stopFollowingAirPlay()
+        #endif
+        #if os(iOS)
+        pictureInPictureTask?.cancel()
+        pictureInPicture?.invalidate()
+        pictureInPicture = nil
         #endif
         noticeTask?.cancel()
         countdownTask?.cancel()
@@ -389,6 +420,9 @@ final class PlaybackModel: Identifiable {
     private func nowPlayingChanged() {
         #if !os(tvOS)
         NowPlaying.shared.update(self)
+        #endif
+        #if os(iOS)
+        pictureInPicture?.playbackChanged()
         #endif
     }
 
@@ -756,6 +790,11 @@ final class PlaybackModel: Identifiable {
     /// reached on): the file as it is, or the server's conversion at that
     /// level, with the sound and subtitles the person's languages ask for.
     private func stream(of copy: Copy, from connection: RemoteConnection, playSessionID: String) async -> Stream? {
+        #if os(iOS)
+        if let sender = player as? AirPlayPlayer, sender.isForPictureInPicture {
+            return await pictureInPictureStream(of: copy, from: connection, playSessionID: playSessionID)
+        }
+        #endif
         #if !os(tvOS)
         if player is AirPlayPlayer {
             quality = nil
@@ -892,6 +931,13 @@ final class PlaybackModel: Identifiable {
         countdownTask = Task { [weak self] in
             for left in (0 ..< Self.countdown).reversed() {
                 try? await Task.sleep(for: .seconds(1))
+                #if os(iOS)
+                // Not while away from the app: the next episode would start
+                // on an engine that cannot be in Picture in Picture.
+                while !Task.isCancelled, self?.holdsCountdown == true {
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                #endif
                 guard !Task.isCancelled, let self, case .next = self.ending else { return }
                 self.ending = .next(next, note: note, secondsLeft: left)
             }
@@ -961,6 +1007,15 @@ extension PlaybackModel {
             switch self {
             case let .film(copy): copy.sources.first?.id
             case let .episode(copy): copy.sources.first?.id
+            }
+        }
+
+        /// The file's container, as the server names it (`mkv`,
+        /// `mov,mp4,m4a`).
+        var container: String? {
+            switch self {
+            case let .film(copy): copy.sources.first?.container
+            case let .episode(copy): copy.sources.first?.container
             }
         }
 
@@ -1132,13 +1187,25 @@ extension PlaybackModel {
     }
 
     /// Carries on here, on the everyday engine, from the position reached.
-    private func handBack() async {
+    fileprivate func handBack() async {
         guard player is AirPlayPlayer, let local = Engine.makePlayer() else { return }
+        let wasPaused = isPaused
         player.stop()
+        #if os(iOS)
+        pictureInPicture?.release()
+        #endif
         player = local
         if rate != 1 { local.setRate(rate) }
         output = .here
         listen(to: local)
+        if isPlayingLocal, let localFile {
+            Log.playback("Playing here again from the download at \(position.formattedAsTime)")
+            phase = .loading
+            lastMovement = .now
+            local.play(localFile, from: position)
+            if wasPaused { local.pause(); phase = .paused }
+            return
+        }
         // While waiting for a server, the next copy starts on this player.
         guard let copy else { return }
         await stopConverting()
@@ -1156,6 +1223,10 @@ extension PlaybackModel {
         phase = .loading
         lastMovement = .now
         local.play(url, from: position)
+        if wasPaused {
+            local.pause()
+            phase = .paused
+        }
     }
 
     /// The device fetches the stream from the server itself, and a TV is
@@ -1181,3 +1252,261 @@ extension PlayerFailure {
         }
     }
 }
+
+// MARK: Picture in Picture
+
+#if os(iOS)
+import UIKit
+
+/// mpv and VLC cannot be in the system's Picture in Picture window. When
+/// it opens (the player's button, or the app going to the background
+/// while something plays), the stream is readied on an AVPlayer
+/// (`AirPlayPlayer` made `forPictureInPicture`) while the everyday engine
+/// plays on; once it has opened, playback is handed over at the position
+/// reached and its frames go to the window. When the window closes, the
+/// everyday engine takes over again from where it got to, once the app
+/// is in front. AVPlayer plays the file as it is when it can (MP4 and
+/// QuickTime), else the server's conversion at the quality in use, else
+/// its conversion for TVs; a download only when it is an MP4.
+extension PlaybackModel {
+    /// How long the AVPlayer has to open the stream.
+    private static let pictureInPicturePatience: Duration = .seconds(20)
+
+    /// Containers AVPlayer opens as they are.
+    private static let playableContainers: Set<String> = ["mp4", "m4v", "mov"]
+
+    private static func avPlayerOpens(_ container: String?) -> Bool {
+        guard let container else { return false }
+        return container.lowercased().split(separator: ",").contains { playableContainers.contains(String($0)) }
+    }
+
+    /// Whether the player's button can open the window now.
+    var canEnterPictureInPicture: Bool {
+        guard pictureInPicture != nil, output == .here, !isInPictureInPicture else { return false }
+        switch phase {
+        case .playing, .paused: return true
+        default: return false
+        }
+    }
+
+    /// The player's button.
+    func enterPictureInPicture() {
+        guard canEnterPictureInPicture else { return }
+        Log.playback("Picture in Picture asked for")
+        openedByButton = true
+        pictureInPicture?.start()
+    }
+
+    /// While away from the app, the countdown to the next episode waits.
+    fileprivate var holdsCountdown: Bool {
+        isInPictureInPicture || UIApplication.shared.applicationState != .active
+    }
+
+    fileprivate func setUpPictureInPicture() {
+        guard PictureInPicture.isSupported, pictureInPicture == nil else { return }
+        let window = PictureInPicture()
+        window.isPaused = { [weak self] in self?.isPaused ?? true }
+        window.position = { [weak self] in self?.position ?? .zero }
+        window.duration = { [weak self] in self?.duration }
+        window.setPlaying = { [weak self] playing in playing ? self?.play() : self?.pause() }
+        window.skip = { [weak self] amount in self?.skip(by: amount) }
+        window.willStart = { [weak self] in self?.pictureInPictureWillStart() }
+        window.didStop = { [weak self] restored in self?.pictureInPictureDidStop(restored: restored) }
+        window.failedToStart = { [weak self] reason in
+            guard let self else { return }
+            Log.playback("Picture in Picture did not open (\(reason))")
+            self.openedByButton = false
+            self.isInPictureInPicture = false
+            self.pictureInPictureTask?.cancel()
+        }
+        pictureInPicture = window
+        pictureInPictureStateChanged()
+    }
+
+    /// Arms the window while something plays here, and tells it the state.
+    fileprivate func pictureInPictureStateChanged() {
+        guard let pictureInPicture else { return }
+        pictureInPicture.startsAutomatically = output == .here && (phase == .playing || isInPictureInPicture)
+        pictureInPicture.playbackChanged()
+    }
+
+    private func pictureInPictureWillStart() {
+        isInPictureInPicture = true
+        handsBackWhenActive = false
+        Log.playback("Picture in Picture opening")
+        if let sender = player as? AirPlayPlayer, sender.isForPictureInPicture {
+            // Still on AVPlayer from the last time: its frames go there again.
+            pictureInPicture?.show(sender)
+            return
+        }
+        guard !(player is AirPlayPlayer) else {
+            // Sending to an AirPlay device: nothing to show here.
+            pictureInPicture?.stop()
+            return
+        }
+        pictureInPictureTask?.cancel()
+        pictureInPictureTask = Task { [weak self] in await self?.handOverToPictureInPicture() }
+    }
+
+    /// Readies the stream on AVPlayer while this engine plays on, then hands
+    /// over at the position reached.
+    private func handOverToPictureInPicture() async {
+        typealias Choice = (url: URL, conversion: (connection: RemoteConnection, playSessionID: String)?)
+        let sender = AirPlayPlayer(forPictureInPicture: true)
+        if rate != 1 { sender.setRate(rate) }
+        let readiedCopy = copy
+        var primary: Choice?
+        // Should AVPlayer not open the file after all: the server's
+        // conversion for TVs.
+        var fallback: Choice?
+        if isPlayingLocal, let localFile {
+            if Self.playableContainers.contains(localFile.pathExtension.lowercased()) { primary = (localFile, nil) }
+        } else if let copy, let connection = try? await app.store.connection(for: copy.remoteID) {
+            let playSessionID = UUID().uuidString
+            if let stream = await pictureInPictureStream(of: copy, from: connection, playSessionID: playSessionID) {
+                primary = (stream.url, stream.isConverted ? (connection, playSessionID) : nil)
+            }
+            if primary?.conversion == nil {
+                let other = UUID().uuidString
+                fallback = connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, playSessionID: other)
+                    .map { ($0, (connection, other)) }
+            }
+        }
+        guard var used = primary ?? fallback else {
+            leavePictureInPicture(because: "This can't be shown in Picture in Picture.", log: "nothing AVPlayer can open")
+            return
+        }
+        var opened = await open(sender, used.url)
+        if !opened, primary != nil, let fallback, !Task.isCancelled, isInPictureInPicture {
+            Log.playback("Picture in Picture: AVPlayer could not open the file; trying the server's conversion")
+            used = fallback
+            opened = await open(sender, fallback.url)
+        }
+        guard opened, !Task.isCancelled, isInPictureInPicture, copy?.id == readiedCopy?.id, !isChangingCopy else {
+            sender.stop()
+            if let leaving = used.conversion {
+                Task { try? await leaving.connection.stopConverting(playSessionID: leaving.playSessionID) }
+            }
+            if isInPictureInPicture, !Task.isCancelled {
+                leavePictureInPicture(because: "This can't be shown in Picture in Picture.", log: "AVPlayer could not open the stream")
+            }
+            return
+        }
+        let newConversion = used.conversion
+
+        let wasPaused = isPaused
+        let reached = player.position > .zero ? player.position : position
+        player.stop()
+        if let leaving = conversion {
+            conversion = nil
+            Task { try? await leaving.connection.stopConverting(playSessionID: leaving.playSessionID) }
+        }
+        conversion = newConversion
+        Log.playback("Engine: AVPlayer, for Picture in Picture")
+        player = sender
+        listen(to: sender)
+        await sender.seek(to: reached)
+        position = reached
+        if !wasPaused { sender.resume() }
+        lastMovement = .now
+        pictureInPicture?.show(sender)
+        pictureInPictureStateChanged()
+        Log.playback("Picture in Picture from \(logName) at \(reached.formattedAsTime)")
+    }
+
+    /// Loads `url` on `sender` without playing it, and waits until it has
+    /// opened or failed.
+    private func open(_ sender: AirPlayPlayer, _ url: URL) async -> Bool {
+        sender.prepare(url, from: player.position > .zero ? player.position : position)
+        let deadline = ContinuousClock.now + Self.pictureInPicturePatience
+        while sender.isOpening, ContinuousClock.now < deadline, !Task.isCancelled, isInPictureInPicture {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return sender.isLoaded
+    }
+
+    private func leavePictureInPicture(because message: String, log: String) {
+        Log.playback("Picture in Picture: \(log)")
+        pictureInPicture?.stop()
+        show(message, log: nil)
+    }
+
+    /// The stream AVPlayer is given for the window.
+    private func pictureInPictureStream(of copy: Copy, from connection: RemoteConnection, playSessionID: String) async -> Stream? {
+        let wanted = chosenQuality ?? quality ?? PlaybackSettings.quality(for: connection.address.network)
+        let level = wanted.resolved(width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate)
+        if level.conversion == nil, Self.avPlayerOpens(copy.container) {
+            return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+                .map { Stream(url: $0, isConverted: false, level: .original) }
+        }
+        // The file as it is is not something AVPlayer opens: the best
+        // conversion that is lighter than it.
+        let converted = level.conversion != nil ? level : StreamLevel.mbps20
+        guard let conversion = converted.conversion else { return nil }
+        let tracks = await convertedTracks(of: copy, from: connection)
+        return connection.hlsStreamURL(
+            itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, conversion: conversion, playSessionID: playSessionID,
+            audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle
+        ).map { Stream(url: $0, isConverted: true, level: converted) }
+    }
+
+    /// Closes the window and plays here again, as its own button for the
+    /// full player does.
+    func leavePictureInPicture() {
+        guard isInPictureInPicture else { return }
+        bringingBack = true
+        pictureInPicture?.stop()
+    }
+
+    private func pictureInPictureDidStop(restored: Bool) {
+        let restored = restored || bringingBack
+        bringingBack = false
+        openedByButton = false
+        isInPictureInPicture = false
+        pictureInPictureTask?.cancel()
+        pictureInPictureTask = nil
+        Log.playback(restored ? "Picture in Picture closed for the full player" : "Picture in Picture closed")
+        // Closed with its button: playback pauses, as in other apps.
+        if !restored { pause() }
+        guard let sender = player as? AirPlayPlayer, sender.isForPictureInPicture else {
+            pictureInPictureStateChanged()
+            return
+        }
+        if UIApplication.shared.applicationState == .active {
+            Task { await handBack() }
+        } else {
+            handsBackWhenActive = true
+        }
+        pictureInPictureStateChanged()
+    }
+
+    /// The app is in front again.
+    func becameActive() {
+        if isInPictureInPicture, !openedByButton {
+            Log.playback("Back in the app: Picture in Picture closes")
+            leavePictureInPicture()
+            return
+        }
+        guard handsBackWhenActive, !isInPictureInPicture else { return }
+        handsBackWhenActive = false
+        Task { await handBack() }
+    }
+
+    /// The app went to the background. Without the window, playback
+    /// pauses; the system opens the window, when it does, as the app goes.
+    func enteredBackground() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, !self.isInPictureInPicture, UIApplication.shared.applicationState == .background else { return }
+            if self.phase == .playing || self.phase == .loading {
+                Log.playback("In the background without Picture in Picture: pausing")
+                self.pause()
+            }
+        }
+    }
+}
+#else
+extension PlaybackModel {
+    fileprivate func pictureInPictureStateChanged() {}
+}
+#endif

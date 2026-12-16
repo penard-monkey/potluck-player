@@ -24,8 +24,17 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
+            #if os(iOS)
+            // What Picture in Picture opens from, under the picture.
+            if let window = playback.pictureInPicture {
+                window.anchorView.ignoresSafeArea()
+            }
+            #endif
+
             if case let .airPlay(device) = playback.output {
                 playingElsewhere(on: device)
+            } else if isInPictureInPicture {
+                Color.black.ignoresSafeArea()
             } else {
                 Engine.view(for: playback.player)
                     .ignoresSafeArea()
@@ -41,6 +50,10 @@ struct PlayerScreen: View {
                 }
 
             status
+
+            if isInPictureInPicture {
+                playingInPictureInPicture
+            }
 
             // With the picture on a TV there is nothing here to keep clear.
             if showsControls || !isPlaying || isSendingToDevice {
@@ -84,6 +97,31 @@ struct PlayerScreen: View {
     }
 
     private var isPlaying: Bool { playback.phase == .playing }
+
+    private var isInPictureInPicture: Bool {
+        #if os(iOS)
+        playback.isInPictureInPicture
+        #else
+        false
+        #endif
+    }
+
+    /// In place of the picture while it is in the Picture in Picture window.
+    private var playingInPictureInPicture: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "pip")
+                .font(.system(size: 40, weight: .light))
+            Text("Playing in Picture in Picture")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            #if os(iOS)
+            Button("Show Here") { playback.leavePictureInPicture() }
+                .buttonStyle(.bordered)
+                .padding(.top, 6)
+            #endif
+        }
+        .foregroundStyle(.white)
+    }
 
     private var isSendingToDevice: Bool {
         if case .airPlay = playback.output { true } else { false }
@@ -246,6 +284,20 @@ struct PlayerScreen: View {
                 }
                 .padding(.top, 4)
                 Spacer()
+                #if os(iOS)
+                if playback.pictureInPicture != nil {
+                    Button {
+                        playback.enterPictureInPicture()
+                    } label: {
+                        Image(systemName: "pip.enter")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(!playback.canEnterPictureInPicture)
+                    .accessibilityLabel("Picture in Picture")
+                }
+                #endif
                 AirPlayButton()
                 extras
             }

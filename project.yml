@@ -59,35 +59,41 @@ targetTemplates:
     # merged with the INFOPLIST_KEY_ settings below.
     info:
       path: App/Info.plist
-      properties: &infoProperties
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        # Export compliance: the app has no encryption of its own design.
-        # Its only encryption is the standard kind, TLS, in the system and
-        # in the playback engine, which is exempt. Answering here saves the
-        # question at every upload. See docs/release.md.
-        ITSAppUsesNonExemptEncryption: false
-        # Remotes are raw IP addresses reached over plain http, which App
-        # Transport Security blocks unless it is told otherwise. Only two
-        # kinds of address are let through, and everything else still needs
-        # https. See "Plain http" in AGENTS.md before widening this.
-        # Remotes on the local network (another Mac at home, a virtual
-        # machine) are only reachable once the person allows it; this is the
-        # reason shown with the question.
-        NSLocalNetworkUsageDescription: Potluck Player connects to the Jellyfin servers you add, which may be on your local network.
-        NSAppTransportSecurity:
-          # Servers on the same machine or the local network.
-          NSAllowsLocalNetworking: true
-          NSExceptionDomains:
-            # Tailscale addresses (100.64.0.0 to 100.127.255.255), which the
-            # setting above does not cover.
-            100.64.0.0/10:
-              NSExceptionAllowsInsecureHTTPLoads: true
-            # Tailscale's MagicDNS names (machine.tailnet.ts.net). Traffic
-            # to them goes through Tailscale's own encrypted tunnel.
-            ts.net:
-              NSIncludesSubdomains: true
-              NSExceptionAllowsInsecureHTTPLoads: true
+      properties:
+        # The keys the Apple TV app shares (`*infoProperties` there).
+        <<: &infoProperties
+          CFBundleShortVersionString: $(MARKETING_VERSION)
+          CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+          # Export compliance: the app has no encryption of its own design.
+          # Its only encryption is the standard kind, TLS, in the system and
+          # in the playback engine, which is exempt. Answering here saves the
+          # question at every upload. See docs/release.md.
+          ITSAppUsesNonExemptEncryption: false
+          # Remotes are raw IP addresses reached over plain http, which App
+          # Transport Security blocks unless it is told otherwise. Only two
+          # kinds of address are let through, and everything else still needs
+          # https. See "Plain http" in AGENTS.md before widening this.
+          # Remotes on the local network (another Mac at home, a virtual
+          # machine) are only reachable once the person allows it; this is the
+          # reason shown with the question.
+          NSLocalNetworkUsageDescription: Potluck Player connects to the Jellyfin servers you add, which may be on your local network.
+          NSAppTransportSecurity:
+            # Servers on the same machine or the local network.
+            NSAllowsLocalNetworking: true
+            NSExceptionDomains:
+              # Tailscale addresses (100.64.0.0 to 100.127.255.255), which the
+              # setting above does not cover.
+              100.64.0.0/10:
+                NSExceptionAllowsInsecureHTTPLoads: true
+              # Tailscale's MagicDNS names (machine.tailnet.ts.net). Traffic
+              # to them goes through Tailscale's own encrypted tunnel.
+              ts.net:
+                NSIncludesSubdomains: true
+                NSExceptionAllowsInsecureHTTPLoads: true
+        # Sound, and Picture in Picture, carry on while the app is in the
+        # background. The iPhone and iPad only (the Mac ignores it); not
+        # the Apple TV, whose playback closes in the background.
+        UIBackgroundModes: [audio]
     dependencies:
       - package: PotluckCore
       # Downloads, which the Apple TV app leaves out.
