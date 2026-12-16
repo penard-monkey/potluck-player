@@ -47,6 +47,9 @@ final class DownloadsModel {
     private(set) var all: [Download] = []
     /// The bytes downloads take on the device.
     private(set) var bytesUsed: Int64 = 0
+    /// How fast each download under way comes in, by its ID: asked of the
+    /// manager each second while anything downloads. Never saved.
+    private(set) var speeds: [UUID: DownloadSpeed] = [:]
 
     init(dataDirectory: URL, library: MergedLibrary, store: RemoteStore, health: HealthMonitor) {
         self.library = library
@@ -87,6 +90,16 @@ final class DownloadsModel {
                     all = downloads
                     if finishedChanged || bytesUsed == 0 { await refreshSpace() }
                     await library.setDownloaded(Set(downloads.filter(\.isDone).flatMap(\.historyIDs)))
+                }
+            },
+            Task { [self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    if all.contains(where: { $0.state == .downloading }) {
+                        speeds = await manager.speeds()
+                    } else if !speeds.isEmpty {
+                        speeds = [:]
+                    }
                 }
             },
             Task { [self] in
@@ -141,6 +154,23 @@ final class DownloadsModel {
     }
 
     var isEmpty: Bool { all.isEmpty }
+
+    /// How fast a download comes in, while it downloads.
+    func speed(of download: Download) -> DownloadSpeed? {
+        download.state == .downloading ? speeds[download.id] : nil
+    }
+
+    /// Bytes a second across every download under way; nil when none is
+    /// measured yet.
+    var totalSpeed: Double? {
+        DownloadSpeed.total(all.compactMap { speed(of: $0) })
+    }
+
+    /// True when every download under way has stalled.
+    var isStalled: Bool {
+        let speeds = all.compactMap { speed(of: $0) }
+        return !speeds.isEmpty && speeds.allSatisfy(\.isStalled)
+    }
 
     // MARK: Changing
 

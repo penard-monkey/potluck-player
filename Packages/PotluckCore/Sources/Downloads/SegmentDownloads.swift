@@ -29,13 +29,9 @@ struct SegmentJob {
     /// Set once a segment failed: no more are asked for, and the attempt
     /// ends when those on their way have.
     var failure: Failure?
-    /// Bytes of segments on disk.
+    /// Bytes of segments on disk. How fast they come is the attempt's
+    /// meter (`Attempt.meter`), fed by every segment on its way.
     var bytes: Int64
-    /// For the throughput in the log: bytes fetched by this attempt, and
-    /// since the last line.
-    let startedAt = ContinuousClock.now
-    var fetched: Int64 = 0
-    var mark = (at: ContinuousClock.now, bytes: Int64(0))
 
     enum Failure {
         case refused(Int)
@@ -116,7 +112,7 @@ extension DownloadManager.Runner {
             copyID: copy.id, connection: connection, playSessionID: playSessionID, playlist: playlist,
             parts: parts, done: kept, bytes: bytes
         )
-        running[id] = Attempt(kind: .segments(job), address: connection.address.description)
+        running[id] = Attempt(kind: .segments(job), address: connection.address.description, at: clock())
         let estimate = Self.estimate(job, fallback: copy.estimate(at: quality))
         await store.update(id) { download in
             download.state = .downloading
@@ -198,11 +194,17 @@ extension DownloadManager.Runner {
                 }
             } else if job.done.count == job.count {
                 running[id] = nil
-                await join(id, job)
+                await join(id, job, meter: attempt.meter)
                 // The next in the queue starts now, not at the next recheck.
                 await pump()
             }
         }
+    }
+
+    /// Bytes of a segment on its way arrived.
+    func segmentProgressed(_ id: UUID, index: Int, task identifier: Int, received: Int64) {
+        guard case let .segments(job)? = running[id]?.kind, job.inFlight[index]?.taskIdentifier == identifier else { return }
+        measure(id, received)
     }
 
     /// A segment's transfer ended.
@@ -224,7 +226,6 @@ extension DownloadManager.Runner {
             if size > 0, (try? FileManager.default.moveItem(at: file, to: destination)) != nil {
                 job.done.insert(index)
                 job.bytes += size
-                job.fetched += size
                 failures[id] = nil
                 refusals[id] = nil
             } else {
@@ -243,7 +244,6 @@ extension DownloadManager.Runner {
         let done = job.done.count
         let bytes = job.bytes
         let estimate = Self.estimate(job, fallback: nil)
-        logThroughput(id, &job)
         attempt.kind = .segments(job)
         running[id] = attempt
         await store.update(id, save: false) { download in
@@ -297,7 +297,7 @@ extension DownloadManager.Runner {
 
     /// Joins the initialisation segment and every segment, in order, into
     /// the download's file, then removes the parts.
-    private func join(_ id: UUID, _ job: SegmentJob) async {
+    private func join(_ id: UUID, _ job: SegmentJob, meter: TransferMeter) async {
         await stop(job)
         let parts = job.parts
         let count = job.count
@@ -316,8 +316,9 @@ extension DownloadManager.Runner {
             log("Download \(Self.label(id)) failed: its segments could not be joined")
             return
         }
-        let seconds = max((ContinuousClock.now - job.startedAt).seconds, 0.001)
-        log("Download \(Self.label(id)): \(Int(Double(job.fetched) / seconds)) B/s on average over \(Int(seconds)) s, network \(job.connection.address.network)")
+        let now = clock()
+        let seconds = (now - meter.startedAt).seconds
+        log("Download \(Self.label(id)): \(Int(meter.average(at: now))) B/s on average over \(Int(seconds)) s, network \(job.connection.address.network)")
         try? FileManager.default.removeItem(at: parts)
         await finish(id, file: output)
     }
@@ -361,17 +362,6 @@ extension DownloadManager.Runner {
         let doneLength = job.done.reduce(0.0) { $0 + job.playlist.segments[$1].duration }
         guard doneLength > 0 else { return fallback }
         return Int64(Double(job.bytes) / doneLength * job.playlist.duration)
-    }
-
-    /// Logs the speed every half minute: bytes a second and the kind of
-    /// network, never an address or a title.
-    private func logThroughput(_ id: UUID, _ job: inout SegmentJob) {
-        let now = ContinuousClock.now
-        let elapsed = (now - job.mark.at).seconds
-        guard elapsed >= 30 else { return }
-        let rate = Int(Double(job.fetched - job.mark.bytes) / elapsed)
-        log("Download \(Self.label(id)): \(rate) B/s, segment \(job.done.count) of \(job.count), network \(job.connection.address.network)")
-        job.mark = (now, job.fetched)
     }
 
     static func size(of file: URL) -> Int64 {
