@@ -488,6 +488,74 @@ final class HLSStub: @unchecked Sendable {
         #expect((0 ..< 4).allSatisfy { hls.requests[$0] == 1 })
     }
 
+    @Test func pausingEverythingKeepsTheSegmentsAndHoldsAcrossALaunch() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let paused = Mutex(false)
+        let gate = StubServer.Gate()
+        defer { gate.open() }
+        let hls = HLSStub("segments-pause-all") { index, attempt in
+            index >= 4 && attempt == 1 && !paused.withLock({ $0 }) ? .held(HLSStub.bytes(of: index), gate: gate) : nil
+        }
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let other = DownloadItem.film(MovieID(rawValue: "tmdb:45745"))
+        let first = manager(sources, folder: folder)
+        await first.start()
+        let converting = await first.download(Self.film, title: "Film", quality: .p720)
+        let queued = await first.download(other, title: "Other", quality: .p720)
+        _ = await wait(in: first.store) { ($0.segmentsDone ?? 0) >= 4 }
+
+        await first.pauseAll()
+        paused.withLock { $0 = true }
+        #expect(await first.store.all.map(\.state) == [.paused, .paused])
+        await first.runnerWake()
+        #expect(await first.store.all.map(\.state) == [.paused, .paused])
+        let asked = hls.requests
+        // The segments on disk stay.
+        let parts = first.store.partsFolder(of: converting.id)
+        #expect((0 ..< 4).allSatisfy { FileManager.default.fileExists(atPath: SegmentJob.file(of: $0, in: parts).path) })
+        await first.shutDown()
+
+        // Another launch, and the background session waking the app: still
+        // nothing starts.
+        let second = manager(sources, folder: folder)
+        await second.start()
+        await second.runnerWake()
+        #expect(await second.store.all.map(\.state) == [.paused, .paused])
+        #expect(hls.requests == asked)
+
+        await second.resumeAll()
+        let both = try #require(await waitForAll(.done, in: second.store))
+        #expect(both.map(\.id) == [converting.id, queued.id])
+        // In their old order: the one that was downloading first.
+        let firstDone = try #require(both[0].finishedAt)
+        let secondDone = try #require(both[1].finishedAt)
+        #expect(firstDone <= secondDone)
+        let file = try #require(await second.store.file(for: [Self.film.historyID]))
+        #expect(try Data(contentsOf: file) == hls.joined)
+    }
+
+    /// Waits until every download is in `state`.
+    private func waitForAll(_ state: Download.State, in store: DownloadStore, timeout: Duration = .seconds(60)) async -> [Download]? {
+        let updates = await store.updates()
+        return await withTaskGroup(of: [Download]?.self) { group in
+            group.addTask {
+                for await list in updates where !list.isEmpty && list.allSatisfy({ $0.state == state }) {
+                    return list
+                }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
     @Test func aDroppedConnectionAsAskedIsCarriedOnFrom() async throws {
         let folder = Fixtures.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

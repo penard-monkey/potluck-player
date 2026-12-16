@@ -100,6 +100,16 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     /// Resumes a paused download, or tries a failed one again.
     public func resume(_ id: UUID) async { await runner.resume(id) }
 
+    /// Pauses every download that has not ended: queued, downloading or
+    /// waiting. Each keeps what it has (resume data for an original, the
+    /// segments on disk for a conversion), and none starts again, at a
+    /// relaunch or a wake-up of the background session, until resumed.
+    public func pauseAll() async { await runner.pauseAll() }
+
+    /// Resumes every download the person paused, in the order they were
+    /// added: the list's order is the queue's. Failed ones stay as they are.
+    public func resumeAll() async { await runner.resumeAll() }
+
     /// Stops a download and removes it and its file.
     public func remove(_ id: UUID) async { await runner.remove(id) }
 
@@ -418,6 +428,8 @@ extension DownloadManager {
                 await retryLater(id)
                 return
             }
+            // Paused or removed while the copies were looked for.
+            guard await store.download(id)?.state == .queued else { return }
             let address = connection.address.description
             let resumeFile = store.resumeDataURL(of: id)
             let resumeData = try? Data(contentsOf: resumeFile)
@@ -577,6 +589,33 @@ extension DownloadManager {
                 running[id] = attempt
             }
             await store.update(id) { $0.pause() }
+            await halt(id)
+            log("Download \(Self.label(id)) paused")
+        }
+
+        func pauseAll() async {
+            for id in running.keys { running[id]?.isPausing = true }
+            let paused = await store.updateAll { $0.pause() }
+            for id in running.keys { await halt(id) }
+            log("Every download paused (\(paused.count))")
+        }
+
+        func resumeAll() async {
+            let resumed = await store.updateAll { download in
+                if download.state == .paused { download.resume() }
+            }
+            for id in resumed {
+                refused[id] = nil
+                failures[id] = nil
+                refusals[id] = nil
+            }
+            log("Every paused download resumed (\(resumed.count))")
+            await pump()
+        }
+
+        /// Stops the transfers of an attempt being paused, keeping what it
+        /// has: the original's resume data, a conversion's segments on disk.
+        private func halt(_ id: UUID) async {
             guard let attempt = running[id], attempt.isPausing else { return }
             switch attempt.kind {
             case let .file(task):
@@ -591,7 +630,6 @@ extension DownloadManager {
                 running[id] = nil
                 await stop(job)
             }
-            log("Download \(Self.label(id)) paused")
         }
 
         func resume(_ id: UUID) async {

@@ -566,6 +566,20 @@ struct DownloadsScreen: View {
         }
         .navigationTitle("Downloads")
         .toolbar {
+            // Pause All while anything is on its way, Resume All once
+            // everything the person paused is all there is left.
+            if downloads.canPauseAll {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Pause All", systemImage: "pause.circle") { downloads.pauseAll() }
+                        .help("Pause every download; each keeps what it has")
+                }
+            }
+            if downloads.canResumeAll {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Resume All", systemImage: "arrow.down.circle") { downloads.resumeAll() }
+                        .help("Resume every paused download, in its order")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("Delete All", systemImage: "trash", role: .destructive) { confirmsRemovingAll = true }
                     .disabled(downloads.isEmpty)
@@ -599,6 +613,8 @@ private struct ShowDownloadsHeader: View {
     var body: some View {
         let all = show.downloads
         let unfinished = Set(all.filter { !$0.isDone }.map(\.id))
+        let active = Set(all.filter(\.state.isActive).map(\.id))
+        let paused = Set(all.filter { $0.state == .paused }.map(\.id))
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(show.title)
@@ -608,6 +624,12 @@ private struct ShowDownloadsHeader: View {
             }
             Spacer()
             Menu {
+                if !active.isEmpty {
+                    Button("Pause Downloads", systemImage: "pause.circle") { app.downloads.pause(active) }
+                }
+                if !paused.isEmpty {
+                    Button("Resume Downloads", systemImage: "arrow.down.circle") { app.downloads.resume(paused) }
+                }
                 if !unfinished.isEmpty {
                     Button("Cancel Downloads", systemImage: "xmark") { app.downloads.remove(unfinished) }
                 }
