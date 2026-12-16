@@ -476,6 +476,22 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
   docs/player-engines.md, "AirPlay".
 - **The app asks `Engine.available` for the engines it has**, never
   `PlayerEngine.available`: the first look at it is what installs VLC.
+- **mpv starts no script, its own built-in ones included.** `load-scripts`
+  covers only the scripts folder; mpv's built-in scripts (stats, console,
+  auto_profiles, select, …) each have an option, all set to `no` in
+  `MPVCore.scriptOptions`. On the Mac this build of mpv runs them under
+  LuaJIT, and the hardened runtime of a signed build kills the app with
+  `CODESIGNING` / `Invalid Page` the first time compiled Lua code runs: 0.6.0
+  from TestFlight died seconds into a film. Debug and plain ad-hoc builds
+  have no hardened runtime, so they never showed it. Never add `allow-jit`
+  or `allow-unsigned-executable-memory` instead. The iPad, iPhone and TV
+  builds of mpv have no Lua and none of these options. `MPVScriptTests`
+  fails when an MPVKit update brings a script back; after updating MPVKit,
+  also check its new built-in scripts against the list. To try a signed
+  build's runtime locally: `xcodebuild archive -scheme PotluckPlayer
+  -configuration Debug … CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS=
+  OTHER_CODE_SIGN_FLAGS=--options=runtime` (`codesign -dv` says
+  `flags=0x10002(adhoc,runtime)`).
 - **The linker setting `mpvFirst` in `Packages/PlayerKit/Package.swift`
   stays while both engines are built in.** VLCKit's library exports its own
   old FFmpeg; when both engines were one module, mpv was linked against it
