@@ -109,7 +109,12 @@ import WatchHistory
 ///   contains this, at the size after `@` (`480p`, `720p`, `1080p`,
 ///   `original`; 1080p when left out). When no film matches, the first
 ///   show that does, with the episode `POTLUCK_EPISODE` names (else its
-///   first). Not on the Apple TV.
+///   first). Several titles go in one, joined by `;`, queued in that
+///   order. Not on the Apple TV.
+/// - `POTLUCK_DOWNLOAD_PAUSE_ALL=20`: 20 seconds after launch, pause every
+///   download, as Pause All on the Downloads page does;
+///   `POTLUCK_DOWNLOAD_RESUME_ALL=40` resumes them at 40. Not on the
+///   Apple TV.
 /// - `POTLUCK_DOWNLOAD_SEASON='<show>@s1'`: open the first show whose name
 ///   contains this and ask to download that season, as its menu would,
 ///   with the confirmation up (nothing is queued until it is pressed).
@@ -123,6 +128,9 @@ import WatchHistory
 ///   download's connection as a network blip would
 ///   (`DownloadManager.simulateDroppedConnection`); `=20,45` does it at each
 ///   of these times. Not on the Apple TV.
+/// - `POTLUCK_WINDOW=third|half|twothirds|<points>`: the iPad app laid out
+///   at a Split View width beside a stand-in for the other app
+///   (`App/Debug/DebugMenu.swift`).
 /// - `POTLUCK_DEBUG_BUTTON=hidden`: no debug button on the iPad and iPhone,
 ///   for pictures of the app (`DebugState`).
 ///
@@ -217,7 +225,22 @@ extension AppModel {
         #if !os(tvOS)
         if let wanted = environment["POTLUCK_DOWNLOAD"] {
             let episode = environment["POTLUCK_EPISODE"]
-            Task { await downloadAtLaunch(wanted, episode: episode) }
+            Task {
+                for request in wanted.split(separator: ";") {
+                    await downloadAtLaunch(String(request), episode: episode)
+                }
+            }
+        }
+        for (variable, resumes) in [("POTLUCK_DOWNLOAD_PAUSE_ALL", false), ("POTLUCK_DOWNLOAD_RESUME_ALL", true)] {
+            guard let value = environment[variable] else { continue }
+            guard let seconds = Double(value) else {
+                Log.app("\(variable): cannot read it (want seconds after launch)")
+                continue
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                if resumes { downloads.resumeAll() } else { downloads.pauseAll() }
+            }
         }
         if let wanted = environment["POTLUCK_DOWNLOAD_SEASON"] {
             let confirmed = environment["POTLUCK_DOWNLOAD_CONFIRM"] == "1"

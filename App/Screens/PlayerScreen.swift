@@ -19,13 +19,31 @@ struct PlayerScreen: View {
     @State private var isScrubbing = false
     /// The Quality choices shown in a popover: `POTLUCK_QUALITY_MENU`.
     @State private var showsQualityList = false
+    /// The player's width: in a narrow window (Split View, Slide Over, a
+    /// small Stage Manager window, the iPhone upright) the top bar's
+    /// menus go into one.
+    @State private var width: CGFloat = 1000
+
+    /// Below this, the top bar's menus are one "More" menu.
+    private static let narrowWidth: CGFloat = 520
+
+    private var isNarrow: Bool { width < Self.narrowWidth }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
+            #if os(iOS)
+            // What Picture in Picture opens from, under the picture.
+            if let window = playback.pictureInPicture {
+                window.anchorView.ignoresSafeArea()
+            }
+            #endif
+
             if case let .airPlay(device) = playback.output {
                 playingElsewhere(on: device)
+            } else if isInPictureInPicture {
+                Color.black.ignoresSafeArea()
             } else {
                 Engine.view(for: playback.player)
                     .ignoresSafeArea()
@@ -41,6 +59,10 @@ struct PlayerScreen: View {
                 }
 
             status
+
+            if isInPictureInPicture {
+                playingInPictureInPicture
+            }
 
             // With the picture on a TV there is nothing here to keep clear.
             if showsControls || !isPlaying || isSendingToDevice {
@@ -64,6 +86,7 @@ struct PlayerScreen: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.2), value: showsControls)
         .animation(.easeInOut(duration: 0.25), value: playback.notice)
@@ -84,6 +107,31 @@ struct PlayerScreen: View {
     }
 
     private var isPlaying: Bool { playback.phase == .playing }
+
+    private var isInPictureInPicture: Bool {
+        #if os(iOS)
+        playback.isInPictureInPicture
+        #else
+        false
+        #endif
+    }
+
+    /// In place of the picture while it is in the Picture in Picture window.
+    private var playingInPictureInPicture: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "pip")
+                .font(.system(size: 40, weight: .light))
+            Text("Playing in Picture in Picture")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            #if os(iOS)
+            Button("Show Here") { playback.leavePictureInPicture() }
+                .buttonStyle(.bordered)
+                .padding(.top, 6)
+            #endif
+        }
+        .foregroundStyle(.white)
+    }
 
     private var isSendingToDevice: Bool {
         if case .airPlay = playback.output { true } else { false }
@@ -217,7 +265,7 @@ struct PlayerScreen: View {
 
     private var controls: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: isNarrow ? 4 : 12) {
                 Button {
                     app.closePlayback()
                 } label: {
@@ -246,6 +294,20 @@ struct PlayerScreen: View {
                 }
                 .padding(.top, 4)
                 Spacer()
+                #if os(iOS)
+                if playback.pictureInPicture != nil {
+                    Button {
+                        playback.enterPictureInPicture()
+                    } label: {
+                        Image(systemName: "pip.enter")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(!playback.canEnterPictureInPicture)
+                    .accessibilityLabel("Picture in Picture")
+                }
+                #endif
                 AirPlayButton()
                 extras
             }
@@ -255,7 +317,7 @@ struct PlayerScreen: View {
 
             Spacer()
 
-            HStack(spacing: 44) {
+            HStack(spacing: isNarrow ? 20 : 44) {
                 button("gobackward.10", label: "Back 10 seconds") { playback.skip(by: .seconds(-10)) }
                     .keyboardShortcut(.leftArrow, modifiers: [])
                 button(playback.isPaused ? "play.fill" : "pause.fill", label: playback.isPaused ? "Play" : "Pause", large: true) {
@@ -284,6 +346,43 @@ struct PlayerScreen: View {
 
     @ViewBuilder
     private var extras: some View {
+        if isNarrow {
+            narrowExtras
+        } else {
+            wideExtras
+        }
+    }
+
+    /// Every menu of the top bar in one, for a narrow window.
+    private var narrowExtras: some View {
+        menu("ellipsis.circle", label: "More") {
+            if !playback.chapters.isEmpty {
+                Menu("Chapters", systemImage: "list.bullet") { chapterItems }
+            }
+            if playback.audioTracks.count > 1 || !playback.subtitleTracks.isEmpty {
+                Menu("Sound and Subtitles", systemImage: "captions.bubble") { trackItems }
+            }
+            if let quality = playback.quality {
+                Menu("Quality: \(quality.label)", systemImage: "dial.medium") { qualityItems }
+            }
+            Menu("Speed: \(playback.rate.formattedAsRate)", systemImage: "gauge.with.needle") {
+                Picker("Speed", selection: Binding(get: { playback.rate }, set: { playback.setRate($0) })) {
+                    ForEach(PlaybackSettings.rates, id: \.self) { Text($0.formattedAsRate).tag($0) }
+                }
+                .pickerStyle(.inline)
+            }
+            Menu(sleepText.map { "Sleep Timer: \($0)" } ?? "Sleep Timer", systemImage: playback.sleepTimer == nil ? "moon.zzz" : "moon.zzz.fill") {
+                sleepItems
+            }
+        }
+        .popover(isPresented: $showsQualityList) {
+            List { qualityItems }
+                .frame(minWidth: 300, minHeight: 540)
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var wideExtras: some View {
         HStack(spacing: 4) {
             if !playback.chapters.isEmpty {
                 menu("list.bullet", label: "Chapters") { chapterItems }

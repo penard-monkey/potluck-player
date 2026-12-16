@@ -34,6 +34,22 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     /// Called on every change of `isSendingToDevice`.
     public var onSendingChange: ((Bool) -> Void)?
 
+    /// True for the player that plays while in Picture in Picture
+    /// (`PictureInPicture`), which never sends to a device.
+    public let isForPictureInPicture: Bool
+
+    /// The item playing, for Picture in Picture's frames.
+    package var currentItem: AVPlayerItem? { item }
+    /// Called when another item is loaded, or none.
+    package var onItemChange: ((AVPlayerItem?) -> Void)?
+    /// Called once the item has opened.
+    package var onReady: (() -> Void)?
+    /// Whether the item has opened and can show its picture.
+    public var isLoaded: Bool { isReady }
+    /// Whether an item is still opening: false once it has opened, failed
+    /// or was stopped.
+    public var isOpening: Bool { item != nil && !isReady }
+
     /// The picture, when it is shown on this screen.
     package let surface: PlatformView
 
@@ -55,10 +71,16 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     private var externalObservation: NSKeyValueObservation?
     private var statusObservation: NSKeyValueObservation?
 
-    public init() {
+    /// `forPictureInPicture`: plays for Picture in Picture rather than for
+    /// an AirPlay device; it then never sends to one.
+    public init(forPictureInPicture: Bool = false) {
+        isForPictureInPicture = forPictureInPicture
         (events, continuation) = AsyncStream.makeStream()
         player = AirPlay.shared.player
-        layerView = PlayerLayerView(player: player)
+        // For Picture in Picture the frames go to the window only: an
+        // AVPlayer shown in a layer pauses when the app goes to the
+        // background.
+        layerView = PlayerLayerView(player: forPictureInPicture ? nil : player)
         surface = layerView
         externalObservation = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.refreshSending() } }
@@ -184,7 +206,7 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             }
         }
         result.videoDecoder = "AVFoundation"
-        result.videoOutput = isSendingToDevice ? "AirPlay" : "AVPlayerLayer"
+        result.videoOutput = isForPictureInPicture ? "Picture in Picture" : isSendingToDevice ? "AirPlay" : "AVPlayerLayer"
         if hasPlayed, item.tracks.contains(where: { $0.assetTrack?.mediaType == .audio && $0.isEnabled }) {
             result.audioOutput = "AVPlayer"
         }
@@ -215,11 +237,12 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
                 MainActor.assumeIsolated { self?.failed(error) }
             },
         ]
-        player.allowsExternalPlayback = true
+        player.allowsExternalPlayback = !isForPictureInPicture
         #if os(iOS)
-        player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        player.usesExternalPlaybackWhileExternalScreenIsActive = !isForPictureInPicture
         #endif
         player.replaceCurrentItem(with: item)
+        onItemChange?(item)
     }
 
     private func unload() {
@@ -231,11 +254,13 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             player.pause()
             player.replaceCurrentItem(with: nil)
         }
+        let hadItem = item != nil
         item = nil
         isReady = false
         hasPlayed = false
         legible = nil
         audible = nil
+        if hadItem { onItemChange?(nil) }
     }
 
     // MARK: What AVPlayer says
@@ -265,6 +290,7 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         if let legible { ready.select(nil, in: legible) }
         // The app chooses the tracks from the person's languages now.
         continuation.yield(.tracksLoaded)
+        onReady?()
         refreshSending()
         if wantsToPlay { player.play() }
     }
@@ -298,7 +324,7 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     /// Works out `isSendingToDevice` again. The player follows AVPlayer by
     /// itself; the app calls this when a pretend device comes or goes.
     public func refreshSending() {
-        guard item != nil, isReady else { return }
+        guard item != nil, isReady, !isForPictureInPicture else { return }
         let now = AirPlay.shared.pretendDevice != nil || player.isExternalPlaybackActive
         guard now != isSendingToDevice else { return }
         isSendingToDevice = now
@@ -334,7 +360,7 @@ extension Duration {
 private final class PlayerLayerView: PlatformView {
     private let playerLayer = AVPlayerLayer()
 
-    init(player: AVPlayer) {
+    init(player: AVPlayer?) {
         super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
         playerLayer.player = player
         playerLayer.videoGravity = .resizeAspect

@@ -75,6 +75,12 @@ struct ContentView: View {
         .task { app.start() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { app.becameActive() }
+            #if os(iOS)
+            // Only the background pauses playback, not a moment inactive
+            // (Split View, Control Center), and not with Picture in Picture.
+            if phase == .active { app.playback?.becameActive() }
+            if phase == .background { app.playback?.enteredBackground() }
+            #endif
         }
     }
 

@@ -191,6 +191,35 @@ final class DownloadsModel {
         Task { await manager.remove(download.id) }
     }
 
+    /// Whether anything could be paused: queued, downloading or waiting.
+    var canPauseAll: Bool { all.contains { $0.state.isActive } }
+
+    /// Whether the person paused anything.
+    var canResumeAll: Bool { all.contains { $0.state == .paused } }
+
+    /// Pauses everything that has not ended, keeping what each has.
+    func pauseAll() {
+        Log.app("Pause all downloads asked for")
+        Task { await manager.pauseAll() }
+    }
+
+    /// Resumes everything the person paused, in its old order.
+    func resumeAll() {
+        Log.app("Resume all downloads asked for")
+        Task { await manager.resumeAll() }
+    }
+
+    /// Pauses several downloads: a show's.
+    func pause(_ ids: Set<UUID>) {
+        Task { for id in ids { await manager.pause(id) } }
+    }
+
+    /// Resumes several paused downloads: a show's, in the list's order.
+    func resume(_ ids: Set<UUID>) {
+        let ordered = all.filter { ids.contains($0.id) && $0.state == .paused }.map(\.id)
+        Task { for id in ordered { await manager.resume(id) } }
+    }
+
     func removeAll() {
         Task {
             await manager.removeAll()

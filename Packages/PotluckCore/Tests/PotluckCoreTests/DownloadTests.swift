@@ -319,6 +319,63 @@ final class StandInSources: DownloadSources, @unchecked Sendable {
         gate.open()
     }
 
+    @Test func pausingEverythingHoldsUntilResumedEvenAcrossALaunch() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = StubServer.Gate()
+        defer { gate.open() }
+        let requests = Mutex(0)
+        let server = StubServer("download-pauses-all") { _, _ in
+            let count = requests.withLock { $0 += 1; return $0 }
+            return count == 1 ? .held(Self.fileBytes, gate: gate) : .bytes(200, Self.fileBytes)
+        }
+        let sources = StandInSources([Fixtures.a: server])
+        sources.setOnline([copy(Fixtures.a, width: 640, height: 360)])
+        let other = DownloadItem.film(MovieID(rawValue: "tmdb:45745"))
+        let first = manager(sources, folder: folder)
+        await first.start()
+        let running = await first.download(Self.film, title: "Film", quality: .original)
+        let queued = await first.download(other, title: "Other", quality: .original)
+        while requests.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await wait(for: .downloading, in: first.store)?.state == .downloading)
+
+        await first.pauseAll()
+        #expect(await first.store.all.map(\.state) == [.paused, .paused])
+        await first.runnerWake()
+        #expect(await first.store.all.map(\.state) == [.paused, .paused])
+        await first.shutDown()
+
+        let second = manager(sources, folder: folder)
+        await second.start()
+        await second.runnerWake()
+        #expect(await second.store.all.map(\.state) == [.paused, .paused])
+        #expect(requests.withLock { $0 } == 1)
+
+        await second.resumeAll()
+        while await second.store.all.contains(where: { !$0.isDone }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let both = await second.store.all
+        #expect(both.map(\.id) == [running.id, queued.id])
+        // In their old order: the one that was downloading first.
+        #expect(try #require(both[0].finishedAt) <= #require(both[1].finishedAt))
+        #expect(requests.withLock { $0 } == 3)
+    }
+
+    @Test func resumingEverythingLeavesFailedDownloadsAlone() async {
+        var failed = Download(item: Self.film, title: "Film", quality: .original)
+        failed.state = .failed("No space.")
+        var paused = Download(item: .film(MovieID(rawValue: "tmdb:45745")), title: "Other", quality: .original)
+        paused.pause()
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DownloadStore(dataDirectory: folder)
+        await store.add([failed, paused])
+        let changed = await store.updateAll { if $0.state == .paused { $0.resume() } }
+        #expect(changed == [paused.id])
+        #expect(await store.all.map(\.state) == [.failed("No space."), .queued])
+    }
+
     @Test func aPauseAndAResumeInQuickSuccessionStillFinish() async throws {
         let folder = Fixtures.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

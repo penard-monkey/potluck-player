@@ -81,6 +81,20 @@ final class Touch: XCTestCase {
                     from.press(forDuration: 0.2, thenDragTo: to, withVelocity: 300, thenHoldForDuration: 3)
                     Thread.sleep(forTimeInterval: 0.6)
                 }
+            case "button":
+                // button=Picture in Picture taps the button of that name.
+                let button = app.buttons[String(value)].firstMatch
+                guard button.waitForExistence(timeout: 5) else { return XCTFail("No button \"\(value)\"") }
+                button.tap()
+                Thread.sleep(forTimeInterval: 0.6)
+            case "home":
+                // The home gesture: the app goes to the background.
+                XCUIDevice.shared.press(.home)
+                Thread.sleep(forTimeInterval: 1)
+            case "activate":
+                // Back to the app, as tapping its icon does.
+                app.activate()
+                Thread.sleep(forTimeInterval: 1)
             case "wait":
                 Thread.sleep(forTimeInterval: Double(value) ?? 1)
             case "shot":

@@ -142,6 +142,20 @@ public actor DownloadStore {
         return downloads[index]
     }
 
+    /// Changes every download, in order, saving once. Gives the IDs of
+    /// those `change` changed.
+    @discardableResult
+    public func updateAll(_ change: (inout Download) -> Void) -> [UUID] {
+        var changedIDs: [UUID] = []
+        for index in downloads.indices {
+            let before = downloads[index]
+            change(&downloads[index])
+            if downloads[index] != before { changedIDs.append(before.id) }
+        }
+        if !changedIDs.isEmpty { changed() }
+        return changedIDs
+    }
+
     /// Removes several downloads and their files, saving once.
     public func remove(_ ids: Set<UUID>) {
         let gone = downloads.filter { ids.contains($0.id) }

@@ -199,6 +199,8 @@ extension DownloadManager.Runner {
             } else if job.done.count == job.count {
                 running[id] = nil
                 await join(id, job)
+                // The next in the queue starts now, not at the next recheck.
+                await pump()
             }
         }
     }
