@@ -7,6 +7,7 @@
 #if POTLUCK_MPV
 import Foundation
 import Libmpv
+import os
 import QuartzCore
 
 /// What mpv tells the player, already taken out of mpv's own structures.
@@ -40,8 +41,32 @@ final class MPVCore: @unchecked Sendable {
 
     private var handle: OpaquePointer { pump.handle }
 
-    /// Returns nil when mpv cannot start at all.
-    init?(layer: CAMetalLayer, onSignal: @escaping @Sendable (MPVSignal) -> Void) {
+    /// The options that turn off every script mpv would otherwise start:
+    /// the scripts folder and each of mpv's built-in scripts, as mpv 0.41
+    /// (MPVKit 1.1.0) names them. `MPVScriptTests` fails if one comes back.
+    static let scriptOptions = [
+        "load-scripts", "osc", "ytdl", "load-stats-overlay", "load-console", "load-auto-profiles",
+        "load-select", "load-positioning", "load-commands", "load-context-menu",
+    ]
+
+    private static let logger = Logger(subsystem: "com.penard.potluckplayer", category: "mpv")
+
+    /// Sets an option before mpv starts and logs its name if mpv refuses it.
+    /// An option mpv does not have is only worth a note when `missingIsFine`.
+    private static func setOption(_ handle: OpaquePointer, _ name: String, _ value: String, missingIsFine: Bool = false) {
+        let result = mpv_set_option_string(handle, name, value)
+        guard result < 0 else { return }
+        if missingIsFine, result == MPV_ERROR_OPTION_NOT_FOUND.rawValue {
+            logger.debug("mpv has no option \(name, privacy: .public)")
+        } else {
+            let reason = String(cString: mpv_error_string(result))
+            logger.error("mpv refused option \(name, privacy: .public): \(reason, privacy: .public)")
+        }
+    }
+
+    /// Returns nil when mpv cannot start at all. `logLevel` is the least
+    /// important of mpv's messages that come as `.log` signals.
+    init?(layer: CAMetalLayer, logLevel: String = "warn", onSignal: @escaping @Sendable (MPVSignal) -> Void) {
         guard let handle = mpv_create() else { return nil }
 
         // mpv draws into the layer it is given as a "window".
@@ -57,9 +82,6 @@ final class MPVCore: @unchecked Sendable {
             "hwdec": "videotoolbox",
             // Nothing of mpv's own interface: the app draws the controls.
             "config": "no",
-            "load-scripts": "no",
-            "ytdl": "no",
-            "osc": "no",
             "osd-level": "0",
             "input-default-bindings": "no",
             "input-vo-keyboard": "no",
@@ -85,9 +107,19 @@ final class MPVCore: @unchecked Sendable {
         mpv_set_option_string(handle, "ao", "avfoundation,audiounit")
         #endif
         for (name, value) in options {
-            mpv_set_option_string(handle, name, value)
+            Self.setOption(handle, name, value)
         }
-        mpv_request_log_messages(handle, "warn")
+        // No script at all, mpv's own included. `load-scripts` only covers
+        // the scripts folder: mpv's built-in scripts (stats, console, ...)
+        // have an option each. On the Mac they run under LuaJIT, whose
+        // compiled code the hardened runtime refuses to run: the first time
+        // the stats script's code was compiled, the system killed the app
+        // (0.6.0 from TestFlight). The iPad, iPhone and TV builds have no
+        // Lua and no such options; mpv says so and nothing is lost.
+        for name in Self.scriptOptions {
+            Self.setOption(handle, name, "no", missingIsFine: true)
+        }
+        mpv_request_log_messages(handle, logLevel)
 
         guard mpv_initialize(handle) >= 0 else {
             mpv_terminate_destroy(handle)
@@ -101,6 +133,15 @@ final class MPVCore: @unchecked Sendable {
 
     deinit {
         pump.shutDown()
+    }
+
+    /// Whether a client of mpv's goes by this name: a script mpv started is
+    /// one. Waits for mpv; for tests.
+    func hasClient(named name: String) -> Bool {
+        var pointers: [UnsafePointer<CChar>?] = ["script-message-to", name, "potluck-ping"].map { UnsafePointer(strdup($0)) }
+        pointers.append(nil)
+        defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+        return mpv_command(handle, &pointers) >= 0
     }
 
     func command(_ arguments: [String]) {
