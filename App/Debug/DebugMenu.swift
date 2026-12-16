@@ -33,7 +33,7 @@ struct DebugRoot<Content: View>: View {
         if EngineBenchmark.isRequested {
             EngineBenchmarkScreen()
         } else {
-            content
+            SplitViewStandIn { content }
             #if os(iOS)
                 // Halfway down the trailing edge: a corner would sit on the
                 // tab bar (iPhone, narrow iPad) or on a sidebar item. The Mac
@@ -60,6 +60,53 @@ struct DebugRoot<Content: View>: View {
             #else
                 .fullScreenCover(isPresented: $state.showsPlayerTest) { PlayerTestScreen() }
             #endif
+        }
+    }
+}
+
+/// `POTLUCK_WINDOW=third|half|twothirds|<points>`: the app laid out at the
+/// width Split View gives it, on the leading side, beside a stand-in for
+/// the other app, with the size class Split View would give. For pictures
+/// of narrow layouts: a terminal cannot open Split View in a simulator.
+/// The iPad only.
+private struct SplitViewStandIn<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    private static var request: String? { ProcessInfo.processInfo.environment["POTLUCK_WINDOW"] }
+
+    var body: some View {
+        #if os(iOS)
+        if let request = Self.request, UIDevice.current.userInterfaceIdiom == .pad {
+            GeometryReader { proxy in
+                let width = Self.width(request, of: proxy.size.width)
+                HStack(spacing: 0) {
+                    content
+                        .frame(width: width)
+                        // Split View's: compact below about two thirds.
+                        .environment(\.horizontalSizeClass, width < 600 ? .compact : .regular)
+                        .clipped()
+                    Rectangle().fill(.black).frame(width: 6)
+                    ZStack {
+                        Color(white: 0.92)
+                        Text("Another app").font(.title3).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .ignoresSafeArea()
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+
+    private static func width(_ request: String, of screen: CGFloat) -> CGFloat {
+        switch request {
+        case "third": 320
+        case "half": (screen - 6) / 2
+        case "twothirds": screen - 6 - 320
+        default: min(CGFloat(Double(request) ?? 320), screen - 106)
         }
     }
 }
