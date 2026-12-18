@@ -131,8 +131,8 @@ final class ManualClock: Sendable {
         await manager.start()
         let added = await manager.download(Self.film, title: "Film", quality: .p720)
 
-        // Three segments on their way, half of each in.
-        let halves = (0 ..< 3).reduce(Int64(0)) { $0 + Int64(segment($1).count / 2) }
+        // One segment on its way (the window), half of it in.
+        let halves = (0 ..< 1).reduce(Int64(0)) { $0 + Int64(segment($1).count / 2) }
         let meter = try await waitForMeter(manager, added.id, toReach: halves)
         #expect(meter.received == halves, "received \(meter.received) of \(halves)")
         #expect(await manager.store.download(added.id)?.segmentsDone == 0)

@@ -91,13 +91,16 @@ final class HLSStub: @unchecked Sendable {
         )
     }
 
-    private func manager(_ sources: StandInSources, folder: URL, window: Int = 3, log: @escaping @Sendable (String) -> Void = { _ in }) -> DownloadManager {
+    private func manager(
+        _ sources: StandInSources, folder: URL, window: Int = 3, aheadLimit: Int = 400,
+        log: @escaping @Sendable (String) -> Void = { _ in }
+    ) -> DownloadManager {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         return DownloadManager(
             store: DownloadStore(dataDirectory: folder), sources: sources, configuration: configuration,
             retryDelay: .milliseconds(20), maxRetryDelay: .milliseconds(80), recheckInterval: .seconds(3600),
-            segmentWindow: window, log: log
+            segmentWindow: window, queueAheadLimit: aheadLimit, log: log
         )
     }
 
@@ -605,5 +608,185 @@ final class HLSStub: @unchecked Sendable {
         // The server was told before the removal was over: nothing of it
         // is left to reach the server later.
         #expect(hls.stopCount == 1)
+    }
+
+    // MARK: In the background
+
+    @Test func aDownloadAsksForLongerSegmentsThanThePlayer() async throws {
+        let sources = StandInSources([Fixtures.a: StubServer("hls-download-length") { _, _ in .failure(.badServerResponse) }])
+        let connection = try await sources.connection(for: Fixtures.a)
+        let url = try #require(copy(Fixtures.a).convertedRequest(at: .p720, from: connection, playSessionID: "play-1"))
+        #expect(query(url)["SegmentLength"] == String(RemoteConnection.downloadSegmentLength))
+        #expect(RemoteConnection.downloadSegmentLength == 30)
+        #expect(RemoteConnection.segmentLength == 6)
+    }
+
+    @Test func oneSegmentAtATimeByDefault() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = StubServer.Gate()
+        defer { gate.open() }
+        let hls = HLSStub("segments-default-window") { index, _ in .held(HLSStub.bytes(of: index), gate: gate) }
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let manager = DownloadManager(
+            store: DownloadStore(dataDirectory: folder), sources: sources, configuration: configuration,
+            recheckInterval: .seconds(3600)
+        )
+        await manager.start()
+        await manager.download(Self.film, title: "Film", quality: .p720)
+        while hls.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(hls.requests.keys.sorted() == [0])
+        await manager.shutDown()
+    }
+
+    @Test func queuingAheadHandsEveryRemainingSegmentToTheSession() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Nothing comes until the gate opens: what is asked for stays on
+        // its way, as with the system holding it.
+        let gate = StubServer.Gate()
+        defer { gate.open() }
+        let hls = HLSStub("segments-ahead") { index, _ in .held(HLSStub.bytes(of: index), gate: gate) }
+        let lines = Mutex<[String]>([])
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let manager = manager(sources, folder: folder, window: 2, log: { line in lines.withLock { $0.append(line) } })
+        await manager.start()
+        await manager.download(Self.film, title: "Film", quality: .p720)
+        while hls.requests.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(hls.requests.count == 2)
+
+        // The app leaves the front: every remaining segment is asked for.
+        await manager.setQueuesAhead(true)
+        while hls.requests.count < hls.count { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(hls.requests.values.allSatisfy { $0 == 1 })
+        #expect(lines.withLock { $0 }.contains { $0.contains("10 segments handed to the system") })
+
+        // Back in the front, what was handed over stays; it all arrives
+        // and is joined once.
+        await manager.setQueuesAhead(false)
+        gate.open()
+        let done = try #require(await wait(in: manager.store) { $0.state == .done })
+        #expect(done.state == .done)
+        let file = try #require(await manager.store.file(for: [Self.film.historyID]))
+        #expect(try Data(contentsOf: file) == hls.joined)
+        #expect(hls.requests.values.allSatisfy { $0 == 1 })
+    }
+
+    @Test func aDownloadStartedWhileQueuingAheadAsksForEverythingAtOnce() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = StubServer.Gate()
+        defer { gate.open() }
+        let hls = HLSStub("segments-ahead-limit") { index, _ in .held(HLSStub.bytes(of: index), gate: gate) }
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        // At most five handed over at once.
+        let manager = manager(sources, folder: folder, window: 2, aheadLimit: 5)
+        await manager.setQueuesAhead(true)
+        await manager.start()
+        await manager.download(Self.film, title: "Film", quality: .p720)
+        while hls.requests.count < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(hls.requests.keys.sorted() == [0, 1, 2, 3, 4])
+        // As they end, the next are handed over, up to the limit again.
+        gate.open()
+        let done = try #require(await wait(in: manager.store) { $0.state == .done })
+        #expect(done.state == .done)
+        #expect(hls.requests.values.allSatisfy { $0 == 1 })
+    }
+
+    @Test func aSegmentTheSystemFinishedAfterARelaunchIsKept() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // In the first launch, segments from 6 on never come.
+        let launch = Mutex(1)
+        let gate = StubServer.Gate()
+        defer { gate.open() }
+        let hls = HLSStub("segments-adopted") { index, _ in
+            launch.withLock { $0 } == 1 && index >= 6 ? .held(HLSStub.bytes(of: index), gate: gate) : nil
+        }
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let first = manager(sources, folder: folder)
+        await first.start()
+        let added = await first.download(Self.film, title: "Film", quality: .p720)
+        _ = await wait(in: first.store) { ($0.segmentsDone ?? 0) >= 6 }
+        await first.shutDown()
+        launch.withLock { $0 = 2 }
+        let parts = first.store.partsFolder(of: added.id)
+        let generation = try #require(SegmentParts.read(in: parts)?.generation)
+
+        // What the system still had at the next launch: segment 6 of these
+        // parts, segment 7 of parts started again since, and segment 8 from
+        // a build before 0.7.2, which said not which parts.
+        let elsewhere = URLSession(configuration: .ephemeral)
+        defer { elsewhere.invalidateAndCancel() }
+        func task(_ label: String) -> URLSessionDownloadTask {
+            let task = elsewhere.downloadTask(with: URL(string: "https://stub.invalid/segment")!)
+            task.taskDescription = label
+            return task
+        }
+        let kept = task(TaskLabel(id: added.id, segment: 6, parts: generation).description)
+        let stale = task(TaskLabel(id: added.id, segment: 7, parts: UUID()).description)
+        let old = task("\(added.id.uuidString)#8")
+        let second = manager(sources, folder: folder)
+        await second.start(adopting: [kept, stale, old])
+        #expect(stale.state != .suspended)
+        #expect(old.state != .suspended)
+
+        // The system hands over segment 6: it is kept, not asked for again.
+        let file = folder.appending(path: "from-the-system")
+        try HLSStub.bytes(of: 6).write(to: file)
+        await second.segmentFinished(kept, file: file)
+        let done = try #require(await wait(in: second.store) { $0.state == .done })
+        #expect(done.state == .done)
+        let joined = try #require(await second.store.file(for: [Self.film.historyID]))
+        #expect(try Data(contentsOf: joined) == hls.joined)
+        #expect(hls.requests[6] == 1)
+        #expect((0 ..< 6).allSatisfy { hls.requests[$0] == 1 })
+    }
+
+    @Test func anOlderBuildsShortSegmentsStartAgainCleanly() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hls = HLSStub("segments-older-build", count: 4)
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let manager = manager(sources, folder: folder)
+        let download = await manager.store.add(Download(item: Self.film, title: "Film", quality: .p720))
+        // Parts as 0.7.1 left them: 6-second segments, no generation.
+        let parts = manager.store.partsFolder(of: download.id)
+        try FileManager.default.createDirectory(at: parts, withIntermediateDirectories: true)
+        let durations = Array(repeating: 6.0, count: 20)
+        let older = #"{"copyID":"# + String(decoding: try JSONEncoder().encode(copy(Fixtures.a).id), as: UTF8.self)
+            + #","quality":"720p","durations":"# + String(decoding: try JSONEncoder().encode(durations), as: UTF8.self) + "}"
+        try Data(older.utf8).write(to: SegmentParts.url(in: parts))
+        #expect(SegmentParts.read(in: parts)?.generation == nil)
+        #expect(SegmentParts.read(in: parts)?.durations == durations)
+        try Data("INIT-A".utf8).write(to: SegmentJob.initFile(in: parts))
+        for index in 0 ..< 3 { try Data("short \(index)".utf8).write(to: SegmentJob.file(of: index, in: parts)) }
+
+        await manager.start()
+        let done = try #require(await wait(in: manager.store) { $0.state == .done })
+        #expect(done.state == .done)
+        let file = try #require(await manager.store.file(for: [Self.film.historyID]))
+        #expect(try Data(contentsOf: file) == hls.joined)
+        #expect(hls.requests.count == hls.count)
+    }
+
+    @Test func taskLabelsSayWhichPartsASegmentIsFor() throws {
+        let id = UUID()
+        let parts = UUID()
+        #expect(TaskLabel(TaskLabel(id: id).description) == TaskLabel(id: id))
+        #expect(TaskLabel(TaskLabel(id: id, segment: 3, parts: parts).description) == TaskLabel(id: id, segment: 3, parts: parts))
+        // 0.7.1's labels still read, with no parts.
+        #expect(TaskLabel("\(id.uuidString)#3") == TaskLabel(id: id, segment: 3))
+        #expect(TaskLabel("\(id.uuidString)#3#junk") == nil)
     }
 }
