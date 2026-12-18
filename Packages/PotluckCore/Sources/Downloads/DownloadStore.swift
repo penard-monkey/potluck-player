@@ -33,9 +33,10 @@ public actor DownloadStore {
         downloads.removeAll { $0.isDone && !FileManager.default.fileExists(atPath: folder.appending(path: $0.fileName).path) }
     }
 
-    /// Makes the folder and keeps it out of backups.
+    /// Makes the folder, writable while the device is locked, and keeps
+    /// it out of backups.
     private static func prepare(_ folder: URL) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileProtection.createFolder(folder)
         var folder = folder
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -197,6 +198,6 @@ public actor DownloadStore {
     private func save() {
         lastSaved = .now
         guard let data = try? JSONEncoder().encode(downloads) else { return }
-        try? data.write(to: listFile, options: .atomic)
+        try? data.write(to: listFile, options: FileProtection.writing)
     }
 }

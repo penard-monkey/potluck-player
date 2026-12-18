@@ -1192,11 +1192,13 @@ server.
   was when the same copy is back at the same address.
 - **A smaller size is the player's HLS conversion, fetched segment by
   segment** (`SegmentDownloads.swift`): 480p is 1.5 Mbps, 720p 3 Mbps,
-  1080p 6 Mbps (`DownloadQuality.level`). Up to three segments are on
-  their way at once; each is kept in `<id>.parts/` as it arrives, with
-  `parts.json` saying which copy, size and segment lengths they belong
-  to. A drop, a relaunch or another server carries on from the segments
-  already there: another copy whose conversion starts with the same bytes
+  1080p 6 Mbps (`DownloadQuality.level`). Its segments are 30 seconds
+  (`RemoteConnection.downloadSegmentLength`; the player's stay at 6), and
+  in the front one is on its way at a time; each is kept in `<id>.parts/`
+  as it arrives, with `parts.json` saying which copy, size and segment
+  lengths they belong to (a download started on 0.7.1, with 6-second
+  segments, starts again from nothing). A drop, a relaunch or another
+  server carries on from the segments already there: another copy whose conversion starts with the same bytes
   (the same file on another server) keeps them, any other starts again.
   It keeps one sound track and no subtitles, and its size is an estimate
   until it ends. A size not smaller than the file
@@ -1214,10 +1216,25 @@ server.
   status) three times running is left for the rest of that download. It
   waits only when no server holding it is online, and fails for good only
   when the device is out of space or cannot write.
+- **One segment at a time, in order, because of how Jellyfin converts.**
+  Measured on dev server a (Large File at 720p, 2026-12-17): Jellyfin
+  starts ffmpeg again at any segment asked for more than about 24 seconds
+  past where it is, which with 30-second segments is any second request
+  at once. One at a time ran a whole hour of film in one ffmpeg run at
+  14x real time; two at a time restarted it five times; many at once or
+  out of order never failed but restarted it each time and took up to
+  2.6 times as long. In the simulator, two at a time with the app
+  suspended had Jellyfin end the conversion while two were waiting; they
+  hung until they timed out, the system retried them at its discretion,
+  and nothing more came for minutes. Do not raise the window or
+  `httpMaximumConnectionsPerHost` without measuring this again.
 - **On the device only**: the files and the list (`downloads.json`) are in
   the data folder's `Downloads` folder, left out of backups. Files are named
   by the download's ID, never the title. A finished download whose file is
-  gone is dropped at launch.
+  gone is dropped at launch. Everything there (the folder, the parts,
+  `parts.json`, `downloads.json`, resume data, the joined file) is written
+  with the protection `completeUntilFirstUserAuthentication`
+  (`FileProtection`), so it can be written with the device locked.
 - **The iPhone and iPad use a background session**
   (`DownloadsModel.sessionIdentifier`, and `AppDelegate` passes the
   system's wake-up on). **The Mac uses an ordinary one**: a Mac app keeps
@@ -1233,14 +1250,44 @@ server.
   `PlaybackSession` that has no connection: history is kept as usual and
   no server is told. If the file does not play, a server's copy takes over.
   AirPlay is not offered from a download.
-- **On the iPhone and iPad, segments go through the background session
-  too.** Those on their way finish while the app is suspended, and when
-  the system wakes the app for them the next ones are asked for before it
-  is told the app is done (`urlSessionDidFinishEvents`). Segments left
-  from an earlier launch are cancelled at the next one and asked for again
-  (at most three); those already on the device are kept. Tried in the
-  iPad simulator with the app in front only: the wake-up path is untried
-  on a device.
+- **On the iPhone and iPad, every remaining segment is handed to the
+  background session when the app leaves the front**
+  (`DownloadManager.setQueuesAhead`, from the scene going inactive, not
+  background: a transfer asked for while the app is in the background is
+  left to the system's discretion, which is what made 0.7.1 crawl with the
+  display off). The session runs them one at a time
+  (`httpMaximumConnectionsPerHost` 1, a request timeout of 180 s), so the
+  server sees what it sees in the front, and the app is woken once they
+  have all ended, to join the file and start the next download. At most
+  400 are handed over at once (`queueAheadLimit`). Back in the front,
+  what was handed over stays with the session. A download that starts
+  while the app is in the background hands over all of its segments at
+  once, but those are at the system's discretion. Segments the system
+  still has at a relaunch are taken over by the download they belong to
+  (each task's label names its parts' `generation`, in `parts.json`), and
+  one it finishes before that is put in the parts on disk; those of
+  0.7.1, or of parts started again since, are cancelled. Tried in the
+  iPad simulator (2026-12-17): Large File at 720p, the app sent to the
+  background at segment 21 of 245, all 224 handed over finished there at
+  5.4 MB/s and the app was woken to join the file, which mpv, VLC and
+  AVFoundation play. The simulator does not throttle the background as a
+  device does: **untried on a device** are a display that is off or
+  locked, the system ending a suspended app, and a download starting in
+  the background.
+- **iOS 26's continued processing** (`ContinuedDownloads`): when the
+  person starts a download, a season, Resume or Resume All, the app asks
+  for a `BGContinuedProcessingTask` (identifier
+  `com.penard.potluckplayer.downloads.continued.<random>`, matching the
+  wildcard in `BGTaskSchedulerPermittedIdentifiers`, project.yml), whose
+  progress the system shows: each download covered counts the same, fed
+  from the list each second. Stopping it there, or the system ending it,
+  pauses the downloads it covers. It ends itself when nothing is left
+  and after 30 seconds with nothing downloading (every server offline),
+  before the system takes it for stalled. Not on iOS 18 to 25, where the
+  background session carries on alone. The iPad simulator refuses it
+  (`BGTaskSchedulerErrorDomain 1`, unavailable): **untried anywhere**.
+  The app never plays silent sound or uses the `audio` background mode
+  to keep downloading; App Review rejects that.
 - **The log** names a download by the start of its own ID and the network
   kind, never a title, a file or the address (which carries the token). It
   says how many segments it carries on with and the throughput in bytes a

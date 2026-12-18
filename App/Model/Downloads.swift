@@ -11,6 +11,9 @@ import HealthChecks
 import Merging
 import Observation
 import Remotes
+#if os(iOS)
+import UIKit
+#endif
 
 /// Films and episodes downloaded to this device, for the screens.
 ///
@@ -51,6 +54,11 @@ final class DownloadsModel {
     /// manager each second while anything downloads. Never saved.
     private(set) var speeds: [UUID: DownloadSpeed] = [:]
 
+    #if os(iOS)
+    /// iOS 26's continued processing, when the system has it.
+    @ObservationIgnored private var continued: AnyObject?
+    #endif
+
     init(dataDirectory: URL, library: MergedLibrary, store: RemoteStore, health: HealthMonitor) {
         self.library = library
         #if os(iOS)
@@ -59,12 +67,25 @@ final class DownloadsModel {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
+        // Every remaining segment is handed over when the app leaves the
+        // front; one at a time, in order, is what keeps Jellyfin converting
+        // in one go (it starts again at a segment asked for ahead of it, and
+        // with two at a time a request could hang as it did).
+        configuration.httpMaximumConnectionsPerHost = 1
+        // A slow server may take a while over a 30-second segment; a
+        // request that times out in the background is tried again only at
+        // the system's discretion.
+        configuration.timeoutIntervalForRequest = 180
+        // Launched by the system for the session, the app is in the
+        // background from the start.
+        let queuesAhead = UIApplication.shared.applicationState == .background
         #else
         // A Mac app keeps running in the background, so an ordinary session
         // does. (The system's background downloader also refuses an app
         // that is not sandboxed, as a debug build is.) A download stopped
         // by quitting starts again at the next launch.
         let configuration = URLSessionConfiguration.default
+        let queuesAhead = false
         #endif
         // Nothing of a download is kept in a shared cache.
         configuration.urlCache = nil
@@ -72,6 +93,7 @@ final class DownloadsModel {
             store: DownloadStore(dataDirectory: dataDirectory),
             sources: LibrarySources(library: library, store: store, health: health),
             configuration: configuration,
+            queuesAhead: queuesAhead,
             log: { Log.app($0) }
         )
         Self.current = self
@@ -79,7 +101,53 @@ final class DownloadsModel {
             manager.setBackgroundCompletionHandler(handler)
             Self.pendingCompletion = nil
         }
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            let manager = manager
+            continued = ContinuedDownloads { ids in
+                Task { for id in ids { await manager.pause(id) } }
+            }
+        }
+        #endif
     }
+
+    #if os(iOS)
+    /// The app came to the front or left it. Leaving it (already when
+    /// inactive: a transfer asked for in the background is left to the
+    /// system's discretion), every remaining segment is handed to the
+    /// background session, so it carries on with the display off without
+    /// waking the app for each few.
+    func sceneBecame(active: Bool) {
+        let manager = manager
+        guard !active else {
+            Task { await manager.setQueuesAhead(false) }
+            return
+        }
+        // Time to hand them over even if the app is suspended meanwhile.
+        let identifier = UIApplication.shared.beginBackgroundTask(withName: "Queue downloads")
+        Task { @MainActor in
+            await manager.setQueuesAhead(true)
+            if identifier != .invalid { UIApplication.shared.endBackgroundTask(identifier) }
+        }
+    }
+
+    /// Asks the system to let downloads carry on in the background with
+    /// its progress on screen (iOS 26), once what was asked for is listed.
+    private func continueInBackground() {
+        guard #available(iOS 26.0, *), let continued = continued as? ContinuedDownloads else { return }
+        Task { @MainActor in
+            continued.request(await manager.store.all)
+        }
+    }
+
+    private func updateContinued() {
+        guard #available(iOS 26.0, *), let continued = continued as? ContinuedDownloads else { return }
+        continued.update(all)
+    }
+    #else
+    private func continueInBackground() {}
+    private func updateContinued() {}
+    #endif
 
     func start() {
         guard tasks.isEmpty else { return }
@@ -88,6 +156,7 @@ final class DownloadsModel {
                 for await downloads in await manager.store.updates() {
                     let finishedChanged = Set(downloads.filter(\.isDone).map(\.id)) != Set(all.filter(\.isDone).map(\.id))
                     all = downloads
+                    updateContinued()
                     if finishedChanged || bytesUsed == 0 { await refreshSpace() }
                     await library.setDownloaded(Set(downloads.filter(\.isDone).flatMap(\.historyIDs)))
                 }
@@ -95,6 +164,7 @@ final class DownloadsModel {
             Task { [self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
+                    updateContinued()
                     if all.contains(where: { $0.state == .downloading }) {
                         speeds = await manager.speeds()
                     } else if !speeds.isEmpty {
@@ -179,6 +249,7 @@ final class DownloadsModel {
         Log.app("Download asked for \(Log.labels.film(entry.id)) at \(quality.rawValue)")
         Task {
             await manager.download(item, title: entry.movie.title, quality: quality, runtime: entry.movie.runtime)
+            continueInBackground()
         }
     }
 
@@ -190,14 +261,20 @@ final class DownloadsModel {
         // A file holding several episodes brings the others too.
         if let copy = episode.nearestCopy ?? episode.episode.copies.first { download.cover(DownloadCopy(copy)) }
         Log.app("Download asked for \(Log.labels.episode(episode.episode.number, of: show.id)) at \(quality.rawValue)")
-        Task { await manager.download([download]) }
+        Task {
+            await manager.download([download])
+            continueInBackground()
+        }
     }
 
     /// Queues every download of a season or a show, in order.
     func queue(_ batch: EpisodeBatch) {
         guard !batch.isEmpty else { return }
         Log.app("Downloads asked for \(batch.count) episodes of \(Log.labels.show(batch.show)) at \(batch.quality.rawValue)")
-        Task { await manager.download(batch.downloads) }
+        Task {
+            await manager.download(batch.downloads)
+            continueInBackground()
+        }
     }
 
     /// Removes several downloads at once: a season's or a show's.
@@ -214,7 +291,10 @@ final class DownloadsModel {
     }
 
     func resume(_ download: Download) {
-        Task { await manager.resume(download.id) }
+        Task {
+            await manager.resume(download.id)
+            continueInBackground()
+        }
     }
 
     func remove(_ download: Download) {
@@ -236,7 +316,10 @@ final class DownloadsModel {
     /// Resumes everything the person paused, in its old order.
     func resumeAll() {
         Log.app("Resume all downloads asked for")
-        Task { await manager.resumeAll() }
+        Task {
+            await manager.resumeAll()
+            continueInBackground()
+        }
     }
 
     /// Pauses several downloads: a show's.
@@ -247,7 +330,10 @@ final class DownloadsModel {
     /// Resumes several paused downloads: a show's, in the list's order.
     func resume(_ ids: Set<UUID>) {
         let ordered = all.filter { ids.contains($0.id) && $0.state == .paused }.map(\.id)
-        Task { for id in ordered { await manager.resume(id) } }
+        Task {
+            for id in ordered { await manager.resume(id) }
+            continueInBackground()
+        }
     }
 
     func removeAll() {

@@ -80,6 +80,9 @@ struct ContentView: View {
             // (Split View, Control Center), and not with Picture in Picture.
             if phase == .active { app.playback?.becameActive() }
             if phase == .background { app.playback?.enteredBackground() }
+            // Downloads hand their remaining segments to the system as
+            // soon as the app is no longer in front.
+            app.downloads.sceneBecame(active: phase == .active)
             #endif
         }
     }

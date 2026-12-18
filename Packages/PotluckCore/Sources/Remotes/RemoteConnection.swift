@@ -432,12 +432,22 @@ public final class RemoteConnection: Sendable {
 
     // MARK: Converted streams (HLS)
 
-    /// The length of a segment of a converted stream, in seconds.
+    /// The length of a segment of a converted stream the player plays, in
+    /// seconds: short, so a seek or a change of level starts quickly.
     public static let segmentLength = 6
+
+    /// The length of a segment of a converted download, in seconds. Longer
+    /// than the player's, so a download is fewer requests: the system's
+    /// background downloader starts each one, and wakes the app when they
+    /// end. Jellyfin starts converting again at a segment asked for more
+    /// than about 24 seconds past where it is, so a download asks for one
+    /// at a time, in order (AGENTS.md, "Downloads").
+    public static let downloadSegmentLength = 30
 
     /// The address of the server's converted version at a level, as HLS
     /// (`master.m3u8`): H.264 and AAC in fragmented MP4 segments of
-    /// `segmentLength` seconds, within the level's bitrate and picture.
+    /// `segmentLength` seconds (the player's, unless given), within the
+    /// level's bitrate and picture.
     /// Both the width and the height are given: the server leaves out a
     /// height alone when the picture is wider than it is tall.
     ///
@@ -449,7 +459,7 @@ public final class RemoteConnection: Sendable {
     /// be logged or shown.
     public func hlsStreamURL(
         itemID: String, mediaSourceID: String?, conversion: StreamLevel.Conversion, playSessionID: String,
-        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil
+        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, segmentLength: Int = segmentLength
     ) -> URL? {
         var query: [(String, String?)] = [
             ("MediaSourceId", mediaSourceID ?? itemID),
@@ -458,7 +468,7 @@ public final class RemoteConnection: Sendable {
             ("VideoCodec", "h264"),
             ("AudioCodec", "aac"),
             ("SegmentContainer", "mp4"),
-            ("SegmentLength", String(Self.segmentLength)),
+            ("SegmentLength", String(segmentLength)),
             ("MinSegments", "1"),
             ("MaxStreamingBitrate", String(conversion.bitrate)),
             ("VideoBitrate", String(conversion.videoBitrate)),

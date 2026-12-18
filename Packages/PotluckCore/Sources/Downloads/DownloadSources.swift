@@ -64,7 +64,8 @@ public struct DownloadCopy: Sendable, Equatable {
     public func convertedRequest(at quality: DownloadQuality, from connection: RemoteConnection, playSessionID: String) -> URL? {
         guard let conversion = quality.conversion else { return nil }
         return connection.hlsStreamURL(
-            itemID: id.itemID, mediaSourceID: mediaSourceID ?? id.itemID, conversion: conversion, playSessionID: playSessionID
+            itemID: id.itemID, mediaSourceID: mediaSourceID ?? id.itemID, conversion: conversion, playSessionID: playSessionID,
+            segmentLength: RemoteConnection.downloadSegmentLength
         )
     }
 

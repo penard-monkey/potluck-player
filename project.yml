@@ -94,6 +94,12 @@ targetTemplates:
         # background. The iPhone and iPad only (the Mac ignores it); not
         # the Apple TV, whose playback closes in the background.
         UIBackgroundModes: [audio]
+        # iOS 26's continued processing for downloads, started when the
+        # person starts one (App/Model/ContinuedDownloads.swift). Each
+        # request has its own identifier under this prefix. Not the Apple
+        # TV, which has no downloads.
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.penard.potluckplayer.downloads.continued.*
     dependencies:
       - package: PotluckCore
       # Downloads, which the Apple TV app leaves out.

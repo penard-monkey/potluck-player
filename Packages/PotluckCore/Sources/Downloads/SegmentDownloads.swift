@@ -23,6 +23,9 @@ struct SegmentJob {
     let playSessionID: String
     let playlist: HLSMediaPlaylist
     let parts: URL
+    /// The parts folder's `SegmentParts.generation`, which every segment
+    /// asked for carries in its task's label.
+    let generation: UUID
     /// The segments on disk.
     var done: Set<Int>
     var inFlight: [Int: URLSessionDownloadTask] = [:]
@@ -62,6 +65,10 @@ struct SegmentParts: Codable, Equatable {
     var copyID: CopyID
     var quality: DownloadQuality
     var durations: [TimeInterval]
+    /// Made anew each time the folder starts again from nothing, so that
+    /// a segment the system finished after a relaunch is kept only in the
+    /// parts it was asked for. None in folders of builds before 0.7.2.
+    var generation: UUID?
 
     static func url(in parts: URL) -> URL {
         parts.appending(path: "parts.json")
@@ -72,7 +79,7 @@ struct SegmentParts: Codable, Equatable {
     }
 
     func write(in parts: URL) throws {
-        try JSONEncoder().encode(self).write(to: Self.url(in: parts), options: .atomic)
+        try JSONEncoder().encode(self).write(to: Self.url(in: parts), options: FileProtection.writing)
     }
 }
 
@@ -81,8 +88,9 @@ extension DownloadManager.Runner {
     static let refusalsBeforeAnotherCopy = 3
 
     /// Starts, or carries on, a converted download: reads the conversion's
-    /// playlist, keeps the segments already on disk that belong to it, and
-    /// asks for the rest a few at a time.
+    /// playlist, keeps the segments already on disk that belong to it, takes
+    /// over those still with the session from before a relaunch, and asks
+    /// for the rest: a few at a time, or all at once while queuing ahead.
     func beginSegments(_ download: Download, copy: DownloadCopy, connection: RemoteConnection, quality: DownloadQuality) async {
         let id = download.id
         let playSessionID = UUID().uuidString
@@ -93,9 +101,10 @@ extension DownloadManager.Runner {
         let playlist: HLSMediaPlaylist
         let parts = store.partsFolder(of: id)
         let kept: Set<Int>
+        let generation: UUID
         do {
             playlist = try await connection.hlsSegments(at: url, timeout: .seconds(60))
-            kept = try await prepare(parts, copy: copy.id, quality: quality, playlist: playlist, connection: connection)
+            (kept, generation) = try await prepare(parts, copy: copy.id, quality: quality, playlist: playlist, connection: connection)
         } catch {
             Task { try? await connection.stopConverting(playSessionID: playSessionID) }
             await segmentsFailed(id, copy: copy.id, reason: Self.reason(error))
@@ -107,10 +116,20 @@ extension DownloadManager.Runner {
             return
         }
 
+        // Segments still with the session from before a relaunch carry on
+        // when they were asked for these parts.
+        var inFlight: [Int: URLSessionDownloadTask] = [:]
+        for (index, entry) in adopted.removeValue(forKey: id) ?? [:] {
+            if entry.parts == generation, !kept.contains(index), (0 ..< playlist.segments.count).contains(index) {
+                inFlight[index] = entry.task
+            } else {
+                entry.task.cancel()
+            }
+        }
         let bytes = kept.reduce(Int64(0)) { $0 + Self.size(of: SegmentJob.file(of: $1, in: parts)) }
         let job = SegmentJob(
             copyID: copy.id, connection: connection, playSessionID: playSessionID, playlist: playlist,
-            parts: parts, done: kept, bytes: bytes
+            parts: parts, generation: generation, done: kept, inFlight: inFlight, bytes: bytes
         )
         running[id] = Attempt(kind: .segments(job), address: connection.address.description, at: clock())
         let estimate = Self.estimate(job, fallback: copy.estimate(at: quality))
@@ -128,21 +147,25 @@ extension DownloadManager.Runner {
             if download.runtime == nil { download.runtime = copy.runtime ?? playlist.duration }
         }
         let carrying = kept.isEmpty ? "" : ", carrying on with \(kept.count) of \(job.count) segments"
-        log("Download \(Self.label(id)) started at \(quality.rawValue) as \(job.count) segments\(carrying), network \(connection.address.network)")
+        let taken = inFlight.isEmpty ? "" : ", \(inFlight.count) still with the system"
+        log("Download \(Self.label(id)) started at \(quality.rawValue) as \(job.count) segments\(carrying)\(taken), network \(connection.address.network)")
         await fill(id)
     }
 
     /// Makes the parts folder ready for a conversion and says which of its
     /// segments are kept: all of them when they were cut from the same
     /// copy at the same size, or from a copy cut the same way with the same
-    /// initialisation segment; else none.
+    /// initialisation segment; else none. Segments of another length (an
+    /// older build's 6-second ones) are not kept: the download starts
+    /// again. Also gives the folder's generation, new when it starts again.
     private func prepare(
         _ parts: URL, copy: CopyID, quality: DownloadQuality, playlist: HLSMediaPlaylist, connection: RemoteConnection
-    ) async throws -> Set<Int> {
+    ) async throws -> (Set<Int>, UUID) {
         let manager = FileManager.default
         let initFile = SegmentJob.initFile(in: parts)
         var keeps = false
-        if let saved = SegmentParts.read(in: parts), saved.quality == quality, saved.durations == playlist.durations,
+        let saved = SegmentParts.read(in: parts)
+        if let saved, saved.quality == quality, saved.durations == playlist.durations,
            manager.fileExists(atPath: initFile.path)
         {
             if saved.copyID == copy {
@@ -154,30 +177,49 @@ extension DownloadManager.Runner {
         }
         if !keeps {
             try? manager.removeItem(at: parts)
-            try manager.createDirectory(at: parts, withIntermediateDirectories: true)
+            try FileProtection.createFolder(parts)
             let initData = try await connection.fetch(playlist.initURL, timeout: .seconds(60))
             guard !initData.isEmpty else { throw RemoteError.invalidResponse("an empty initialisation segment") }
-            try initData.write(to: initFile, options: .atomic)
+            try initData.write(to: initFile, options: FileProtection.writing)
+        } else {
+            FileProtection.apply(to: parts)
         }
-        try SegmentParts(copyID: copy, quality: quality, durations: playlist.durations).write(in: parts)
+        let generation = keeps ? saved?.generation ?? UUID() : UUID()
+        try SegmentParts(copyID: copy, quality: quality, durations: playlist.durations, generation: generation).write(in: parts)
         let names = (try? manager.contentsOfDirectory(atPath: parts.path)) ?? []
         let indexes = names.compactMap { name -> Int? in
             guard name.hasSuffix(".m4s") else { return nil }
             return Int(name.dropLast(4))
         }
-        return Set(indexes.filter { (0 ..< playlist.segments.count).contains($0) })
+        return (Set(indexes.filter { (0 ..< playlist.segments.count).contains($0) }), generation)
     }
 
-    /// Asks for segments until `segmentWindow` are on their way. Once every
-    /// segment is on disk, joins them.
+    /// Starts or stops queuing ahead; starting hands every running
+    /// conversion's remaining segments to the session now.
+    func setQueuesAhead(_ on: Bool) async {
+        guard on != queuesAhead else { return }
+        queuesAhead = on
+        guard on else { return }
+        for id in running.keys { await fill(id) }
+    }
+
+    /// Asks for segments until `segmentWindow` are on their way, or, while
+    /// queuing ahead, every remaining one (up to `queueAheadLimit`), in
+    /// order. Once every segment is on disk, joins them.
     func fill(_ id: UUID) async {
         guard !isShutDown, var attempt = running[id], case var .segments(job) = attempt.kind else { return }
         if job.failure == nil {
-            while job.inFlight.count < segmentWindow, let index = job.next {
+            let limit = queuesAhead ? queueAheadLimit : segmentWindow
+            var added = 0
+            while job.inFlight.count < limit, let index = job.next {
                 let task = session.downloadTask(with: job.playlist.segments[index].url)
-                task.taskDescription = TaskLabel(id: id, segment: index).description
+                task.taskDescription = TaskLabel(id: id, segment: index, parts: job.generation).description
                 job.inFlight[index] = task
                 task.resume()
+                added += 1
+            }
+            if queuesAhead, added > 1 {
+                log("Download \(Self.label(id)): \(added) segments handed to the system, \(job.inFlight.count) on their way")
             }
         }
         attempt.kind = .segments(job)
@@ -207,11 +249,19 @@ extension DownloadManager.Runner {
         measure(id, received)
     }
 
-    /// A segment's transfer ended.
-    func segmentEnded(_ id: UUID, index: Int, task identifier: Int, _ outcome: Outcome) async {
+    /// A segment's transfer ended. `generation` is the parts it was asked
+    /// for, from its task's label.
+    func segmentEnded(_ id: UUID, index: Int, parts generation: UUID?, task identifier: Int, _ outcome: Outcome) async {
         guard !isShutDown, var attempt = running[id], case var .segments(job) = attempt.kind,
               job.inFlight[index]?.taskIdentifier == identifier
         else {
+            // One kept from before a relaunch that no attempt has taken
+            // over yet: kept on disk when it belongs to the parts there.
+            if adopted[id]?[index]?.task.taskIdentifier == identifier {
+                adopted[id]?[index] = nil
+                if adopted[id]?.isEmpty == true { adopted[id] = nil }
+                if case let .finished(file) = outcome, keepAdopted(file, of: id, index: index, parts: generation) { return }
+            }
             // From an attempt that has ended: paused, removed, or before a
             // launch. Its segment is asked for again if still needed.
             if case let .finished(file) = outcome { try? FileManager.default.removeItem(at: file) }
@@ -220,10 +270,15 @@ extension DownloadManager.Runner {
         job.inFlight[index] = nil
 
         switch outcome {
+        case let .finished(file) where job.done.contains(index):
+            // Already on disk (kept from before a relaunch meanwhile).
+            try? FileManager.default.removeItem(at: file)
         case let .finished(file):
             let size = Self.size(of: file)
             let destination = SegmentJob.file(of: index, in: job.parts)
+            try? FileManager.default.removeItem(at: destination)
             if size > 0, (try? FileManager.default.moveItem(at: file, to: destination)) != nil {
+                FileProtection.apply(to: destination)
                 job.done.insert(index)
                 job.bytes += size
                 failures[id] = nil
@@ -253,6 +308,20 @@ extension DownloadManager.Runner {
             if let estimate { download.expectedBytes = max(estimate, bytes) }
         }
         await fill(id)
+    }
+
+    /// Moves a segment the system finished after a relaunch into its
+    /// download's parts, when they are still the parts it was asked for.
+    /// True when it was kept.
+    private func keepAdopted(_ file: URL, of id: UUID, index: Int, parts generation: UUID?) -> Bool {
+        let parts = store.partsFolder(of: id)
+        guard let generation, SegmentParts.read(in: parts)?.generation == generation, Self.size(of: file) > 0 else { return false }
+        let destination = SegmentJob.file(of: index, in: parts)
+        guard !FileManager.default.fileExists(atPath: destination.path),
+              (try? FileManager.default.moveItem(at: file, to: destination)) != nil
+        else { return false }
+        FileProtection.apply(to: destination)
+        return true
     }
 
     enum SegmentFailure {
@@ -331,7 +400,7 @@ extension DownloadManager.Runner {
     static func join(parts: URL, count: Int, into output: URL) throws {
         let manager = FileManager.default
         try? manager.removeItem(at: output)
-        guard manager.createFile(atPath: output.path, contents: nil) else {
+        guard manager.createFile(atPath: output.path, contents: nil, attributes: FileProtection.attributes) else {
             throw CocoaError(.fileWriteUnknown)
         }
         let handle = try FileHandle(forWritingTo: output)

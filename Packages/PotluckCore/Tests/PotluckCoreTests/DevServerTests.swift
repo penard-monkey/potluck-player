@@ -759,7 +759,8 @@ extension DevServerTests {
         #expect(Int64(convertedSize) < (chapters.movie.copies.first?.sources.first?.sizeInBytes ?? 0) / 2)
         // Made from HLS segments, joined into one file that plays: as long
         // as the film, with a picture within the size asked for.
-        #expect(second.segmentCount == 31)
+        // 180.7 s in segments of 30.
+        #expect(second.segmentCount == 7)
         try await expectPlayable(secondFile, length: 180.7, maxHeight: 480)
 
         await manager.removeAll()
