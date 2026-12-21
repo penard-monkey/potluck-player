@@ -243,7 +243,7 @@ final class PlaylistClock: @unchecked Sendable {
     }
 }
 
-@Suite struct PlaylistQueueTests {
+@Suite struct PlaybackQueueTests {
     typealias F = Fixtures
     let seen = Date(timeIntervalSince1970: 1000)
 
@@ -288,7 +288,7 @@ final class PlaylistClock: @unchecked Sendable {
 
     @Test func aShowPlaysItsEpisodesInOrderWithoutSpecialsThenTheNextItem() {
         let catalog = catalog()
-        let queue = PlaylistQueue(rows: catalog.rows(for: [
+        let queue = PlaybackQueue(rows: catalog.rows(for: [
             .show(.tmdb("1001")), .film(.tmdb("10378")), .episode(EpisodeNumber(season: 2, episode: 1), of: .tmdb("1001")),
         ]))
         // The episode already in the show plays once.
@@ -298,12 +298,12 @@ final class PlaylistClock: @unchecked Sendable {
     }
 
     @Test func aSeasonOfSpecialsPlaysItsSpecials() {
-        let queue = PlaylistQueue(rows: catalog().rows(for: [.season(0, of: .tmdb("1001"))]))
+        let queue = PlaybackQueue(rows: catalog().rows(for: [.season(0, of: .tmdb("1001"))]))
         #expect(ids(queue.entries) == ["tmdb:1001/s0e1"])
     }
 
     @Test func anEpisodeInAFilePlayedAlreadyIsPassedOver() {
-        let queue = PlaylistQueue(rows: catalog().rows(for: [.season(1, of: .tmdb("1001"))]))
+        let queue = PlaybackQueue(rows: catalog().rows(for: [.season(1, of: .tmdb("1001"))]))
         // s1e2's file holds s1e3 too.
         let covered = Set(["tmdb:1001/s1e2", "tmdb:1001/s1e3"].map(MovieID.init(rawValue:)))
         let step = queue.step(after: 1, covered: covered)
@@ -313,7 +313,7 @@ final class PlaylistClock: @unchecked Sendable {
 
     @Test func entriesWithNothingOnlineAreSteppedOver() {
         let online = catalog()
-        let queue = PlaylistQueue(rows: online.rows(for: [
+        let queue = PlaybackQueue(rows: online.rows(for: [
             .film(.tmdb("10378")), .film(.tmdb("9761")), .season(2, of: .tmdb("1001")), .film(.tmdb("45745")),
         ]))
         let offline = catalog(bOnline: false)
@@ -330,7 +330,7 @@ final class PlaylistClock: @unchecked Sendable {
     }
 
     @Test func whenNothingThatFollowsCanBePlayedTheStepSaysSo() {
-        let queue = PlaylistQueue(rows: catalog().rows(for: [.film(.tmdb("10378")), .film(.tmdb("9761"))]))
+        let queue = PlaybackQueue(rows: catalog().rows(for: [.film(.tmdb("10378")), .film(.tmdb("9761"))]))
         let step = queue.step(after: 0, current: catalog(bOnline: false).current)
         #expect(step.next == nil)
         #expect(ids(step.skipped) == ["tmdb:9761"])
@@ -338,15 +338,109 @@ final class PlaylistClock: @unchecked Sendable {
 
     @Test func shuffleIsStableForASeedAndKeepsEveryEntryOnce() {
         let rows = catalog().rows(for: [.show(.tmdb("1001")), .film(.tmdb("10378")), .film(.tmdb("45745")), .film(.tmdb("9761"))])
-        let inOrder = PlaylistQueue(rows: rows)
-        let one = PlaylistQueue(rows: rows, shuffledWith: 42)
-        let again = PlaylistQueue(rows: rows, shuffledWith: 42)
-        let other = PlaylistQueue(rows: rows, shuffledWith: 7)
+        let inOrder = PlaybackQueue(rows: rows)
+        let one = PlaybackQueue(rows: rows, shuffledWith: 42)
+        let again = PlaybackQueue(rows: rows, shuffledWith: 42)
+        let other = PlaybackQueue(rows: rows, shuffledWith: 7)
         #expect(one == again)
         #expect(Set(ids(one.entries)) == Set(ids(inOrder.entries)))
         #expect(one.entries.count == inOrder.entries.count)
         #expect(ids(one.entries) != ids(inOrder.entries) || ids(other.entries) != ids(inOrder.entries))
         #expect(ids(one.entries) != ids(other.entries))
+    }
+
+    // MARK: Next and Previous
+
+    @Test func aShowsQueueIsItsRegularEpisodesAcrossSeasons() {
+        let show = catalog().show(.tmdb("1001"))!
+        let queue = PlaybackQueue(show: show)
+        #expect(ids(queue.entries) == ["tmdb:1001/s1e1", "tmdb:1001/s1e2", "tmdb:1001/s1e3", "tmdb:1001/s2e1", "tmdb:1001/s2e2"])
+        // The same steps as the countdown into the next episode.
+        let step = queue.step(after: 2)
+        #expect(step.entry?.id.rawValue == "tmdb:1001/s2e1")
+        // A special is not in it.
+        let special = show.episode(EpisodeNumber(season: 0, episode: 1))!
+        #expect(queue.index(of: .episode(special, of: show)) == nil)
+    }
+
+    @Test func aCollectionsQueueIsItsFilmsInTheCollectionsOrder() {
+        let entries = catalog().rows(for: [.film(.tmdb("9761")), .film(.tmdb("10378"))]).compactMap { row -> LibraryEntry? in
+            if case let .film(entry, _) = row { entry } else { nil }
+        }
+        let collection = LibraryIndex(
+            movies: entries, shows: [],
+            collections: [MergedCollection(
+                id: CollectionID(rawValue: "c"), name: "Open Movies", sortName: "Open Movies", tmdbID: nil,
+                copies: [], movieIDs: entries.map(\.id), showIDs: []
+            )]
+        ).collections[0]
+        let queue = PlaybackQueue(collection: collection)
+        #expect(ids(queue.entries) == ["tmdb:9761", "tmdb:10378"])
+        #expect(queue.index(of: queue.entries[1]) == 1)
+    }
+
+    @Test func previousRestartsPastFiveSecondsElseGoesBack() {
+        let queue = PlaybackQueue(rows: catalog().rows(for: [.film(.tmdb("10378")), .film(.tmdb("9761")), .film(.tmdb("45745"))]))
+        #expect(queue.back(from: 2, at: .seconds(6)) == .restart)
+        guard case let .entry(index, entry) = queue.back(from: 2, at: .seconds(4)) else {
+            Issue.record("did not go back"); return
+        }
+        #expect(index == 1 && entry.id == .tmdb("9761"))
+        // At the first entry near its start, nothing.
+        #expect(queue.back(from: 0, at: .seconds(2)) == .none(skipped: []))
+        #expect(!queue.hasEntry(before: 0))
+        #expect(queue.hasEntry(before: 1))
+        #expect(queue.back(from: 0, at: .seconds(30)) == .restart)
+    }
+
+    @Test func previousStepsOverWhatCannotBePlayed() {
+        let online = catalog()
+        let queue = PlaybackQueue(rows: online.rows(for: [.film(.tmdb("10378")), .film(.tmdb("9761")), .film(.tmdb("45745"))]))
+        let offline = catalog(bOnline: false)
+        guard case let .entry(index, _) = queue.back(from: 2, at: .zero, current: offline.current) else {
+            Issue.record("did not go back"); return
+        }
+        #expect(index == 0)
+        #expect(ids(queue.step(before: 2, current: offline.current).skipped) == ["tmdb:9761"])
+        // Nothing before can be played: says what there is.
+        #expect(queue.back(from: 1, at: .zero, current: catalog(bOnline: false).current) != .restart)
+        let alone = PlaybackQueue(rows: online.rows(for: [.film(.tmdb("9761")), .film(.tmdb("10378"))]))
+        #expect(alone.back(from: 1, at: .zero, current: offline.current) == .none(skipped: [offline.current(alone.entries[0])!]))
+    }
+
+    @Test func previousPassesOverTheOtherEpisodesOfTheFilePlaying() {
+        let queue = PlaybackQueue(show: catalog().show(.tmdb("1001"))!)
+        // Playing s1e3 from the file that holds s1e2 and s1e3.
+        let playing = Set(["tmdb:1001/s1e2", "tmdb:1001/s1e3"].map(MovieID.init(rawValue:)))
+        guard case let .entry(index, _) = queue.back(from: 2, at: .zero, playing: playing) else {
+            Issue.record("did not go back"); return
+        }
+        #expect(index == 0)
+        #expect(queue.hasEntry(before: 2, playing: playing))
+        #expect(!queue.hasEntry(before: 2, playing: playing.union([.init(rawValue: "tmdb:1001/s1e1")])))
+    }
+
+    @Test func nextIsOfferedWhileAnythingFollows() {
+        let queue = PlaybackQueue(show: catalog().show(.tmdb("1001"))!)
+        #expect(queue.hasEntry(after: 3))
+        #expect(!queue.hasEntry(after: 4))
+        let covered = Set(["tmdb:1001/s2e2"].map(MovieID.init(rawValue:)))
+        #expect(!queue.hasEntry(after: 3, covered: covered))
+        // Nothing online after it still counts: Next then says so.
+        #expect(queue.hasEntry(after: 2))
+    }
+
+    @Test func previousGoesBackInTheShuffledOrder() {
+        let rows = catalog().rows(for: [.film(.tmdb("10378")), .film(.tmdb("45745")), .film(.tmdb("9761")), .show(.tmdb("1001"))])
+        let queue = PlaybackQueue(rows: rows, shuffledWith: 42)
+        let again = PlaybackQueue(rows: rows, shuffledWith: 42)
+        for index in 1 ..< queue.entries.count {
+            guard case let .entry(back, entry) = queue.back(from: index, at: .zero) else {
+                Issue.record("did not go back"); return
+            }
+            #expect(back == index - 1)
+            #expect(entry.id == again.entries[index - 1].id)
+        }
     }
 
     @Test func theSeededGeneratorIsTheSameEverywhere() {

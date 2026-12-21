@@ -21,7 +21,9 @@ import WatchHistory
 /// `PlaybackSession`, which saves the position in the app's history and
 /// tells that copy's server the stream is in use.
 ///
-/// When an episode ends, the next one is offered with a countdown
+/// When it is part of an ordered list (`sitting`: a playlist, a show's
+/// episodes, a collection's films), Next and Previous go through the list,
+/// and when an entry ends the next one is offered with a countdown
 /// (`ending`); the app then starts a new playback for it.
 @MainActor
 @Observable
@@ -51,12 +53,11 @@ final class PlaybackModel: Identifiable {
         case airPlay(String?)
     }
 
-    /// What is offered when an episode, or an entry of a playlist, has
-    /// played to its end.
+    /// What is offered when an entry of the sitting's list has played to
+    /// its end.
     enum Ending: Equatable {
-        /// What starts when the countdown runs out: the next episode, or
-        /// the playlist's next entry. `note` says what was stepped over,
-        /// when anything was.
+        /// What starts when the countdown runs out: the list's next entry.
+        /// `note` says what was stepped over, when anything was.
         case next(Item, note: String?, secondsLeft: Int)
         /// There is more, and none of it can be played now.
         case unavailable(String)
@@ -83,8 +84,9 @@ final class PlaybackModel: Identifiable {
     }
 
     let item: Item
-    /// The playlist this is part of, when one is playing.
-    let playlist: PlaylistSitting?
+    /// The ordered list this is part of: a playlist, the show's episodes
+    /// or a collection's films. Nil for a lone film.
+    let sitting: PlaybackSitting?
     /// The film's name, or the show's.
     let title: String
     /// For an episode, its number and name.
@@ -203,6 +205,10 @@ final class PlaybackModel: Identifiable {
     #endif
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    /// When the picture first showed, and whether the person has moved in
+    /// the stream since: how far in this entry is, for Previous.
+    @ObservationIgnored private var pictureSince: ContinuousClock.Instant?
+    @ObservationIgnored private var seekedByHand = false
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     /// The tracks the person chose by hand during this sitting.
     @ObservationIgnored private var trackOverride: TrackOverride
@@ -234,10 +240,10 @@ final class PlaybackModel: Identifiable {
 
     init(
         item: Item, startAt: Duration, player: any Player, app: AppModel, carrying carryover: Carryover = Carryover(),
-        playlist: PlaylistSitting? = nil
+        sitting: PlaybackSitting? = nil
     ) {
         self.item = item
-        self.playlist = playlist
+        self.sitting = sitting
         rate = carryover.rate
         trackOverride = carryover.tracks
         switch item {
@@ -489,6 +495,7 @@ final class PlaybackModel: Identifiable {
         if let duration { target = min(target, duration - .seconds(1)) }
         position = target
         lastMovement = .now
+        seekedByHand = true
         Log.playback("Seek to \(target.formattedAsTime)")
         nowPlayingChanged()
         Task { await player.seek(to: target) }
@@ -683,6 +690,7 @@ final class PlaybackModel: Identifiable {
             }
             if phase == .loading {
                 phase = .playing
+                if pictureSince == nil { pictureSince = .now }
                 Log.playback("Picture from \(logName) at \(newPosition.formattedAsTime)")
             }
             let isPaused = isPaused
@@ -1016,27 +1024,16 @@ final class PlaybackModel: Identifiable {
         }
     }
 
-    // MARK: Playing on with the next episode
+    // MARK: Next and Previous
 
     /// Starts what is next now, without waiting for the countdown.
     func playNext() {
-        guard case let .next(next, _, _) = ending else { return }
+        guard case let .next(next, _, _) = ending, let sitting = currentSitting else { return }
         countdownTask?.cancel()
         Task {
-            if let playlist {
-                // Looked up again: its server may have gone since the offer.
-                if let fresh = app.playlistCatalog.current(next), fresh.isPlayable,
-                   let index = playlist.queue.entries.firstIndex(where: { $0.id == next.id })
-                {
-                    await app.playOn(from: self, with: fresh, in: playlist.moving(to: index, having: historyIDs))
-                } else if !offerNext() {
-                    app.closePlayback()
-                }
-                return
-            }
-            guard case let .episode(episode, _) = next, case let .episode(_, show) = item else { return }
-            if let show = app.showEntry(for: show.id), let fresh = show.episode(for: episode.id), fresh.isPlayable {
-                await app.playOn(from: self, with: fresh, of: show)
+            // Looked up again: its server may have gone since the offer.
+            if let fresh = app.playlistCatalog.current(next), fresh.isPlayable, let index = sitting.queue.index(of: next) {
+                await app.playOn(from: self, with: fresh, in: sitting.moving(to: index, from: item, having: historyIDs))
             } else if !offerNext() {
                 app.closePlayback()
             }
@@ -1048,87 +1045,133 @@ final class PlaybackModel: Identifiable {
         if case let .episode(_, show) = item { show.id } else { nil }
     }
 
-    /// Whether the player offers going on to the playlist's next entry.
-    var offersSkipToNext: Bool { playlist != nil && ending == nil }
+    /// Whether the player shows Next and Previous: what plays is part of
+    /// an ordered list, and has not ended.
+    var offersNextAndPrevious: Bool { sitting != nil && ending == nil }
 
-    /// Goes on to the playlist's next entry that can be played, before this
+    /// Whether Next has anything to go to: something follows in the list,
+    /// playable now or not (Next then says it cannot be played).
+    var canGoNext: Bool {
+        guard offersNextAndPrevious, let sitting else { return false }
+        return sitting.queue.hasEntry(after: sitting.index, covered: sitting.covered.union(historyIDs))
+    }
+
+    /// Whether Previous does anything: back to the start of this one, or
+    /// to the one before.
+    var canGoPrevious: Bool {
+        guard offersNextAndPrevious, let sitting else { return false }
+        return positionForPrevious > PlaybackQueue.previousRestartsAfter
+            || sitting.queue.hasEntry(before: sitting.index, playing: Set(historyIDs))
+    }
+
+    /// How far into this entry Previous counts it: its position, but no
+    /// more than the time since its picture showed until the person moves
+    /// in it. A converted stream's position jumps some seconds ahead as it
+    /// starts, and an entry carried on from its saved place has only just
+    /// begun for the person.
+    var positionForPrevious: Duration {
+        guard !seekedByHand, let pictureSince else { return position }
+        return min(position, ContinuousClock.now - pictureSince)
+    }
+
+    /// The sitting with its queue as the catalog has it now.
+    private var currentSitting: PlaybackSitting? {
+        sitting?.refreshed(show: showID.flatMap(app.showEntry(for:)), playing: item)
+    }
+
+    /// Goes on to the list's next entry that can be played, before this
     /// one has ended. Its place is saved as when the player closes.
     func skipToNext() {
-        guard let playlist, ending == nil else { return }
-        let step = playlist.queue.step(
-            after: playlist.index, covered: playlist.covered.union(historyIDs), current: app.playlistCatalog.current
+        guard offersNextAndPrevious, let sitting = currentSitting, mayChangeEntry() else { return }
+        let step = sitting.queue.step(
+            after: sitting.index, covered: sitting.covered.union(historyIDs), current: app.playlistCatalog.current
         )
         guard let index = step.next, let entry = step.entry else {
             show(step.skipped.isEmpty
-                ? "This is the last in the playlist."
-                : "Nothing after this in the playlist can be played now.")
+                ? "This is the last \(sitting.entryName) in \(sitting.listName)."
+                : "Nothing after this in \(sitting.listName) can be played now.")
             return
         }
-        Log.playback("Skipping to entry \(index + 1) of the playlist")
-        Task { await app.playOn(from: self, with: entry, in: playlist.moving(to: index, having: historyIDs)) }
+        Log.playback("Next: entry \(index + 1) of \(sitting.queue.entries.count)\(skippedForLog(step.skipped))")
+        Task { await app.playOn(from: self, with: entry, in: sitting.moving(to: index, from: item, having: historyIDs)) }
     }
 
-    /// Offers what follows the item that ended: the playlist's next entry,
-    /// or the next episode. False when nothing follows it.
+    /// Back to the start of this entry when more than five seconds into
+    /// it, else to the list's entry before it that can be played.
+    func skipToPrevious() {
+        guard offersNextAndPrevious, let sitting = currentSitting else { return }
+        switch sitting.queue.back(
+            from: sitting.index, at: positionForPrevious, playing: Set(historyIDs), current: app.playlistCatalog.current
+        ) {
+        case .restart:
+            Log.playback("Previous: back to the start")
+            seek(to: .zero)
+        case let .entry(index, entry):
+            guard mayChangeEntry() else { return }
+            Log.playback("Previous: entry \(index + 1) of \(sitting.queue.entries.count)")
+            Task { await app.playOn(from: self, with: entry, in: sitting.moving(to: index, from: item, having: historyIDs)) }
+        case let .none(skipped):
+            show(skipped.isEmpty
+                ? "This is the first \(sitting.entryName) in \(sitting.listName)."
+                : "Nothing before this in \(sitting.listName) can be played now.")
+        }
+    }
+
+    /// False, with a word in the log, when another entry cannot start now:
+    /// while in Picture in Picture or away from the app, since it would
+    /// start on an engine that cannot be in the window (as the countdown
+    /// waits).
+    private func mayChangeEntry() -> Bool {
+        #if os(iOS)
+        if holdsCountdown {
+            Log.playback("Next or Previous waits until the app is in front")
+            show("Next and Previous work once the app is in front.")
+            return false
+        }
+        #endif
+        return true
+    }
+
+    private func skippedForLog(_ skipped: [Item]) -> String {
+        skipped.isEmpty ? "" : ", stepping over \(skipped.count) not available"
+    }
+
+    /// Offers the list's next entry that can be played. False when nothing
+    /// follows this one: a lone film, a special, the last of the list.
     private func offerNext() -> Bool {
-        playlist != nil ? offerNextInPlaylist() : offerNextEpisode()
-    }
-
-    /// Offers the playlist's next entry that can be played. False when the
-    /// playlist has nothing after this one.
-    private func offerNextInPlaylist() -> Bool {
-        guard let playlist else { return false }
-        let step = playlist.queue.step(
-            after: playlist.index, covered: playlist.covered.union(historyIDs), current: app.playlistCatalog.current
+        guard let sitting = currentSitting else { return false }
+        let step = sitting.queue.step(
+            after: sitting.index, covered: sitting.covered.union(historyIDs), current: app.playlistCatalog.current
         )
         let skipped = step.skipped
         guard let next = step.entry else {
             guard let first = skipped.first else { return false }
             let reason = first.unavailableReason(serverName: app.serverName) ?? "no server holding it is online"
-            ending = .unavailable(skipped.count == 1
-                ? "The last in the playlist, \(first.name), cannot be played now: \(reason)."
-                : "The rest of the playlist, \(skipped.count) more, cannot be played now. No server holding them is online.")
-            Log.playback("The \(skipped.count) left in the playlist have no copy online; nothing to play on with")
+            if sitting.isShow {
+                ending = .unavailable(skipped.count == 1
+                    ? "The next episode, \(first.shortName), cannot be played now: \(reason)."
+                    : "The next \(skipped.count) episodes cannot be played now. No server holding them is online.")
+            } else {
+                ending = .unavailable(skipped.count == 1
+                    ? "The last in \(sitting.listName), \(first.name), cannot be played now: \(reason)."
+                    : "The rest of \(sitting.listName), \(skipped.count) more, cannot be played now. No server holding them is online.")
+            }
+            Log.playback("The \(skipped.count) left in the list have no copy online; nothing to play on with")
             return true
         }
-        var note: String?
-        if let first = skipped.first {
-            note = skipped.count == 1
-                ? "\(first.name) is skipped: \(first.unavailableReason(serverName: app.serverName) ?? "not available")."
-                : "\(skipped.count) are skipped: no server holding them is online."
-            Log.playback("Skipping \(skipped.count) unavailable in the playlist")
-        }
-        Log.playback("Next in the playlist: entry \((step.next ?? 0) + 1) in \(Self.countdown) s")
-        startCountdown(to: next, note: note)
-        return true
-    }
-
-    /// Offers the episode after the one that ended. False when nothing
-    /// follows it: a film, a special, or the show's last episode.
-    private func offerNextEpisode() -> Bool {
-        guard case let .episode(entry, show) = item, let number = lastNumberPlayed(of: entry) else { return false }
-        let followUp = app.followUp(to: number, in: show.id)
-        let skipped = followUp.skipped
-
-        guard let next = followUp.next else {
-            guard let first = skipped.first else { return false }
-            let reason = first.unavailableReason(serverName: app.serverName) ?? "no server holding it is online"
-            ending = .unavailable(skipped.count == 1
-                ? "The next episode, \(first.episode.shortLabel), cannot be played now: \(reason)."
-                : "The next \(skipped.count) episodes cannot be played now. No server holding them is online.")
-            Log.playback("Next \(Log.labels.episode(first.episode.number)) has no copy online; nothing to play on with")
-            return true
-        }
-
         var note: String?
         if let first = skipped.first, let last = skipped.last {
-            note = skipped.count == 1
-                ? "\(first.episode.shortLabel) is skipped: \(first.unavailableReason(serverName: app.serverName) ?? "not available")."
-                : "\(first.episode.shortLabel) to \(last.episode.shortLabel) are skipped: no server holding them is online."
-            Log.playback("Skipping \(skipped.count) unavailable: \(skipped.map { Log.labels.episode($0.episode.number) }.joined(separator: ", "))")
+            if skipped.count == 1 {
+                note = "\(first.shortName(in: sitting)) is skipped: \(first.unavailableReason(serverName: app.serverName) ?? "not available")."
+            } else if sitting.isShow {
+                note = "\(first.shortName) to \(last.shortName) are skipped: no server holding them is online."
+            } else {
+                note = "\(skipped.count) are skipped: no server holding them is online."
+            }
+            Log.playback("Skipping \(skipped.count) unavailable in the list")
         }
-        Log.playback("Next \(Log.labels.episode(next.episode.number)) in \(Self.countdown) s")
-        startCountdown(to: .episode(next, of: show), note: note)
+        Log.playback("Next in the list: entry \((step.next ?? 0) + 1) of \(sitting.queue.entries.count) in \(Self.countdown) s")
+        startCountdown(to: next, note: note)
         return true
     }
 
@@ -1150,14 +1193,6 @@ final class PlaybackModel: Identifiable {
             }
             self?.playNext()
         }
-    }
-
-    /// The last episode in the file that was played: the episode itself, or
-    /// for a file holding several, the last of them.
-    private func lastNumberPlayed(of entry: EpisodeEntry) -> EpisodeNumber? {
-        guard let number = entry.episode.number else { return nil }
-        if case let .episode(file) = copy ?? firstCopy, let last = file.numbers.max() { return max(number, last) }
-        return number
     }
 
     /// Every history ID the file that was played counts for.

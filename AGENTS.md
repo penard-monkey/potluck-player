@@ -846,6 +846,53 @@ player's top bar keeps Close, the title, Picture in Picture and AirPlay
 and puts chapters, tracks, quality, speed and the sleep timer in one More
 menu. `POTLUCK_WINDOW` (above) shows it in a simulator.
 
+## Next and Previous
+
+What plays may be part of an ordered list, which the player goes through
+with Next and Previous and with the countdown at the end of each entry.
+
+- **One queue for the sitting** (`PlaybackQueue`, in the core, tested
+  with `swift test`; `PlaybackSitting` in the app, its source `.playlist`,
+  `.show` or `.collection`). A playlist (in order or shuffled once); a
+  show's episodes, for every numbered episode outside the specials however
+  it was started (made again from the catalog at each step, so new
+  episodes join); a collection's films, in the collection's order, when
+  the film's page was opened from the collection's page (the route before
+  `.title` is `.collection`, `AppModel.collectionSitting`). A film started
+  anywhere else plays alone: no buttons, no countdown.
+- **Previous** (`PlaybackQueue.back`): more than five seconds in
+  (`previousRestartsAfter`; `PlaybackModel.positionForPrevious`, which
+  until the person seeks is no more than the time since the picture
+  showed: a converted stream's position jumps about seven seconds as it
+  starts, and an entry resumed from its place has only just begun), back
+  to the start; else the entry before that
+  can be played, stepping over what cannot and the other episodes of the
+  file playing. Greyed at the first entry near its start.
+- **Next** goes on at once to the next entry that can be played, or says
+  why it cannot; greyed at the last. `covered` keeps the episodes a file of
+  several has played, never an entry played as itself, so Next after
+  Previous plays it again.
+- Leaving an entry saves its place as closing the player does
+  (`AppModel.playOn`); `Carryover` keeps the languages, speed and sleep
+  timer, and the quality lasts until the app quits (`sessionQuality`).
+- **Where**: buttons either side of the skips on the Mac, iPad and iPhone
+  (narrower in a narrow window, so five fit a third of an iPad), ⌘← and
+  ⌘→ on the Mac; next and previous track in Now Playing (AirPods, the Lock
+  Screen, Control Center, the Mac's media keys) while there is a list; the
+  Up Next tab of the Apple TV's panel. The Apple TV has no remote command
+  for them: its app does not take Now Playing, and the remote's left and
+  right stay the 10 and 30 second skips.
+- **Not while in Picture in Picture or with the app away** (iPhone, iPad):
+  the next entry would start on an engine that cannot be in the window, so
+  Next and Previous to another entry say to come back to the app, as the
+  countdown waits; Previous to the start works. The window's own controls
+  have no next or previous.
+- The log says the entry's number and the list's length, never a title.
+- `POTLUCK_PRESS=12:next,24:previous` presses them, that many seconds
+  after playback starts; `POTLUCK_FROM_COLLECTION=Blender` with
+  `POTLUCK_OPEN` opens the film from the collection's page. Dev server a
+  has the collection "Blender Open Movies" (dev/README.md).
+
 ## Chapters, speed, quality, sleep timer and languages
 
 The player has the stream's chapters, its sound and subtitle tracks, the
@@ -1235,7 +1282,7 @@ server.**
   changes only the records that moved (`PlaylistsStore.positions`), so
   moves on two devices mostly both survive. An item no server has now
   (or of a kind from a later build) is kept and listed as on no server.
-- **What plays** (`PlaylistQueue`, in the core): the items in order, a
+- **What plays** (`PlaybackQueue`, in the core): the items in order, a
   show as every numbered episode outside the specials and a season as its
   episodes, from the first, not from the next unwatched; each film or
   episode resumes from its saved place. An entry met twice plays once,
@@ -1243,10 +1290,9 @@ server.**
   entries once, from a seed (`SeededGenerator`). An entry nothing online
   holds and not downloaded is stepped over, and the countdown card says
   so; when nothing after it can be played, the player says that and stops.
-- **One `PlaybackModel` plays it** (`PlaylistSitting`, its `playlist`):
-  the end countdown goes to the next entry, Next (⌘→, the TV's panel) skips
-  to it, and `Carryover` keeps the languages, speed and sleep timer
-  through it (the quality lasts longer, until the app quits) as through a show. History is kept as for any playback.
+- **One `PlaybackModel` plays it**, in a `PlaybackSitting` of source
+  `.playlist`: see "Next and Previous". Previous goes back in the
+  shuffled order of that sitting.
 - In the app: Playlists in the sidebar (Mac, iPad; from Home on the
   iPhone), a Playlists row on Home, a page per playlist with Play and
   Shuffle, rows greyed with the reason, drag to reorder, swipe to take
@@ -1333,11 +1379,13 @@ In the app:
 - **One `PlaybackModel` plays a film or an episode** (`PlaybackModel.Item`),
   with the same failover. Do not add a second player for episodes.
 - **When an episode ends, the next one starts after a countdown**
-  (`PlaybackModel.Ending`, ten seconds, can be cancelled). The next one is
-  `ShowEntry.playableEpisode(after:)`: an episode with no copy online is
-  stepped over and the card says so; when none that follows can be played,
-  the player says that and stops. After a file of several episodes, the next
-  is the one after the last in the file.
+  (`PlaybackModel.Ending`, ten seconds, can be cancelled). The episodes are
+  the show's `PlaybackQueue` (its `regularEpisodes`, across seasons; a
+  special or an unnumbered episode has none, so nothing follows it): an
+  episode with no copy online is stepped over and the card says so; when
+  none that follows can be played, the player says that and stops. After a
+  file of several episodes, the next is the one after the last in the
+  file. Next and Previous go through the same queue ("Next and Previous").
 - **"Continue Watching"** (`AppModel.continueWatching`) is the next episode
   of every started show (`NextEpisode`, from the app's history) and films
   stopped partway through, most recently watched first.

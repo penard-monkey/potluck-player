@@ -197,7 +197,7 @@ extension AppModel {
     func countLine(of playlist: PlaylistID) -> String {
         let rows = rows(in: playlist)
         guard !rows.isEmpty else { return "Empty" }
-        let entries = PlaylistQueue(rows: rows).entries.count
+        let entries = PlaybackQueue(rows: rows).entries.count
         let titles = rows.count == 1 ? "1 title" : "\(rows.count) titles"
         guard rows.contains(where: { if case .film = $0 { false } else { true } }) else { return titles }
         return "\(titles) · \(entries == 1 ? "1 to play" : "\(entries) to play")"

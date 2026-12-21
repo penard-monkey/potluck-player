@@ -33,15 +33,6 @@ enum ContinueItem: Identifiable, Equatable {
     }
 }
 
-/// What follows an episode that has just ended.
-struct EpisodeFollowUp: Equatable {
-    /// The episode to play: the first one after it with a copy online.
-    var next: EpisodeEntry?
-    /// Episodes stepped over on the way, because no server holding them is
-    /// online.
-    var skipped: [EpisodeEntry] = []
-}
-
 extension AppModel {
     // MARK: Looking up
 
@@ -97,16 +88,5 @@ extension AppModel {
         let items = (films + episodes).sorted { ($0.date, $0.id) > ($1.date, $1.id) }
         let limited = Array(items.prefix(24))
         if limited != continueWatching { continueWatching = limited }
-    }
-
-    // MARK: Playing on
-
-    /// What to play when the episode `number` of a show ends: the next
-    /// episode with a copy online. Specials are never next, and nothing
-    /// follows a special.
-    func followUp(to number: EpisodeNumber, in showID: ShowID) -> EpisodeFollowUp {
-        guard let show = showEntry(for: showID) else { return EpisodeFollowUp() }
-        let (next, skipped) = show.playableEpisode(after: number)
-        return EpisodeFollowUp(next: next, skipped: skipped)
     }
 }

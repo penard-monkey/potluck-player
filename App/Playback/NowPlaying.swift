@@ -11,6 +11,9 @@ import MediaPlayer
 /// headphones, the Lock Screen, Control Center and, on the Mac, the media
 /// keys and the menu bar's Now Playing. They come as remote commands,
 /// which go to `PlaybackModel`; the title and time go to Now Playing.
+/// When what plays is part of an ordered list, next and previous track
+/// (an AirPods double or triple press, the Lock Screen's buttons) are its
+/// Next and Previous.
 ///
 /// One playback at a time owns them: the next episode's takes them over
 /// before the last one has finished, so only the owner can let them go.
@@ -36,6 +39,10 @@ final class NowPlaying {
         add(center.togglePlayPauseCommand) { $0.togglePause() }
         add(center.skipForwardCommand) { $0.skip(by: .seconds(30)) }
         add(center.skipBackwardCommand) { $0.skip(by: .seconds(-10)) }
+        if model.offersNextAndPrevious {
+            add(center.nextTrackCommand) { $0.skipToNext() }
+            add(center.previousTrackCommand) { $0.skipToPrevious() }
+        }
         let position = center.changePlaybackPositionCommand
         position.isEnabled = true
         targets.append((position, position.addTarget { [weak self] event in
@@ -63,6 +70,10 @@ final class NowPlaying {
         if model.detail != nil { info[MPMediaItemPropertyAlbumTitle] = model.title }
         if let duration = model.duration { info[MPMediaItemPropertyPlaybackDuration] = duration.inSeconds }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        if model.sitting != nil {
+            center.nextTrackCommand.isEnabled = model.canGoNext
+            center.previousTrackCommand.isEnabled = model.canGoPrevious
+        }
         #if os(macOS)
         // The Mac shows the state it is told, not the one the rate implies.
         MPNowPlayingInfoCenter.default().playbackState = switch model.phase {

@@ -55,6 +55,8 @@ import UIKit
 ///   of it. For a simulator, whose form a terminal cannot type into.
 /// - `POTLUCK_IMPORT=1`: import watch history again from every remote.
 /// - `POTLUCK_OPEN`: open the first title whose name contains this.
+///   With `POTLUCK_FROM_COLLECTION=<part of its name>`, the page is opened
+///   from that collection's page, so the film plays on through it.
 /// - `POTLUCK_AUTOPLAY=1`: with `POTLUCK_OPEN`, play it once it is playable.
 ///   `POTLUCK_START` gives the second to start from, in place of the saved
 ///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
@@ -134,6 +136,9 @@ import UIKit
 ///   entry of the sitting (`-20` is 20 seconds before each one's end, for
 ///   the countdown into the next), and `POTLUCK_PLAYLIST_SKIP=15` presses
 ///   Next 15 seconds after each entry starts.
+/// - `POTLUCK_PRESS=10:next,25:previous,27:previous`: that many seconds
+///   after playback starts, press Next or Previous in whatever plays then,
+///   as the player's buttons would.
 /// - `POTLUCK_PLAYLIST_MENU=1`: on a film's page, the Add to Playlist
 ///   menu's items in a popover, for pictures, since a menu cannot be
 ///   opened from code.
@@ -383,7 +388,15 @@ extension AppModel {
         for _ in 0 ..< 120 {
             if let entry = entries.first(where: { $0.movie.title.localizedCaseInsensitiveContains(wanted) }) {
                 if !opened {
-                    path = [.title(entry.id)]
+                    let collection = environment["POTLUCK_FROM_COLLECTION"].flatMap { name in
+                        browse.collections.first { $0.displayName.localizedCaseInsensitiveContains(name) }
+                    }
+                    if environment["POTLUCK_FROM_COLLECTION"] != nil, collection == nil {
+                        // The collections are worked out after the films are listed.
+                        try? await Task.sleep(for: .milliseconds(250))
+                        continue
+                    }
+                    path = (collection.map { [Route.collection($0.id)] } ?? []) + [.title(entry.id)]
                     opened = true
                 }
                 if !autoplay { return }
@@ -637,6 +650,7 @@ extension AppModel {
                 if !autoplay { return }
                 if canPlay(playlist.id) {
                     playPlaylist(playlist.id, shuffled: shuffled, seed: seed)
+                    await seekIfAsked(environment)
                     return
                 }
             }
@@ -713,6 +727,19 @@ extension AppModel {
                 }
             } else {
                 Log.playback("POTLUCK_QUALITY_AT: cannot read it (want seconds:level, as 15:original or 15:3mbps,30:audio)")
+            }
+        }
+        for press in (environment["POTLUCK_PRESS"] ?? "").split(separator: ",") {
+            let parts = press.split(separator: ":", maxSplits: 1)
+            if parts.count == 2, let seconds = Double(parts[0]), ["next", "previous"].contains(parts[1]) {
+                let next = parts[1] == "next"
+                Task {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    Log.playback("POTLUCK_PRESS: pressing \(next ? "Next" : "Previous")")
+                    if next { playback?.skipToNext() } else { playback?.skipToPrevious() }
+                }
+            } else {
+                Log.playback("POTLUCK_PRESS: cannot read it (want seconds:next or seconds:previous, joined by ,)")
             }
         }
         let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }

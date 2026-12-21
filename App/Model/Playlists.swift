@@ -10,27 +10,6 @@ import Merging
 import Remotes
 import WatchHistory
 
-/// A playlist being played: what it plays in this sitting, in order or
-/// shuffled once, and how far it has got.
-struct PlaylistSitting: Equatable {
-    let playlist: PlaylistID
-    let queue: PlaylistQueue
-    /// The entry playing now.
-    let index: Int
-    /// The history IDs played in this sitting, so an episode in a file of
-    /// several that has played already is not played again.
-    let covered: Set<MovieID>
-    let isShuffled: Bool
-
-    /// The sitting once the entry playing now has played `ids`, at the
-    /// entry `index`.
-    func moving(to index: Int, having ids: [MovieID]) -> PlaylistSitting {
-        PlaylistSitting(
-            playlist: playlist, queue: queue, index: index, covered: covered.union(ids), isShuffled: isShuffled
-        )
-    }
-}
-
 extension PlaylistEntry {
     /// The film's name, or the show's with the episode's number.
     var name: String {
@@ -38,6 +17,19 @@ extension PlaylistEntry {
         case let .film(entry): entry.movie.title
         case let .episode(entry, show): "\(show.show.title) \(entry.episode.shortLabel)"
         }
+    }
+
+    /// The episode's number alone, or the film's name.
+    var shortName: String {
+        switch self {
+        case let .film(entry): entry.movie.title
+        case let .episode(entry, _): entry.episode.shortLabel
+        }
+    }
+
+    /// As a message of `sitting` names it: within a show, by its number.
+    func shortName(in sitting: PlaybackSitting) -> String {
+        sitting.isShow ? shortName : name
     }
 
     /// Why it cannot be played now, or nil when it can.
@@ -166,16 +158,16 @@ extension AppModel {
         guard playback == nil else { return }
         let rows = rows(in: id)
         let queue = shuffled
-            ? PlaylistQueue(rows: rows, shuffledWith: seed ?? UInt64.random(in: 0 ... .max))
-            : PlaylistQueue(rows: rows)
+            ? PlaybackQueue(rows: rows, shuffledWith: seed ?? UInt64.random(in: 0 ... .max))
+            : PlaybackQueue(rows: rows)
         let step = queue.step(after: nil, current: playlistCatalog.current)
         guard let index = step.next, let entry = step.entry else {
             Log.playback("Nothing in the playlist can be played now")
             return
         }
         Log.playback("Playing a playlist of \(queue.entries.count)\(shuffled ? ", shuffled" : ""), from entry \(index + 1)")
-        let sitting = PlaylistSitting(playlist: id, queue: queue, index: index, covered: [], isShuffled: shuffled)
-        begin(entry, at: startPosition(for: entry), playlist: sitting)
+        let sitting = PlaybackSitting(source: .playlist(id, shuffled: shuffled), queue: queue, index: index)
+        begin(entry, at: startPosition(for: entry), sitting: sitting)
     }
 
     /// Where a playlist's entry starts: where it was stopped partway

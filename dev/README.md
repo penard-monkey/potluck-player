@@ -43,6 +43,10 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
   its language, its format, its server and its time ("Español, archivo
   SRT, servidor a 1:12"), for the first ten minutes. `up` writes any that
   are missing and has the servers scan until they list them.
+- **A collection on server a**: "Blender Open Movies", a BoxSet of Big
+  Buck Bunny and Tears of Steel in that order, which `up` makes when it is
+  missing. A film started from its page plays on to the next with Next,
+  Previous and the countdown.
 - **Tears of Steel cannot be played by Apple's player**: it is an MKV with DTS
   audio, made with ffmpeg from Blender's file.
 - **Potluck Test Pattern has no TMDB or IMDb ID**. It is a generated one-minute

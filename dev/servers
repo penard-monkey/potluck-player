@@ -803,6 +803,31 @@ def set_up(server):
     fail(f"server {server} has not listed its {expected} films yet; check the library scan in its dashboard")
 
 
+# A BoxSet made on a server by `up`, for the player's Next and Previous
+# through a collection. The films are named by title and listed in order.
+COLLECTIONS = {"a": {"Blender Open Movies": ["Big Buck Bunny", "Tears of Steel"]}}
+
+
+def make_collections(server):
+    """Makes each collection the server should have and has not, with its films."""
+    wanted = COLLECTIONS.get(server, {})
+    if not wanted:
+        return
+    token = sign_in(server, ADMIN)
+    query = urllib.parse.urlencode({"IncludeItemTypes": "BoxSet", "Recursive": "true"})
+    have = {item["Name"] for item in api(server, "GET", f"/Items?{query}", token=token)["Items"]}
+    by_title = {movie["Name"]: movie["Id"] for movie in movies(server, token)}
+    for name, titles in wanted.items():
+        if name in have:
+            continue
+        ids = [by_title[title] for title in titles if title in by_title]
+        if len(ids) != len(titles):
+            fail(f"server {server} does not list every film of the collection {name!r}")
+        query = urllib.parse.urlencode({"Name": name, "Ids": ",".join(ids)})
+        api(server, "POST", f"/Collections?{query}", token=token)
+        say(f"server {server}: made the collection {name!r}")
+
+
 # --- commands --------------------------------------------------------------
 
 
@@ -819,6 +844,7 @@ def cmd_up(args):
         wait_until_answering(server)
         set_up(server)
         find_beside(server)
+        make_collections(server)
     cmd_status(args)
 
 
