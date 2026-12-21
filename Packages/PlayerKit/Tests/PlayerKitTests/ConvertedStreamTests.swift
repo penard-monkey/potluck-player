@@ -45,6 +45,95 @@ struct ConvertedStreamTests {
         await Self.stopConverting(session, token: token)
     }
 
+    /// From the start, a conversion shows its first frame and every second
+    /// after it. mpv's seek at the start (`loadfile … start=0`) went past
+    /// the whole first segment: the position went from 0:00 to 0:07 a
+    /// second after the picture came (`MPVPlayer.convertedSeekOffset`).
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func aConversionStartsAtItsFirstFrame(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Tears of Steel", token: token)
+        let session = "playerkit-start-\(engine)-\(UUID().uuidString.prefix(8))"
+        defer { Task { await Self.stopConverting(session, token: token) } }
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        player.play(Self.master(item: item, session: session, token: token), from: .zero)
+        #expect(await positions.reach(.seconds(8), within: .seconds(30)), "\(engine) never played the stream")
+        let first = try #require(positions.reports.first?.position)
+        #expect(first < .milliseconds(500), "\(engine) started at \(first)")
+        #expect(positions.largestLeap < .milliseconds(1500), "\(engine) went past \(positions.largestLeap)")
+        player.stop()
+        await Self.stopConverting(session, token: token)
+    }
+
+    /// A conversion opened partway lands where it was asked to: in the
+    /// first segment, and past it. mpv lands on the very place; VLC on the
+    /// keyframe before it, at the start of its segment (six seconds), which
+    /// shows a few seconds again but skips nothing.
+    @Test(arguments: [PlayerEngine.mpv, .vlc], [3, 62])
+    func aConversionOpensWhereItWasLeft(_ engine: PlayerEngine, seconds: Int) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Tears of Steel", token: token)
+        let session = "playerkit-resume-\(engine)-\(UUID().uuidString.prefix(8))"
+        defer { Task { await Self.stopConverting(session, token: token) } }
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        let target = Duration.seconds(seconds)
+        player.play(Self.master(item: item, session: session, token: token), from: target)
+        #expect(await positions.reach(target + .seconds(3), within: .seconds(30)), "\(engine) never played the stream")
+        let first = try #require(positions.reports.first?.position)
+        Self.expectLanded(first, at: target, engine: engine)
+        #expect(positions.largestLeap < .milliseconds(1500), "\(engine) went past \(positions.largestLeap)")
+        player.stop()
+        await Self.stopConverting(session, token: token)
+    }
+
+    /// Seeks while a conversion plays land where they were asked to: back
+    /// into the first segment, from mpv's cache, and ahead into one not
+    /// yet fetched, from the server.
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func seeksInAConversionLandWhereAsked(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Tears of Steel", token: token)
+        let session = "playerkit-seeks-\(engine)-\(UUID().uuidString.prefix(8))"
+        defer { Task { await Self.stopConverting(session, token: token) } }
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        player.play(Self.master(item: item, session: session, token: token), from: .zero)
+        #expect(await positions.reach(.seconds(9), within: .seconds(30)), "\(engine) never played the stream")
+        for target in [Duration.seconds(2), .seconds(62)] {
+            let mark = positions.reports.count
+            await player.seek(to: target)
+            #expect(await positions.report(after: mark, within: .seconds(20)), "\(engine) never played after seeking")
+            Self.expectLanded(positions.reports[mark].position, at: target, engine: engine)
+            #expect(await positions.reach(target + .seconds(3), within: .seconds(10)))
+            // VLC's first positions after a seek run ahead of the time
+            // that passes by up to three seconds (VLC 3, as before mpv
+            // seeked right); VLC is in debug builds only.
+            if engine == .mpv {
+                let leap = positions.largestLeap(from: mark)
+                #expect(leap < .milliseconds(1500), "mpv went past \(leap) after a seek to \(target)")
+            }
+        }
+        player.stop()
+        await Self.stopConverting(session, token: token)
+    }
+
+    private static func expectLanded(_ landed: Duration, at target: Duration, engine: PlayerEngine) {
+        switch engine {
+        case .mpv:
+            #expect(landed >= target - .seconds(1) && landed <= target + .seconds(1), "mpv landed at \(landed) for \(target)")
+        default:
+            #expect(landed >= target - .seconds(7) && landed <= target + .seconds(1), "\(engine) landed at \(landed) for \(target)")
+        }
+    }
+
     /// Audio only, as the app asks for it: the conversion with the sound
     /// track chosen and a picture of 160 by 90 the app never shows. It
     /// plays and seeks far ahead quickly (the server's own sound-only
@@ -277,6 +366,8 @@ private final class Positions {
     private(set) var furthest: Duration = .zero
     private(set) var latest: Duration = .zero
     private(set) var didEnd = false
+    /// Every position reported, with when it came.
+    private(set) var reports: [(at: ContinuousClock.Instant, position: Duration)] = []
     private var task: Task<Void, Never>?
 
     init(_ player: any Player) {
@@ -287,6 +378,7 @@ private final class Positions {
                 case let .position(position):
                     self?.latest = position
                     self?.furthest = max(self?.furthest ?? .zero, position)
+                    self?.reports.append((ContinuousClock.now, position))
                 case .ended:
                     self?.didEnd = true
                 default:
@@ -298,6 +390,16 @@ private final class Positions {
 
     deinit { task?.cancel() }
 
+    /// How far the position went beyond the time that passed, at most,
+    /// between two reports: what playback went past without showing.
+    var largestLeap: Duration { largestLeap(from: 0) }
+
+    /// The same, from the report numbered `first` on.
+    func largestLeap(from first: Int) -> Duration {
+        let later = reports[min(first, reports.count)...]
+        return zip(later, later.dropFirst()).map { ($1.position - $0.position) - ($1.at - $0.at) }.max() ?? .zero
+    }
+
     /// Whether the position reaches `target` in time.
     func reach(_ target: Duration, within limit: Duration) async -> Bool {
         let deadline = SuspendingClock.now + limit
@@ -306,6 +408,15 @@ private final class Positions {
             try? await Task.sleep(for: .milliseconds(100))
         }
         return latest >= target
+    }
+
+    /// Whether a position comes after the first `count` in time.
+    func report(after count: Int, within limit: Duration) async -> Bool {
+        let deadline = SuspendingClock.now + limit
+        while SuspendingClock.now < deadline, reports.count <= count {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return reports.count > count
     }
 
     func ended(within limit: Duration) async -> Bool {

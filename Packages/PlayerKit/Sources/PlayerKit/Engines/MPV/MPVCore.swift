@@ -17,8 +17,9 @@ enum MPVSignal: Sendable {
     /// with the signal, read on mpv's event queue so that the main thread
     /// never waits for mpv.
     case fileLoaded(MPVStreamInfo)
-    /// The first frame after a load or a seek is on screen.
-    case playbackRestart
+    /// The first frame after a load or a seek is on screen, at `time`
+    /// (mpv's position then, read on the event queue).
+    case playbackRestart(time: Double?)
     case time(Double)
     case endFile(reason: mpv_end_file_reason, error: Int32)
     case log(String)
@@ -164,6 +165,37 @@ final class MPVCore: @unchecked Sendable {
         mpv_command_async(handle, 0, &pointers)
     }
 
+    /// Calls `ready`, on a queue of its own, once mpv can seek to `seconds`
+    /// within what it has read (one of its cache's seekable ranges holds
+    /// it), or after `limit` if it never can.
+    func whenCached(_ seconds: Double, limit: Duration, ready: @escaping @Sendable () -> Void) {
+        let deadline = ContinuousClock.now + limit
+        @Sendable func check() {
+            if ContinuousClock.now >= deadline || cacheCanSeek(to: seconds) {
+                ready()
+            } else {
+                Self.cacheQueue.asyncAfter(deadline: .now() + .milliseconds(100), execute: check)
+            }
+        }
+        Self.cacheQueue.async(execute: check)
+    }
+
+    private static let cacheQueue = DispatchQueue(label: "potluck.mpv.cache", qos: .userInitiated)
+
+    /// mpv marks a part of its cache seekable once it has read past the
+    /// keyframe after it: in a converted stream, the first segment once the
+    /// second has begun to arrive.
+    private func cacheCanSeek(to seconds: Double) -> Bool {
+        guard let text = mpv_get_property_string(handle, "demuxer-cache-state") else { return false }
+        defer { mpv_free(text) }
+        let state = try? JSONSerialization.jsonObject(with: Data(String(cString: text).utf8)) as? [String: Any]
+        let ranges = state?["seekable-ranges"] as? [[String: Any]] ?? []
+        return ranges.contains { range in
+            guard let start = range["start"] as? Double, let end = range["end"] as? Double else { return false }
+            return start <= seconds && seconds < end
+        }
+    }
+
     func set(_ property: String, _ value: String) {
         // Through the "set" command, so that this too never waits for mpv.
         command(["set", property, value])
@@ -232,7 +264,9 @@ private final class EventPump: @unchecked Sendable {
                 let added = addPendingSubtitles()
                 onSignal(.fileLoaded(streamInfo(external: added)))
             case MPV_EVENT_PLAYBACK_RESTART:
-                onSignal(.playbackRestart)
+                var time = 0.0
+                let known = mpv_get_property(handle, "time-pos", MPV_FORMAT_DOUBLE, &time) >= 0
+                onSignal(.playbackRestart(time: known ? time : nil))
             case MPV_EVENT_PROPERTY_CHANGE:
                 let property = event.data.assumingMemoryBound(to: mpv_event_property.self).pointee
                 if property.format == MPV_FORMAT_DOUBLE, let data = property.data {
