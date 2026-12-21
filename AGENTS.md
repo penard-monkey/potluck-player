@@ -863,8 +863,7 @@ with Next and Previous and with the countdown at the end of each entry.
 - **Previous** (`PlaybackQueue.back`): more than five seconds in
   (`previousRestartsAfter`; `PlaybackModel.positionForPrevious`, which
   until the person seeks is no more than the time since the picture
-  showed: a converted stream's position jumps about seven seconds as it
-  starts, and an entry resumed from its place has only just begun), back
+  showed: an entry resumed from its place has only just begun), back
   to the start; else the entry before that
   can be played, stepping over what cannot and the other episodes of the
   file playing. Greyed at the first entry near its start.
@@ -1054,6 +1053,20 @@ which keeps its styling).
   six seconds, both `MaxWidth` and `MaxHeight`, since a wide film ignores
   `MaxHeight` alone). mpv and VLC both play it and seek in it
   (`ConvertedStreamTests` in PlayerKit, with `POTLUCK_DEV_SERVERS=1`).
+- **mpv seeks in a conversion through an offset.** FFmpeg's HLS demuxer
+  drops everything after a seek until the first keyframe at or after the
+  target, and Jellyfin's conversion has one only at each segment's start
+  (its decoding time 0.083 s before its picture's), so every mpv seek
+  landed at the next segment, the seek `start=` makes at the opening
+  included: playback from 0:00 began at 0:06. `MPVPlayer`
+  asks the demuxer for seven seconds earlier (`hr-seek-demuxer-offset`,
+  `convertedSeekOffset`) and decodes forward to the target; within the
+  first seven seconds, where no demuxer seek reaches, a stream opens with
+  no seek and goes on from mpv's cache. It applies to `.m3u8` streams
+  only: files and downloads (one MP4) seek as they should. Measured with
+  ffprobe and with local copies of the segments, so it is mpv's, not the
+  server's; MPEG-TS segments land late too. VLC lands on the keyframe
+  before the target (up to six seconds early, nothing skipped).
 - **The setting is per kind of network**, in the servers screen beside the
   languages (`PlaybackSettings.quality(for:)`, from `RemoteAddress.network`
   of the address in use): at home Original, away (Tailscale or the
