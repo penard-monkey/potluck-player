@@ -101,6 +101,11 @@ extension StreamLevel {
     var title: String {
         pictureLabel.map { "\(label) (\($0))" } ?? label
     }
+
+    /// What the log calls it: "6mbps", "audio only".
+    var logName: String {
+        self == .audioOnly ? "audio only" : rawValue
+    }
 }
 
 extension TrackPreferences.Subtitles {

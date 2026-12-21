@@ -153,6 +153,19 @@ final class PlaybackModel: Identifiable {
     /// Said under the Quality menu when the file plays as it is although a
     /// conversion was asked for: it is lighter than the level.
     private(set) var qualityNote: String?
+    /// The sound alone plays (`StreamLevel.audioOnly`, or a download made
+    /// so): the screen shows the poster in place of the picture, no
+    /// subtitles are offered, and on the iPhone and iPad it plays on in
+    /// the background and with the device locked, without Picture in
+    /// Picture.
+    private(set) var isAudioOnly = false {
+        didSet {
+            guard isAudioOnly != oldValue else { return }
+            audioOnlyChanged()
+            // Nothing to watch: the screen may sleep, or the device lock.
+            screen.set(!isAudioOnly && phase != .paused)
+        }
+    }
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let firstCopy: Copy?
@@ -340,6 +353,7 @@ final class PlaybackModel: Identifiable {
         serverName = app.serverName(copy.remoteID)
         logName = app.logName(copy.remoteID)
         conversion = stream.isConverted ? (connection, playSessionID) : nil
+        isAudioOnly = stream.level == .audioOnly
         let session: PlaybackSession
         switch (item, copy) {
         case let (.episode(entry, _), .episode(file)):
@@ -359,7 +373,7 @@ final class PlaybackModel: Identifiable {
         self.session = session
         phase = .loading
         lastMovement = .now
-        let how = stream.level.map { " at \($0.rawValue)" } ?? ""
+        let how = stream.level.map { " at \($0.logName)" } ?? ""
         Log.playback("Playing \(logItem) from \(logName)\(how), \(connection.address.network.phrase), at \(position.formattedAsTime)")
         streamSubtitles = stream.subtitles
         player.play(stream.url, from: position, subtitles: stream.subtitles)
@@ -387,10 +401,14 @@ final class PlaybackModel: Identifiable {
         streamAddress = nil
         serverName = "your downloads"
         logName = "the download"
+        #if !os(tvOS)
+        isAudioOnly = app.downloads.isAudioOnly(historyIDs)
+        #endif
         phase = .loading
         lastMovement = .now
         #if !os(tvOS)
-        streamSubtitles = app.downloads.subtitles(for: historyIDs).map { kept in
+        // With the sound alone there is no picture to show them over.
+        streamSubtitles = isAudioOnly ? [] : app.downloads.subtitles(for: historyIDs).map { kept in
             ExternalSubtitle(
                 url: kept.url, title: kept.file.title, language: kept.file.language,
                 isForced: kept.file.isForced, isDefault: kept.file.isDefault
@@ -398,7 +416,8 @@ final class PlaybackModel: Identifiable {
         }
         #endif
         let beside = streamSubtitles.isEmpty ? "" : ", with \(streamSubtitles.count) subtitle files"
-        Log.playback("Playing \(logItem) from its download at \(position.formattedAsTime)\(beside)")
+        let sound = isAudioOnly ? ", audio only" : ""
+        Log.playback("Playing \(logItem) from its download\(sound) at \(position.formattedAsTime)\(beside)")
         player.play(file, from: position, subtitles: streamSubtitles)
         let start = position
         Task { await session.started(at: start) }
@@ -416,7 +435,7 @@ final class PlaybackModel: Identifiable {
             player.resume()
             phase = .playing
             lastMovement = .now
-            screen.set(true)
+            screen.set(!isAudioOnly)
             report(isPaused: false)
         default:
             break
@@ -514,7 +533,7 @@ final class PlaybackModel: Identifiable {
         chosenQuality = level
         // The default for the network is already playing: it stays.
         guard level != quality else { return }
-        Log.playback("Quality \(level.rawValue)")
+        Log.playback("Quality \(level.logName)")
         restartStream()
     }
 
@@ -842,8 +861,8 @@ final class PlaybackModel: Identifiable {
             return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
                 .map { Stream(url: $0, isConverted: false, level: .original, subtitles: subtitles) }
         }
-        qualityNote = nil
-        let tracks = await convertedTracks(of: copy, from: connection)
+        qualityNote = level == .audioOnly ? "The sound alone, with no picture and no subtitles." : nil
+        let tracks = await convertedTracks(of: copy, from: connection, audioOnly: level == .audioOnly)
         let url = connection.hlsStreamURL(
             itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, conversion: conversion, playSessionID: playSessionID,
             audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle
@@ -900,7 +919,8 @@ final class PlaybackModel: Identifiable {
     /// copy, as the person's languages choose them (or as picked by hand),
     /// and shown in the menus as its tracks. Without the server's list, the
     /// server's own choice of sound and no subtitles.
-    private func convertedTracks(of copy: Copy, from connection: RemoteConnection) async -> (audio: Int?, subtitle: Int?) {
+    /// Audio only offers no subtitles: there is no picture to show them over.
+    private func convertedTracks(of copy: Copy, from connection: RemoteConnection, audioOnly: Bool = false) async -> (audio: Int?, subtitle: Int?) {
         if sourceStreams?.copy != copy.id {
             let streams = (try? await connection.sourceStreams(
                 itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, timeout: .seconds(8)
@@ -915,7 +935,7 @@ final class PlaybackModel: Identifiable {
             )
         }
         let audio = streams.filter { $0.kind == .audio }.map(track)
-        let subtitles = streams.filter { $0.kind == .subtitle }.map(track)
+        let subtitles = audioOnly ? [] : streams.filter { $0.kind == .subtitle }.map(track)
         let choice = PlaybackSettings.trackPreferences.choose(audio: audio, subtitles: subtitles, keeping: trackOverride)
         var chosenAudio = choice.audio
         var chosenSubtitle = choice.subtitle
@@ -928,7 +948,8 @@ final class PlaybackModel: Identifiable {
         chapters = []
         let sound = audio.first { $0.id == chosenAudio }?.language ?? "unknown"
         let shown = subtitles.first { $0.id == chosenSubtitle }.map { $0.language ?? "unknown" }
-        Log.playback("Converted stream: \(audio.count) sound, \(subtitles.count) subtitles. Sound \(sound), subtitles \(shown ?? "off")")
+        let kind = audioOnly ? "Audio only" : "Converted stream"
+        Log.playback("\(kind): \(audio.count) sound, \(subtitles.count) subtitles. Sound \(sound), subtitles \(shown ?? "off")")
         return (chosenAudio, chosenSubtitle)
     }
 
@@ -1269,6 +1290,9 @@ extension PlaybackModel {
         }
         quality = nil
         qualityNote = nil
+        // The device shows its own stream, picture and all.
+        if isAudioOnly { Log.playback("AirPlay takes the picture too: audio only is left while sending") }
+        isAudioOnly = false
         adopt(sender)
         listen(to: sender)
         // This screen played on while the stream was readied.
@@ -1359,6 +1383,7 @@ extension PlaybackModel {
         }
         let url = stream.url
         if stream.isConverted { conversion = (connection, playSessionID) }
+        isAudioOnly = stream.level == .audioOnly
         streamSubtitles = stream.subtitles
         Log.playback("Playing here again from \(logName) at \(position.formattedAsTime)")
         streamAddress = connection.address
@@ -1424,7 +1449,7 @@ extension PlaybackModel {
 
     /// Whether the player's button can open the window now.
     var canEnterPictureInPicture: Bool {
-        guard pictureInPicture != nil, output == .here, !isInPictureInPicture else { return false }
+        guard pictureInPicture != nil, output == .here, !isInPictureInPicture, !isAudioOnly else { return false }
         switch phase {
         case .playing, .paused: return true
         default: return false
@@ -1444,8 +1469,21 @@ extension PlaybackModel {
         isInPictureInPicture || UIApplication.shared.applicationState != .active
     }
 
+    /// The sound alone has no window: the system opened an armed one as
+    /// the app went even with automatic opening turned off. It comes back
+    /// with the picture.
+    fileprivate func audioOnlyChanged() {
+        if isAudioOnly {
+            guard !isInPictureInPicture, let window = pictureInPicture else { return }
+            window.invalidate()
+            pictureInPicture = nil
+        } else if !tasks.isEmpty {
+            setUpPictureInPicture()
+        }
+    }
+
     fileprivate func setUpPictureInPicture() {
-        guard PictureInPicture.isSupported, pictureInPicture == nil else { return }
+        guard PictureInPicture.isSupported, pictureInPicture == nil, !isAudioOnly else { return }
         let window = PictureInPicture()
         window.isPaused = { [weak self] in self?.isPaused ?? true }
         window.position = { [weak self] in self?.position ?? .zero }
@@ -1468,7 +1506,8 @@ extension PlaybackModel {
     /// Arms the window while something plays here, and tells it the state.
     fileprivate func pictureInPictureStateChanged() {
         guard let pictureInPicture else { return }
-        pictureInPicture.startsAutomatically = output == .here && (phase == .playing || isInPictureInPicture)
+        // The sound alone plays on in the background by itself.
+        pictureInPicture.startsAutomatically = output == .here && !isAudioOnly && (phase == .playing || isInPictureInPicture)
         pictureInPicture.playbackChanged()
     }
 
@@ -1636,10 +1675,16 @@ extension PlaybackModel {
 
     /// The app went to the background. Without the window, playback
     /// pauses; the system opens the window, when it does, as the app goes.
+    /// The sound alone plays on (the `audio` background mode), with the
+    /// lock screen's and the headphones' controls.
     func enteredBackground() {
+        if isAudioOnly, output == .here {
+            Log.playback("In the background with audio only: playing on")
+            return
+        }
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
-            guard let self, !self.isInPictureInPicture, UIApplication.shared.applicationState == .background else { return }
+            guard let self, !self.isInPictureInPicture, !self.isAudioOnly, UIApplication.shared.applicationState == .background else { return }
             if self.phase == .playing || self.phase == .loading {
                 Log.playback("In the background without Picture in Picture: pausing")
                 self.pause()
@@ -1650,5 +1695,6 @@ extension PlaybackModel {
 #else
 extension PlaybackModel {
     fileprivate func pictureInPictureStateChanged() {}
+    fileprivate func audioOnlyChanged() {}
 }
 #endif

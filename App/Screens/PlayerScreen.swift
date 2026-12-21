@@ -47,6 +47,11 @@ struct PlayerScreen: View {
             } else {
                 Engine.view(for: playback.player)
                     .ignoresSafeArea()
+                // The stream's tiny picture stays under it, unseen.
+                if playback.isAudioOnly {
+                    AudioOnlyBackdrop(playback: playback)
+                        .ignoresSafeArea()
+                }
             }
 
             // Catches taps and pointer movement over the picture.
@@ -65,7 +70,8 @@ struct PlayerScreen: View {
             }
 
             // With the picture on a TV there is nothing here to keep clear.
-            if showsControls || !isPlaying || isSendingToDevice {
+            // Nor with the sound alone: there is no picture to clear.
+            if showsControls || !isPlaying || isSendingToDevice || playback.isAudioOnly {
                 controls.transition(.opacity)
             }
 
@@ -313,7 +319,7 @@ struct PlayerScreen: View {
                 .padding(.top, 4)
                 Spacer()
                 #if os(iOS)
-                if playback.pictureInPicture != nil {
+                if playback.pictureInPicture != nil, !playback.isAudioOnly {
                     Button {
                         playback.enterPictureInPicture()
                     } label: {

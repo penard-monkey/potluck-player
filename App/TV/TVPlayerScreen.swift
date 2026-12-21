@@ -45,6 +45,11 @@ struct TVPlayerScreen: View {
 
             Engine.view(for: playback.player)
                 .ignoresSafeArea()
+            // The stream's tiny picture stays under it, unseen.
+            if playback.isAudioOnly {
+                AudioOnlyBackdrop(playback: playback)
+                    .ignoresSafeArea()
+            }
 
             Button {
                 guard canControl else { return }
@@ -489,7 +494,7 @@ struct TVPlayerScreen: View {
         case .quality:
             ForEach(StreamLevel.allCases) { level in
                 choice(
-                    level.label, detail: level.pictureLabel ?? "The file as it is", isChosen: playback.quality == level,
+                    level.label, detail: level.pictureLabel ?? (level.isAudioOnly ? "No picture" : "The file as it is"), isChosen: playback.quality == level,
                     key: "quality/\(level.rawValue)"
                 ) {
                     playback.setQuality(level)
