@@ -552,57 +552,67 @@ final class AppModel {
 
     // MARK: Playback
 
+    /// A film started from a collection's page plays on through the
+    /// collection's films; from anywhere else, alone.
     func play(_ entry: LibraryEntry, fromBeginning: Bool = false) {
         guard playback == nil, entry.isPlayable else { return }
         let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
-        begin(.film(entry), at: position)
+        begin(.film(entry), at: position, sitting: collectionSitting(for: entry))
     }
 
     /// `startAt` gives the second to start from, in place of the saved
-    /// position.
+    /// position. A numbered episode outside the specials plays on through
+    /// the show's episodes.
     func play(_ episode: EpisodeEntry, of show: ShowEntry, fromBeginning: Bool = false, startAt: TimeInterval? = nil) {
         guard playback == nil, episode.isPlayable else { return }
         let position = startAt ?? (fromBeginning ? 0 : resumePosition(for: episode.episode))
-        begin(.episode(episode, of: show), at: position)
+        let item = PlaylistEntry.episode(episode, of: show)
+        let queue = PlaybackQueue(show: show)
+        let sitting = queue.index(of: item).map { PlaybackSitting(source: .show(show.id), queue: queue, index: $0) }
+        begin(item, at: position, sitting: sitting)
     }
 
-    /// Ends the playback of one episode and starts the next in the same
-    /// player screen.
-    func playOn(from model: PlaybackModel, with episode: EpisodeEntry, of show: ShowEntry) async {
-        guard playback === model, episode.isPlayable else { return }
-        await model.finish()
-        guard playback === model else { return }
-        playback = nil
-        // The speed, the tracks chosen by hand and the sleep timer go on.
-        begin(.episode(episode, of: show), at: resumePosition(for: episode.episode), carrying: model.carryover)
+    /// The collection whose page the film's page was opened from, with the
+    /// film in it: the route before the film's is the collection's.
+    private func collectionSitting(for entry: LibraryEntry) -> PlaybackSitting? {
+        let ids = Set(entry.movie.allIDs)
+        guard let last = path.last, case let .title(id) = last, ids.contains(id), path.count >= 2,
+              case let .collection(collectionID) = path[path.count - 2],
+              let collection = index?.collection(collectionID)
+        else { return nil }
+        let queue = PlaybackQueue(collection: collection)
+        guard queue.entries.count > 1, let index = queue.index(of: .film(entry)) else { return nil }
+        Log.playback("Playing film \(index + 1) of a collection of \(queue.entries.count)")
+        return PlaybackSitting(source: .collection(collectionID), queue: queue, index: index)
     }
 
-    /// Ends the playback of one entry of a playlist and starts another in
-    /// the same player screen.
-    func playOn(from model: PlaybackModel, with entry: PlaylistEntry, in sitting: PlaylistSitting) async {
+    /// Ends the playback of one entry of a list and starts another in the
+    /// same player screen. The speed, the tracks chosen by hand, the
+    /// quality and the sleep timer go on.
+    func playOn(from model: PlaybackModel, with entry: PlaylistEntry, in sitting: PlaybackSitting) async {
         guard playback === model, entry.isPlayable else { return }
         await model.finish()
         guard playback === model else { return }
         playback = nil
-        begin(entry, at: startPosition(for: entry), carrying: model.carryover, playlist: sitting)
+        begin(entry, at: startPosition(for: entry), carrying: model.carryover, sitting: sitting)
     }
 
     func begin(
         _ item: PlaybackModel.Item, at position: TimeInterval,
         carrying carryover: PlaybackModel.Carryover = PlaybackModel.Carryover(),
-        playlist: PlaylistSitting? = nil
+        sitting: PlaybackSitting? = nil
     ) {
         guard let player = Engine.makePlayer() else {
             Log.playback("No playback engine was built into this copy of the app")
             return
         }
         let model = PlaybackModel(
-            item: item, startAt: .seconds(position), player: player, app: self, carrying: carryover, playlist: playlist
+            item: item, startAt: .seconds(position), player: player, app: self, carrying: carryover, sitting: sitting
         )
         playback = model
         model.begin()
         #if DEBUG
-        if playlist != nil, let seconds = Self.playlistSkip {
+        if sitting?.isPlaylist == true, let seconds = Self.playlistSkip {
             Task { [weak model] in
                 try? await Task.sleep(for: .seconds(seconds))
                 Log.app("POTLUCK_PLAYLIST_SKIP: pressing Next")

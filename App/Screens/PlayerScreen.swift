@@ -224,7 +224,7 @@ struct PlayerScreen: View {
         switch ending {
         case let .next(next, note, secondsLeft):
             VStack(spacing: 12) {
-                Text(playback.playlist == nil ? "Up Next" : "Up Next in the Playlist")
+                Text(playback.upNextTitle)
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
@@ -236,7 +236,7 @@ struct PlayerScreen: View {
                     )
                     .frame(width: 240)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    if playback.playlist != nil, show.id != playback.showID {
+                    if show.id != playback.showID {
                         Text(show.show.title)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -341,7 +341,14 @@ struct PlayerScreen: View {
 
             Spacer()
 
-            HStack(spacing: isNarrow ? 20 : 44) {
+            HStack(spacing: isNarrow ? 8 : 44) {
+                if playback.offersNextAndPrevious {
+                    // Back to the start, or the list's entry before.
+                    button("backward.end.fill", label: "Previous") { playback.skipToPrevious() }
+                        .keyboardShortcut(.leftArrow, modifiers: .command)
+                        .disabled(!playback.canGoPrevious)
+                        .opacity(playback.canGoPrevious ? 1 : 0.4)
+                }
                 button("gobackward.10", label: "Back 10 seconds") { playback.skip(by: .seconds(-10)) }
                     .keyboardShortcut(.leftArrow, modifiers: [])
                 button(playback.isPaused ? "play.fill" : "pause.fill", label: playback.isPaused ? "Play" : "Pause", large: true) {
@@ -351,10 +358,12 @@ struct PlayerScreen: View {
                 .keyboardShortcut(.space, modifiers: [])
                 button("goforward.30", label: "Forward 30 seconds") { playback.skip(by: .seconds(30)) }
                     .keyboardShortcut(.rightArrow, modifiers: [])
-                if playback.offersSkipToNext {
-                    // The playlist's next entry.
+                if playback.offersNextAndPrevious {
+                    // The list's next entry, at once.
                     button("forward.end.fill", label: "Next") { playback.skipToNext() }
                         .keyboardShortcut(.rightArrow, modifiers: .command)
+                        .disabled(!playback.canGoNext)
+                        .opacity(playback.canGoNext ? 1 : 0.4)
                 }
             }
             .opacity(canControl ? 1 : 0)
@@ -591,7 +600,8 @@ struct PlayerScreen: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(large ? .system(size: 46) : .system(size: 28))
-                .frame(width: 64, height: 64)
+                // Narrow, five buttons fit a third of an iPad.
+                .frame(width: large || !isNarrow ? 64 : 48, height: 64)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(label)

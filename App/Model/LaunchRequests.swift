@@ -134,6 +134,9 @@ import UIKit
 ///   entry of the sitting (`-20` is 20 seconds before each one's end, for
 ///   the countdown into the next), and `POTLUCK_PLAYLIST_SKIP=15` presses
 ///   Next 15 seconds after each entry starts.
+/// - `POTLUCK_PRESS=10:next,25:previous,27:previous`: that many seconds
+///   after playback starts, press Next or Previous in whatever plays then,
+///   as the player's buttons would.
 /// - `POTLUCK_PLAYLIST_MENU=1`: on a film's page, the Add to Playlist
 ///   menu's items in a popover, for pictures, since a menu cannot be
 ///   opened from code.
@@ -637,6 +640,7 @@ extension AppModel {
                 if !autoplay { return }
                 if canPlay(playlist.id) {
                     playPlaylist(playlist.id, shuffled: shuffled, seed: seed)
+                    await seekIfAsked(environment)
                     return
                 }
             }
@@ -713,6 +717,19 @@ extension AppModel {
                 }
             } else {
                 Log.playback("POTLUCK_QUALITY_AT: cannot read it (want seconds:level, as 15:original or 15:3mbps,30:audio)")
+            }
+        }
+        for press in (environment["POTLUCK_PRESS"] ?? "").split(separator: ",") {
+            let parts = press.split(separator: ":", maxSplits: 1)
+            if parts.count == 2, let seconds = Double(parts[0]), ["next", "previous"].contains(parts[1]) {
+                let next = parts[1] == "next"
+                Task {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    Log.playback("POTLUCK_PRESS: pressing \(next ? "Next" : "Previous")")
+                    if next { playback?.skipToNext() } else { playback?.skipToPrevious() }
+                }
+            } else {
+                Log.playback("POTLUCK_PRESS: cannot read it (want seconds:next or seconds:previous, joined by ,)")
             }
         }
         let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }

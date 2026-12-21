@@ -6,6 +6,7 @@
 
 import Remotes
 import SwiftUI
+import WatchHistory
 
 /// The player on a TV: the picture, driven by the remote.
 ///
@@ -219,7 +220,7 @@ struct TVPlayerScreen: View {
         switch ending {
         case let .next(next, note, secondsLeft):
             VStack(spacing: 22) {
-                Text(playback.playlist == nil ? "Up Next" : "Up Next in the Playlist")
+                Text(playback.upNextTitle)
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
@@ -231,7 +232,7 @@ struct TVPlayerScreen: View {
                     )
                     .frame(width: 480)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
-                    if playback.playlist != nil, show.id != playback.showID {
+                    if show.id != playback.showID {
                         Text(show.show.title)
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -320,8 +321,8 @@ struct TVPlayerScreen: View {
             ? ["Press to play", "Left and right: 5 minutes"]
             : ["Press to pause", "Left: back 10 seconds", "Right: forward 30 seconds"]
         parts.append(
-            !playback.chapters.isEmpty || playback.offersSkipToNext
-                ? "Down: \(playback.chapters.isEmpty ? "next in the playlist" : "chapters") and more"
+            !playback.chapters.isEmpty || playback.offersNextAndPrevious
+                ? "Down: \(playback.chapters.isEmpty ? "next and previous" : "chapters") and more"
                 : "Down: subtitles, quality, speed, sleep timer"
         )
         return parts.joined(separator: "  ·  ")
@@ -381,11 +382,11 @@ struct TVPlayerScreen: View {
     // MARK: The panel
 
     enum PanelTab: Hashable {
-        case chapters, sound, subtitles, quality, speed, sleep, playlist
+        case chapters, sound, subtitles, quality, speed, sleep, list
 
         var title: String {
             switch self {
-            case .playlist: "Playlist"
+            case .list: "Up Next"
             case .chapters: "Chapters"
             case .sound: "Sound"
             case .subtitles: "Subtitles"
@@ -402,7 +403,7 @@ struct TVPlayerScreen: View {
         if playback.audioTracks.count > 1 { tabs.append(.sound) }
         if !playback.subtitleTracks.isEmpty { tabs.append(.subtitles) }
         if playback.quality != nil { tabs.append(.quality) }
-        return tabs + [.speed, .sleep] + (playback.offersSkipToNext ? [.playlist] : [])
+        return tabs + [.speed, .sleep] + (playback.offersNextAndPrevious ? [.list] : [])
     }
 
     private func openPanel() {
@@ -538,8 +539,23 @@ struct TVPlayerScreen: View {
                 "End of This \(isEpisode ? "Episode" : "Film")", detail: sleepText,
                 isChosen: playback.sleepTimer == .endOfItem, key: "sleep/end"
             ) { playback.setSleepTimer(.endOfItem) }
-        case .playlist:
-            choice("Next", detail: "The playlist's next title", isChosen: false, key: "playlist/next") {
+        case .list:
+            // Disabled buttons cannot take the focus: both stay enabled and
+            // say why they do nothing.
+            choice(
+                "Previous",
+                detail: playback.position > PlaybackQueue.previousRestartsAfter
+                    ? "Back to the start"
+                    : "The \(playback.sitting?.entryName ?? "title") before this",
+                isChosen: false, key: "list/previous"
+            ) {
+                closePanel()
+                playback.skipToPrevious()
+            }
+            choice(
+                "Next", detail: "The next \(playback.sitting?.entryName ?? "title") in \(playback.sitting?.listName ?? "the list")",
+                isChosen: false, key: "list/next"
+            ) {
                 closePanel()
                 playback.skipToNext()
             }
@@ -590,7 +606,7 @@ struct TVPlayerScreen: View {
             case .endOfItem: "sleep/end"
             case .at: nil
             }
-        case .playlist: "playlist/next"
+        case .list: "list/next"
         }
     }
 
@@ -601,7 +617,7 @@ struct TVPlayerScreen: View {
         case .sound: if let id = playback.audioTracks.first(where: \.isSelected)?.id { reader.scrollTo(id, anchor: .leading) }
         case .subtitles: reader.scrollTo(playback.subtitleTracks.first(where: \.isSelected)?.id ?? -1, anchor: .leading)
         case .quality: reader.scrollTo(app.sessionQuality.level?.rawValue ?? "automatic", anchor: .leading)
-        case .speed, .sleep, .playlist: break
+        case .speed, .sleep, .list: break
         }
     }
 
