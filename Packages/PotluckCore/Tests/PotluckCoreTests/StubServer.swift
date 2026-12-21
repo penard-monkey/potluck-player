@@ -65,7 +65,7 @@ final class StubServer: Sendable {
         var opened: Bool { isOpen.withLock { $0 } }
     }
 
-    static let serverInfo = #"{"Id":"stub-server","ServerName":"Stub"}"#
+    static let serverInfo = #"{"Id":"stub-server","ServerName":"Stub","Version":"10.11.5"}"#
 }
 
 final class StubProtocol: URLProtocol, @unchecked Sendable {

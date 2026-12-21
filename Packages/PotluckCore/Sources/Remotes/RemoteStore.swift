@@ -231,6 +231,25 @@ public actor RemoteStore {
         return remote.firstAddress
     }
 
+    /// The Jellyfin version of a remote's server, asked at the address in
+    /// use with no token (`/System/Info/Public`). Nil when the server does
+    /// not say.
+    ///
+    /// Throws `RemoteError.differentServer` when another server answers there.
+    public func jellyfinVersion(
+        of id: RemoteID,
+        timeout: Duration = .seconds(5)
+    ) async throws -> String? {
+        guard let remote = saved[id]?.remote, let address = currentAddress(of: id) else {
+            throw RemoteError.unknownRemote
+        }
+        let server = try await RemoteConnection.serverInfo(at: address, identity: identity, timeout: timeout)
+        guard server.Id == remote.serverID else {
+            throw RemoteError.differentServer(name: server.ServerName ?? address.shortName)
+        }
+        return server.Version.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// Every remote's address in use now.
     public var currentAddresses: [RemoteID: RemoteAddress] {
         Dictionary(uniqueKeysWithValues: saved.keys.compactMap { id in currentAddress(of: id).map { (id, $0) } })
