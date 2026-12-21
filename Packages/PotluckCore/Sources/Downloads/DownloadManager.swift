@@ -53,8 +53,10 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     /// server is often a laptop, and Jellyfin starts converting again when
     /// a segment far ahead is asked for. `queueAheadLimit` is how many are
     /// handed to the session at most while queuing ahead (the app in the
-    /// background). `clock` gives the time the speeds are measured by;
-    /// tests set it instead of waiting.
+    /// background). `subtitleRetryInterval` is how long a finished download
+    /// whose subtitles could not be fetched waits before they are tried
+    /// again. `clock` gives the time the speeds are measured by; tests set
+    /// it instead of waiting.
     public init(
         store: DownloadStore,
         sources: any DownloadSources,
@@ -65,6 +67,7 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
         segmentWindow: Int = 1,
         queueAheadLimit: Int = 400,
         queuesAhead: Bool = false,
+        subtitleRetryInterval: Duration = .seconds(600),
         clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
@@ -72,7 +75,8 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
         self.runner = Runner(
             store: store, sources: sources, retryDelay: retryDelay, maxRetryDelay: maxRetryDelay,
             recheckInterval: recheckInterval, segmentWindow: max(1, segmentWindow),
-            queueAheadLimit: max(1, queueAheadLimit), queuesAhead: queuesAhead, clock: clock, log: log
+            queueAheadLimit: max(1, queueAheadLimit), queuesAhead: queuesAhead,
+            subtitleRetryInterval: subtitleRetryInterval, clock: clock, log: log
         )
         super.init()
         let queue = OperationQueue()
@@ -164,6 +168,9 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
 
     /// What a change in a server's state does, for tests.
     func runnerWake() async { await runner.wake() }
+
+    /// Waits until no subtitles are being fetched, for tests.
+    func subtitlesSettled() async { await runner.subtitlesSettled() }
 
     /// Stops everything at once, as quitting the app does, leaving the
     /// list and the files as they are. For tests of a later launch.
@@ -338,6 +345,7 @@ extension DownloadManager {
         let queueAheadLimit: Int
         /// Every remaining segment goes to the session at once.
         var queuesAhead: Bool
+        let subtitleRetryInterval: Duration
         let clock: @Sendable () -> ContinuousClock.Instant
         let log: @Sendable (String) -> Void
         nonisolated(unsafe) var session: URLSession!
@@ -367,15 +375,26 @@ extension DownloadManager {
         var coolingDown: Set<UUID> = []
         /// Set when the manager stops, as the app quitting would.
         var isShutDown = false
+        /// Subtitles being fetched, per download, beside its file's transfer.
+        var subtitleWork: [UUID: Task<Void, Never>] = [:]
+        /// When each download's subtitles were last asked for.
+        var subtitlesTriedAt: [UUID: ContinuousClock.Instant] = [:]
+        /// The finished download whose missing subtitles are being fetched:
+        /// one at a time, since taking them out of a video keeps the server
+        /// busy.
+        var fillingIn: UUID?
 
         func shutDown() {
             isShutDown = true
             listener?.cancel()
+            for work in subtitleWork.values { work.cancel() }
+            subtitleWork = [:]
         }
 
         init(
             store: DownloadStore, sources: any DownloadSources, retryDelay: Duration, maxRetryDelay: Duration,
             recheckInterval: Duration, segmentWindow: Int, queueAheadLimit: Int, queuesAhead: Bool,
+            subtitleRetryInterval: Duration,
             clock: @escaping @Sendable () -> ContinuousClock.Instant, log: @escaping @Sendable (String) -> Void
         ) {
             self.store = store
@@ -386,6 +405,7 @@ extension DownloadManager {
             self.segmentWindow = segmentWindow
             self.queueAheadLimit = queueAheadLimit
             self.queuesAhead = queuesAhead
+            self.subtitleRetryInterval = subtitleRetryInterval
             self.clock = clock
             self.log = log
         }
@@ -422,6 +442,7 @@ extension DownloadManager {
             }
             await listen()
             await pump()
+            await fillInSubtitles()
         }
 
         /// Starts waiting downloads again whenever a server may be back, and
@@ -453,6 +474,7 @@ extension DownloadManager {
                 await store.update(download.id) { $0.state = .queued }
             }
             await pump()
+            await fillInSubtitles()
         }
 
         /// Starts queued downloads while there is room.
@@ -509,6 +531,11 @@ extension DownloadManager {
                 return
             }
             let quality = copy.resolved(download.quality)
+            // The subtitles come beside the file, from the same copy, and
+            // never hold it up.
+            if download.subtitlesCopyID != copy.id {
+                fetchSubtitles(id, copy: copy, connection: connection, selection: quality == .original ? .external : .allText)
+            }
             if quality == .original {
                 await beginFile(download, copy: copy, connection: connection)
             } else {
@@ -792,6 +819,7 @@ extension DownloadManager {
         /// Stops what is under way for a download about to be removed.
         private func stopForRemoval(_ id: UUID) async {
             dropAdopted(id)
+            subtitleWork.removeValue(forKey: id)?.cancel()
             if var attempt = running[id] {
                 switch attempt.kind {
                 case let .file(task):
@@ -807,6 +835,8 @@ extension DownloadManager {
 
         func removeAll() async {
             for id in adopted.keys { dropAdopted(id) }
+            for work in subtitleWork.values { work.cancel() }
+            subtitleWork = [:]
             for (id, var attempt) in running {
                 switch attempt.kind {
                 case let .file(task):
@@ -837,6 +867,120 @@ extension DownloadManager {
                 case let .segments(job):
                     for task in job.inFlight.values { task.cancel() }
                 }
+            }
+        }
+
+        // MARK: Subtitles
+
+        /// Fetches a download's subtitles from `copy` in the background,
+        /// unless they are already being fetched.
+        func fetchSubtitles(_ id: UUID, copy: DownloadCopy, connection: RemoteConnection, selection: SubtitleSelection) {
+            guard !isShutDown, subtitleWork[id] == nil else { return }
+            subtitlesTriedAt[id] = clock()
+            let store = store
+            let log = log
+            subtitleWork[id] = Task {
+                await Self.keepSubtitles(id, copy: copy, connection: connection, selection: selection, store: store, log: log)
+                await self.subtitlesEnded(id)
+            }
+        }
+
+        private func subtitlesEnded(_ id: UUID) async {
+            subtitleWork[id] = nil
+            if fillingIn == id {
+                fillingIn = nil
+                await fillInSubtitles()
+            }
+        }
+
+        /// Fetches the subtitles a download of `copy` needs beside its file
+        /// and keeps them in its subtitles folder: those beside the video on
+        /// the server for the original, every text stream for a converted
+        /// download. They are fetched into a new folder and only then take
+        /// the old one's place. Nothing about them is logged but how many.
+        private static func keepSubtitles(
+            _ id: UUID, copy: DownloadCopy, connection: RemoteConnection, selection: SubtitleSelection,
+            store: DownloadStore, log: @Sendable (String) -> Void
+        ) async {
+            let streams: [SourceStream]
+            do {
+                streams = try await connection.sourceStreams(itemID: copy.id.itemID, mediaSourceID: copy.mediaSourceID, timeout: .seconds(20))
+            } catch {
+                if !(error is CancellationError) { log("Download \(label(id)): its subtitles could not be listed yet") }
+                return
+            }
+            let wanted = selection.streams(in: streams)
+            let folder = store.subtitlesFolder(of: id)
+            let fresh = folder.deletingLastPathComponent().appending(path: "\(id.uuidString).subtitles-new", directoryHint: .isDirectory)
+            try? FileManager.default.removeItem(at: fresh)
+            let result: (files: [SubtitleFile], missed: Int)
+            do {
+                try FileProtection.createFolder(fresh)
+                // Taking them out of a long video can keep the server busy
+                // for a while the first time.
+                result = try await connection.fetchSubtitles(
+                    wanted, itemID: copy.id.itemID, mediaSourceID: copy.mediaSourceID, into: fresh, timeout: .seconds(180)
+                )
+            } catch {
+                try? FileManager.default.removeItem(at: fresh)
+                return
+            }
+            guard !Task.isCancelled else {
+                try? FileManager.default.removeItem(at: fresh)
+                return
+            }
+            for file in result.files { FileProtection.apply(to: fresh.appending(path: file.fileName)) }
+            try? FileManager.default.removeItem(at: folder)
+            do {
+                try FileManager.default.moveItem(at: fresh, to: folder)
+            } catch {
+                try? FileManager.default.removeItem(at: fresh)
+                return
+            }
+            let kept = await store.update(id) { download in
+                download.subtitles = result.files
+                download.subtitlesCopyID = result.missed == 0 ? copy.id : nil
+            }
+            // Removed while they came.
+            guard kept != nil else {
+                try? FileManager.default.removeItem(at: folder)
+                return
+            }
+            let missed = result.missed > 0 ? ", \(result.missed) to try again later" : ""
+            log("Download \(label(id)): \(result.files.count) subtitles kept\(missed)")
+        }
+
+        /// Fetches the subtitles of a finished download that has none yet
+        /// (downloaded before subtitles were kept, or one of them did not
+        /// come), one download at a time, from the copy it came from, or
+        /// for the original from a copy with the same file. A download
+        /// whose copy is not online is tried again after
+        /// `subtitleRetryInterval`.
+        func fillInSubtitles() async {
+            guard !isShutDown, fillingIn == nil else { return }
+            let now = clock()
+            for download in await store.all where download.isDone && download.subtitlesCopyID == nil && subtitleWork[download.id] == nil {
+                if let tried = subtitlesTriedAt[download.id], now - tried < subtitleRetryInterval { continue }
+                subtitlesTriedAt[download.id] = now
+                let isOriginal = (download.resolvedQuality ?? download.quality) == .original
+                let copies = await sources.copies(of: download.item).filter(\.isAnswering)
+                let copy = copies.first { $0.id == download.copyID } ?? copies.first { copy in
+                    isOriginal && copy.sizeInBytes != nil && copy.sizeInBytes == download.expectedBytes
+                }
+                guard let copy, let connection = try? await sources.connection(for: copy.id.remoteID) else { continue }
+                // Removed, or started again, while the copies were looked for.
+                guard let current = await store.download(download.id), current.isDone, fillingIn == nil, !isShutDown else { continue }
+                fillingIn = download.id
+                fetchSubtitles(download.id, copy: copy, connection: connection, selection: isOriginal ? .external : .allText)
+                if subtitleWork[download.id] == nil { fillingIn = nil }
+                return
+            }
+        }
+
+        /// Waits until no subtitles are being fetched, for tests.
+        func subtitlesSettled() async {
+            while let work = subtitleWork.values.first {
+                await work.value
             }
         }
 

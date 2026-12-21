@@ -552,6 +552,16 @@ public final class RemoteConnection: Sendable {
         return (source?.MediaStreams ?? []).filter { $0.kind == .audio || $0.kind == .subtitle }
     }
 
+    /// The address of one subtitle stream of a copy as a file of its own,
+    /// in `format` ("srt", "ass"): an external file as the server keeps it,
+    /// or one taken out of the video, which the server does the first time
+    /// it is asked. Text subtitles only. It carries the token, so it must
+    /// not be logged or shown.
+    public func subtitleURL(itemID: String, mediaSourceID: String?, streamIndex: Int, format: String) -> URL? {
+        let path = "/Videos/\(itemID)/\(mediaSourceID ?? itemID)/Subtitles/\(streamIndex)/Stream.\(format)"
+        return client.url(with: Request<Data>(path: path), queryAPIKey: true)
+    }
+
     // MARK: Errors
 
     private static func decoded<T: Decodable>(

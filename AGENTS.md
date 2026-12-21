@@ -867,9 +867,59 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
   tracks, two subtitle tracks and two chapters to its end on both engines.
 - **VLC names languages** ("English") where mpv gives codes;
   `TrackLanguage.code` makes both a two-letter code.
+- **Subtitle files beside the stream** (`Player.play(_:from:subtitles:)`,
+  `ExternalSubtitle`): files on the device that the engine lists with the
+  stream's own tracks once it opens, none of them shown until
+  `TrackPreferences` or the person picks one. mpv adds them with
+  `sub-add` when the stream opens, before it lists the tracks, and gives
+  each the language, title and forced flag the server said
+  (`EngineTrackTests`); VLC adds them as playback slaves and lists them
+  without a language; AVPlayer (AirPlay, Picture in Picture) leaves them
+  out. See "Subtitles".
 - The dev film "Potluck Awkward - Languages and Chapters" (server a) has
   three sound tracks, full and forced subtitles and six chapters, each
   caption naming its track and its time.
+
+### Subtitles
+
+Jellyfin lists a copy's subtitle streams in `/Items/<id>/PlaybackInfo`
+(`SourceStream`): inside the video, or beside it on the server
+(`IsExternal`), as text (SubRip, ASS, WebVTT) or pictures (PGS, DVD).
+The server hands any text one over as a file of its own
+(`RemoteConnection.subtitleURL`:
+`/Videos/<id>/<source>/Subtitles/<index>/Stream.srt`, or `.ass` for ASS,
+which keeps its styling).
+
+- **The file as it is** carries the subtitles inside it. Those beside it
+  on the server are fetched to a folder of the playback's own in the
+  temporary folder (`PlaybackModel.subtitlesBeside`, once per copy, four
+  seconds at most, so the film never waits long for them) and given to
+  the engine with the stream (`SubtitleSelection.external`).
+- **A converted stream** draws the chosen one into the picture, as
+  before (see "Quality"), pictures included.
+- **A download keeps its subtitles beside its file**, in
+  `<id>.subtitles/` in the downloads folder, named by index and format
+  (`Download.subtitles`, `SubtitleFile`). The original keeps those beside
+  the video on the server; a converted download, which carries none,
+  every text stream, inside the video or beside it
+  (`SubtitleSelection.allText`). Picture subtitles in a converted
+  download are lost. They are fetched in a task of their own that never
+  holds the file up, from the copy the file comes from, into a new
+  folder that takes the old one's place once done.
+  `Download.subtitlesCopyID` says they all came from that copy; nil means
+  some are still to come.
+- **Downloads from before** (and those where one did not come) get them
+  once their copy's server answers (`Runner.fillInSubtitles`, at launch
+  and each time a server may be back): one download at a time, since
+  taking them out of a long video keeps the server busy, from the copy it
+  came from or, for the original, a copy with a file of the same size,
+  and tried again after `subtitleRetryInterval` (ten minutes). The file
+  is not fetched again.
+- Played from a download, they go to the engine with the file
+  (`DownloadsModel.subtitles(for:)`). AirPlay is not offered from a
+  download, and Picture in Picture shows none of them (AVPlayer).
+- **The log** says how many were kept or shown, never a title, a
+  language or an address.
 
 ### Quality
 
@@ -1200,8 +1250,9 @@ server.
   segments, starts again from nothing). A drop, a relaunch or another
   server carries on from the segments already there: another copy whose conversion starts with the same bytes
   (the same file on another server) keeps them, any other starts again.
-  It keeps one sound track and no subtitles, and its size is an estimate
-  until it ends. A size not smaller than the file
+  It keeps one sound track and no subtitles of its own (they come as
+  files beside it: "Subtitles" under "Chapters, speed, quality, sleep
+  timer and languages"), and its size is an estimate until it ends. A size not smaller than the file
   (`DownloadQuality.resolved`) downloads the original.
 - **Joined into one MP4 at the end**, not kept as a playlist: one file
   like any other download, which both engines and AVFoundation play.

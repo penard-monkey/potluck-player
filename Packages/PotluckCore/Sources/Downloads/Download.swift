@@ -88,6 +88,16 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     /// has, and how many are on the device. Nil for the original.
     public var segmentCount: Int?
     public var segmentsDone: Int?
+    /// The subtitles kept beside the file, in the download's subtitles
+    /// folder (`DownloadStore.subtitlesFolder`). For the original, those
+    /// beside the video on the server (the file carries its own); for a
+    /// converted download, every text stream. Nil until fetched, and in
+    /// lists saved before subtitles were kept.
+    public var subtitles: [SubtitleFile]?
+    /// The copy `subtitles` were all fetched from. Nil while some are still
+    /// to fetch: never asked for, or one of them did not come. A finished
+    /// download without it gets them once its copy's server answers.
+    public var subtitlesCopyID: CopyID?
     public let addedAt: Date
     public var finishedAt: Date?
 

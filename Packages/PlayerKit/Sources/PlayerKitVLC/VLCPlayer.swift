@@ -60,6 +60,10 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // MARK: Player
 
     func play(_ url: URL, from position: Duration) {
+        play(url, from: position, subtitles: [])
+    }
+
+    func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle]) {
         self.position = position
         isLoaded = true
         isWaitingForFrame = true
@@ -76,6 +80,11 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             media.addOption(":start-time=\(seconds)")
         }
         player.media = media
+        // Added to the media before it plays, none of them shown. VLC 3
+        // lists them without the language the server gave.
+        for file in subtitles where file.url.isFileURL {
+            _ = player.addPlaybackSlave(file.url, type: .subtitle, enforce: false)
+        }
         player.play()
     }
 

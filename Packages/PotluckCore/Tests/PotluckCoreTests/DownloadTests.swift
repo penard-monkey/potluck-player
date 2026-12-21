@@ -249,7 +249,9 @@ final class StandInSources: DownloadSources, @unchecked Sendable {
         let done = try #require(await wait(for: .done, in: manager.store))
         #expect(done.state == .done)
         #expect(done.copyID?.remoteID == Fixtures.b)
-        #expect(a.recorded.count == 1)
+        // The file was asked for once; the list of its subtitles is asked
+        // for beside it.
+        #expect(a.recorded.filter { !$0.url.path().hasSuffix("/PlaybackInfo") }.count == 1)
     }
 
     @Test func aDroppedConnectionCarriesOnFromAnotherCopy() async throws {
@@ -292,7 +294,10 @@ final class StandInSources: DownloadSources, @unchecked Sendable {
         // pause sends the whole file.
         let gate = StubServer.Gate()
         let requests = Mutex(0)
-        let server = StubServer("download-pauses") { _, _ in
+        let server = StubServer("download-pauses") { _, request in
+            // Only the file is counted: the list of its subtitles is asked
+            // for beside it.
+            guard request.url.path().hasSuffix("/stream") else { return .json(404, "{}") }
             let count = requests.withLock { $0 += 1; return $0 }
             return count == 1 ? .held(Self.fileBytes, gate: gate) : .bytes(200, Self.fileBytes)
         }
@@ -325,7 +330,10 @@ final class StandInSources: DownloadSources, @unchecked Sendable {
         let gate = StubServer.Gate()
         defer { gate.open() }
         let requests = Mutex(0)
-        let server = StubServer("download-pauses-all") { _, _ in
+        let server = StubServer("download-pauses-all") { _, request in
+            // Only the files are counted: the list of their subtitles is
+            // asked for beside each.
+            guard request.url.path().hasSuffix("/stream") else { return .json(404, "{}") }
             let count = requests.withLock { $0 += 1; return $0 }
             return count == 1 ? .held(Self.fileBytes, gate: gate) : .bytes(200, Self.fileBytes)
         }

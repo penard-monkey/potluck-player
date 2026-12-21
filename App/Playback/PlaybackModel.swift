@@ -191,6 +191,16 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var pickedTracks: (copy: CopyID, audio: Int?, subtitle: Int??)?
     /// The downloaded file played in place of a server's copy, while it is.
     @ObservationIgnored private var localFile: URL?
+    /// The subtitle files beside the stream playing now (the download's,
+    /// or those a server keeps beside the video), for when it is played
+    /// again on another engine.
+    @ObservationIgnored private var streamSubtitles: [ExternalSubtitle] = []
+    /// The subtitle files a server keeps beside a copy's video, fetched
+    /// once per copy for the file as it is.
+    @ObservationIgnored private var copySubtitles: (copy: CopyID, files: [ExternalSubtitle])?
+    /// Where they are kept while this plays: removed when it ends.
+    @ObservationIgnored private let subtitlesFolder = FileManager.default.temporaryDirectory
+        .appending(path: "Subtitles-\(UUID().uuidString)", directoryHint: .isDirectory)
     @ObservationIgnored private var isPlayingLocal = false
     @ObservationIgnored private let screen = ScreenAwake()
 
@@ -300,6 +310,7 @@ final class PlaybackModel: Identifiable {
         if phase != .ended { await session?.stopped(at: last) }
         session = nil
         await stopConverting()
+        try? FileManager.default.removeItem(at: subtitlesFolder)
     }
 
     /// Tells the server to stop the conversion that was in use.
@@ -345,7 +356,8 @@ final class PlaybackModel: Identifiable {
         lastMovement = .now
         let how = stream.level.map { " at \($0.rawValue)" } ?? ""
         Log.playback("Playing \(logItem) from \(logName)\(how), \(connection.address.network.phrase), at \(position.formattedAsTime)")
-        player.play(stream.url, from: position)
+        streamSubtitles = stream.subtitles
+        player.play(stream.url, from: position, subtitles: stream.subtitles)
         let start = position
         Task { await session.started(at: start) }
     }
@@ -372,8 +384,17 @@ final class PlaybackModel: Identifiable {
         logName = "the download"
         phase = .loading
         lastMovement = .now
-        Log.playback("Playing \(logItem) from its download at \(position.formattedAsTime)")
-        player.play(file, from: position)
+        #if !os(tvOS)
+        streamSubtitles = app.downloads.subtitles(for: historyIDs).map { kept in
+            ExternalSubtitle(
+                url: kept.url, title: kept.file.title, language: kept.file.language,
+                isForced: kept.file.isForced, isDefault: kept.file.isDefault
+            )
+        }
+        #endif
+        let beside = streamSubtitles.isEmpty ? "" : ", with \(streamSubtitles.count) subtitle files"
+        Log.playback("Playing \(logItem) from its download at \(position.formattedAsTime)\(beside)")
+        player.play(file, from: position, subtitles: streamSubtitles)
         let start = position
         Task { await session.started(at: start) }
     }
@@ -782,6 +803,9 @@ final class PlaybackModel: Identifiable {
         let isConverted: Bool
         /// The level the stream was asked at; nil for AirPlay.
         let level: StreamLevel?
+        /// Subtitle files to show beside it: for the file as it is, those
+        /// the server keeps beside the video.
+        var subtitles: [ExternalSubtitle] = []
     }
 
     /// The stream for the player in use: for an AirPlay device, the
@@ -809,8 +833,9 @@ final class PlaybackModel: Identifiable {
         guard let conversion = level.conversion else {
             qualityNote = wanted == .original ? nil : "This file is lighter than \(wanted.label): it plays as it is."
             if wanted == .original { restoreEngineTracks() }
+            let subtitles = await subtitlesBeside(copy, from: connection)
             return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
-                .map { Stream(url: $0, isConverted: false, level: .original) }
+                .map { Stream(url: $0, isConverted: false, level: .original, subtitles: subtitles) }
         }
         qualityNote = nil
         let tracks = await convertedTracks(of: copy, from: connection)
@@ -819,6 +844,42 @@ final class PlaybackModel: Identifiable {
             audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle
         )
         return url.map { Stream(url: $0, isConverted: true, level: level) }
+    }
+
+    /// The subtitle files a server keeps beside a copy's video, which the
+    /// file as it is does not carry: fetched to the device once per copy,
+    /// so that the engine lists them with the file's own tracks. Their
+    /// list comes from the same answer a converted stream's tracks do. A
+    /// server slow to answer only costs them: the film starts without.
+    private func subtitlesBeside(_ copy: Copy, from connection: RemoteConnection) async -> [ExternalSubtitle] {
+        if let copySubtitles, copySubtitles.copy == copy.id { return copySubtitles.files }
+        if sourceStreams?.copy != copy.id {
+            guard let streams = try? await connection.sourceStreams(
+                itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, timeout: .seconds(4)
+            ) else { return [] }
+            sourceStreams = (copy.id, streams)
+        }
+        let wanted = SubtitleSelection.external.streams(in: sourceStreams?.streams ?? [])
+        guard !wanted.isEmpty else {
+            copySubtitles = (copy.id, [])
+            return []
+        }
+        let folder = subtitlesFolder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        guard let fetched = try? await connection.fetchSubtitles(
+            wanted, itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, into: folder, timeout: .seconds(4)
+        ) else { return [] }
+        let files = fetched.files.map { file in
+            ExternalSubtitle(
+                url: folder.appending(path: file.fileName), title: file.title, language: file.language,
+                isForced: file.isForced, isDefault: file.isDefault
+            )
+        }
+        // Kept for the copy unless some did not come: those are asked for
+        // again the next time it starts.
+        if fetched.missed == 0 { copySubtitles = (copy.id, files) }
+        let asked = wanted.count
+        Log.playback("Subtitles beside the file: \(files.count) of \(asked)")
+        return files
     }
 
     /// Leaving a converted stream for the file as it is: its tracks are the
@@ -1202,7 +1263,7 @@ extension PlaybackModel {
             Log.playback("Playing here again from the download at \(position.formattedAsTime)")
             phase = .loading
             lastMovement = .now
-            local.play(localFile, from: position)
+            local.play(localFile, from: position, subtitles: streamSubtitles)
             if wasPaused { local.pause(); phase = .paused }
             return
         }
@@ -1218,11 +1279,12 @@ extension PlaybackModel {
         }
         let url = stream.url
         if stream.isConverted { conversion = (connection, playSessionID) }
+        streamSubtitles = stream.subtitles
         Log.playback("Playing here again from \(logName) at \(position.formattedAsTime)")
         streamAddress = connection.address
         phase = .loading
         lastMovement = .now
-        local.play(url, from: position)
+        local.play(url, from: position, subtitles: stream.subtitles)
         if wasPaused {
             local.pause()
             phase = .paused

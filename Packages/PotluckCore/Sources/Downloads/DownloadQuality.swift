@@ -13,7 +13,8 @@ import Remotes
 /// `original` is the file as the server holds it. The others are the
 /// server's conversion at a streaming level (`StreamLevel`), fetched as
 /// HLS segments and joined into one MP4 on the device: smaller, playable
-/// anywhere, with one sound track and no subtitles.
+/// anywhere, with one sound track and none of the file's subtitles: its
+/// text subtitles are kept beside it as files of their own.
 public enum DownloadQuality: String, Codable, Sendable, CaseIterable, Identifiable {
     case p480 = "480p"
     case p720 = "720p"

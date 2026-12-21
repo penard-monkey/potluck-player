@@ -99,8 +99,20 @@ public struct SourceStream: Decodable, Sendable, Equatable {
     public let title: String?
     public let isForced: Bool
     public let isDefault: Bool
+    /// The server's name for the stream's format ("subrip", "ass",
+    /// "pgssub"), when it says.
+    public let codec: String?
+    /// A subtitle file beside the video on the server, not inside it: the
+    /// file as it is never carries it.
+    public let isExternal: Bool
+    /// Subtitles as text (SubRip, ASS, WebVTT...), which the server can
+    /// hand over as a file of their own. Pictures (PGS, DVD) it cannot.
+    public let isTextSubtitle: Bool
 
-    public init(index: Int, kind: Kind, language: String?, displayTitle: String?, title: String? = nil, isForced: Bool, isDefault: Bool) {
+    public init(
+        index: Int, kind: Kind, language: String?, displayTitle: String?, title: String? = nil, isForced: Bool, isDefault: Bool,
+        codec: String? = nil, isExternal: Bool = false, isTextSubtitle: Bool? = nil
+    ) {
         self.index = index
         self.kind = kind
         self.language = language
@@ -108,10 +120,27 @@ public struct SourceStream: Decodable, Sendable, Equatable {
         self.title = title
         self.isForced = isForced
         self.isDefault = isDefault
+        self.codec = codec
+        self.isExternal = isExternal
+        self.isTextSubtitle = kind == .subtitle && (isTextSubtitle ?? Self.isText(codec: codec))
     }
 
     private enum CodingKeys: String, CodingKey {
-        case Index, `Type`, Language, DisplayTitle, Title, IsForced, IsDefault
+        case Index, `Type`, Language, DisplayTitle, Title, IsForced, IsDefault, Codec, IsExternal, IsTextSubtitleStream
+    }
+
+    /// Subtitle formats made of pictures, which can only be shown from the
+    /// file or drawn into a converted stream.
+    static let pictureCodecs: Set<String> = [
+        "pgssub", "pgs", "hdmv_pgs_subtitle", "sup", "dvdsub", "dvd_subtitle", "vobsub", "dvbsub", "dvb_subtitle",
+        "xsub", "dvb_teletext", "idx", "sub",
+    ]
+
+    /// Whether a subtitle format is text, when the server does not say.
+    /// One it does not name is taken for text, as most are.
+    static func isText(codec: String?) -> Bool {
+        guard let codec = codec?.lowercased(), !codec.isEmpty else { return true }
+        return !pictureCodecs.contains(codec)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -127,5 +156,9 @@ public struct SourceStream: Decodable, Sendable, Equatable {
         title = try values.decodeIfPresent(String.self, forKey: .Title)
         isForced = try values.decodeIfPresent(Bool.self, forKey: .IsForced) ?? false
         isDefault = try values.decodeIfPresent(Bool.self, forKey: .IsDefault) ?? false
+        codec = try values.decodeIfPresent(String.self, forKey: .Codec)
+        isExternal = try values.decodeIfPresent(Bool.self, forKey: .IsExternal) ?? false
+        let saysText = try values.decodeIfPresent(Bool.self, forKey: .IsTextSubtitleStream)
+        isTextSubtitle = kind == .subtitle && (saysText ?? Self.isText(codec: codec))
     }
 }

@@ -62,6 +62,10 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // MARK: Player
 
     func play(_ url: URL, from position: Duration) {
+        play(url, from: position, subtitles: [])
+    }
+
+    func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle]) {
         guard let core else {
             continuation.yield(.failed(.engine("mpv could not start"), position: position))
             return
@@ -76,6 +80,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         recentLog = []
         core.set("pause", "no")
         let start = Double(position.components.seconds) + Double(position.components.attoseconds) / 1e18
+        // Added once the stream has opened, before its tracks are listed.
+        core.setSubtitles(subtitles.filter(\.url.isFileURL), for: url.absoluteString)
         core.command(["loadfile", url.absoluteString, "replace", "-1", "start=\(start)"])
     }
 
