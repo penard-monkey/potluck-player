@@ -1066,9 +1066,8 @@ final class PlaybackModel: Identifiable {
 
     /// How far into this entry Previous counts it: its position, but no
     /// more than the time since its picture showed until the person moves
-    /// in it. A converted stream's position jumps some seconds ahead as it
-    /// starts, and an entry carried on from its saved place has only just
-    /// begun for the person.
+    /// in it: an entry carried on from its saved place has only just begun
+    /// for the person.
     var positionForPrevious: Duration {
         guard !seekedByHand, let pictureSince else { return position }
         return min(position, ContinuousClock.now - pictureSince)

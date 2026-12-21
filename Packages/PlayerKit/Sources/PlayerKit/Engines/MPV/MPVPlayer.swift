@@ -38,6 +38,41 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     private var isWaitingForFrame = false
     private var lastReport = ContinuousClock.now
     private var recentLog: [String] = []
+    /// Where a converted stream that opened at its first frame is to go
+    /// once that frame is up, and whether it then plays.
+    private var pendingStart: Double?
+    private var resumesAfterStart = false
+    /// Set while waiting for mpv to have read as far as `pendingStart`.
+    private var pendingStartToken: UUID?
+    private var isConverted = false
+
+    /// How far before a seek's target mpv asks a converted stream (the
+    /// server's HLS) to go, so that it lands at or before the target.
+    ///
+    /// FFmpeg's HLS demuxer, which mpv reads HLS through, ignores "at or
+    /// before": after a seek it drops everything until the first keyframe
+    /// at or after the target, by decoding time. Jellyfin puts a keyframe
+    /// only at the start of each segment (every 6 seconds), 0.083 seconds of
+    /// decoding time ahead of its picture's time, so every seek landed at
+    /// the next segment: 60 played from 66, and 0 from 6, the first six
+    /// seconds never shown. Asked for the target less this, the demuxer
+    /// lands on the keyframe before the target and mpv decodes its way
+    /// to the target exactly (`hr-seek`).
+    ///
+    /// It cannot reach the first segment: mpv takes a target before the
+    /// stream's start as its start, the audio's time (-0.043 s), which is
+    /// past the first keyframe's decoding time (-0.083 s). A stream opened
+    /// that close to the start opens at its first frame instead, with no
+    /// seek, and then goes to the position from what mpv has read
+    /// (`pendingStart`). One segment and a second: the longest gap
+    /// between keyframes, and the decoding time ahead.
+    static let convertedSeekOffset = 7.0
+
+    /// Whether a stream is a converted one (`RemoteConnection.hlsStreamURL`).
+    /// A file as it is, a download and a local file seek as they should.
+    static func isConverted(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "m3u8"
+    }
     #if !os(macOS)
     private var observers: [any NSObjectProtocol] = []
     #endif
@@ -71,6 +106,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             return
         }
         self.position = position
+        pendingStart = nil
+        pendingStartToken = nil
         isLoaded = false
         loadedDuration = nil
         isWaitingForFrame = true
@@ -78,29 +115,64 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         audioTracks = []
         chapters = []
         recentLog = []
-        core.set("pause", "no")
         let start = Double(position.components.seconds) + Double(position.components.attoseconds) / 1e18
         // Added once the stream has opened, before its tracks are listed.
         core.setSubtitles(subtitles.filter(\.url.isFileURL), for: url.absoluteString)
-        core.command(["loadfile", url.absoluteString, "replace", "-1", "start=\(start)"])
+        isConverted = Self.isConverted(url)
+        var options = ""
+        if isConverted, start < Self.convertedSeekOffset {
+            // No seek from the demuxer reaches the first segment (see
+            // `convertedSeekOffset`), so the stream opens at its first
+            // frame, paused and hidden, and goes on to `start` from what
+            // mpv has read.
+            pendingStart = start > 0 ? start : nil
+        } else {
+            options = "start=\(start)"
+            setSeekOffset(for: start)
+        }
+        resumesAfterStart = pendingStart != nil
+        core.set("pause", pendingStart == nil ? "no" : "yes")
+        core.command(["loadfile", url.absoluteString, "replace", "-1", options])
     }
 
     func resume() {
+        resumesAfterStart = pendingStart != nil || pendingStartToken != nil
+        guard !resumesAfterStart else { return }
         core?.set("pause", "no")
     }
 
     func pause() {
+        resumesAfterStart = false
         core?.set("pause", "yes")
     }
 
     func seek(to position: Duration) async {
-        guard isLoaded, let core else { return }
+        guard isLoaded, core != nil else { return }
         isWaitingForFrame = true
-        let seconds = Double(position.components.seconds) + Double(position.components.attoseconds) / 1e18
-        core.command(["seek", String(seconds), "absolute"])
+        // A seek asked for wins over where the stream was to start.
+        pendingStart = nil
+        pendingStartToken = nil
+        seekAhead(to: Double(position.components.seconds) + Double(position.components.attoseconds) / 1e18)
+    }
+
+    /// An exact seek. In a converted stream the demuxer is asked for
+    /// earlier than `seconds` (`convertedSeekOffset`), except near the
+    /// start, where mpv has the first segment from its own cache once it
+    /// has played it.
+    private func seekAhead(to seconds: Double) {
+        setSeekOffset(for: seconds)
+        core?.command(["seek", String(seconds), "absolute+exact"])
+    }
+
+    private func setSeekOffset(for seconds: Double) {
+        let offset = isConverted && seconds >= Self.convertedSeekOffset ? Self.convertedSeekOffset : 0
+        core?.set("hr-seek-demuxer-offset", String(offset))
     }
 
     func stop() {
+        pendingStart = nil
+        pendingStartToken = nil
+        resumesAfterStart = false
         isLoaded = false
         isWaitingForFrame = false
         subtitleTracks = []
@@ -178,7 +250,31 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             chapters = info.chapters
             continuation.yield(.tracksLoaded)
 
-        case .playbackRestart:
+        case let .playbackRestart(time):
+            if let start = pendingStart {
+                // The first frame of a converted stream opened short of
+                // its position: on to it, still paused and hidden, once mpv
+                // can get there from what it has read.
+                pendingStart = nil
+                let token = UUID()
+                pendingStartToken = token
+                core?.whenCached(start, limit: .seconds(10)) { [weak self] in
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, self.pendingStartToken == token else { return }
+                            self.pendingStartToken = nil
+                            self.seekAhead(to: start)
+                        }
+                    }
+                }
+                return
+            }
+            if resumesAfterStart {
+                resumesAfterStart = false
+                core?.set("pause", "no")
+            }
+            // Where mpv restarted, not where it was asked to go.
+            if let time { position = .milliseconds(Int(max(0, time) * 1000)) }
             isWaitingForFrame = false
             surfaceView.isHidden = false
             report()
