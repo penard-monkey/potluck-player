@@ -30,7 +30,7 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 | Server | Address | Films |
 | --- | --- | --- |
-| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the ten "Potluck Awkward" films below |
+| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the twelve "Potluck Awkward" films below |
 | b | `http://127.0.0.1:8296` | Big Buck Bunny (360p M4V), Elephants Dream (480p MOV), Potluck Test Pattern (MP4) |
 
 - **Big Buck Bunny is on both**, as two different files, so merging and
@@ -52,13 +52,15 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 ### The awkward films
 
-Server a also has ten films that a playback engine finds hard, for comparing
+Server a also has twelve films that a playback engine finds hard, for comparing
 engines (docs/player-engines.md). They are made from Tears of Steel with
 ffmpeg and carry no TMDB or IMDb ID, so they never merge with another film.
 
 | Film | What is awkward about it |
 | --- | --- |
 | Potluck Awkward - HEVC HDR10 4K | 2160p 10-bit HEVC in HDR10, in MKV, with E-AC-3 audio. Two and a half minutes. |
+| Potluck Awkward - Dolby Vision 5 | 2560-wide 10-bit HEVC in Dolby Vision profile 5 (IPT-PQ-c2, no HDR10 base), in MKV. One minute. Without its Dolby Vision metadata the picture is purple and green. |
+| Potluck Awkward - Dolby Vision 8.1 | The same minute in Dolby Vision profile 8.1: HDR10 with Dolby Vision metadata. |
 | Potluck Awkward - Image Subtitles | Two image subtitle tracks, PGS (shown by default) and VobSub. A caption appears every six seconds and shows its own time, so a glance tells whether subtitles are in step. |
 | Potluck Awkward - TrueHD Audio | Dolby TrueHD audio. Three minutes. |
 | Potluck Awkward - Xvid AVI | MPEG-4 ASP (Xvid) and MP3 in AVI. Three minutes. |
@@ -76,7 +78,12 @@ said over and over is too little to guess from.
 
 The PGS track is written by `dev/servers` itself, because ffmpeg cannot turn
 text into image subtitles. The HDR10 film is the ordinary picture converted to
-the HDR curve and colours, so it looks like the original on an HDR screen.
+the HDR curve and colours, so it looks like the original on an HDR screen. The
+Dolby Vision films need `dovi_tool` and `mkvmerge` (`brew install dovi_tool
+mkvtoolnix`), only to make them; `dev/servers` says so if one is missing.
+Their picture is made with ffmpeg as Jellyfin and libplacebo read it back,
+so a player or a server that reads Dolby Vision shows the original colours
+(`dev/servers`, `DOVI_GENERATOR`).
 
 The films are Blender's open movies (CC BY), downloaded from
 `download.blender.org`.

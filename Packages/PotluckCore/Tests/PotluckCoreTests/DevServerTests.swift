@@ -385,6 +385,26 @@ struct DevServerTests {
         await core.cleanUp()
     }
 
+    /// Server a's Dolby Vision films, and what its stock settings do to
+    /// them: no hardware acceleration, so Jellyfin's software tone mapping
+    /// converts both with the right colours (AGENTS.md, "HDR and Dolby
+    /// Vision").
+    @Test func theDolbyVisionFilmsAreToneMappedByAStockServer() async throws {
+        let core = try await Core()
+        await core.load()
+        let encoding = try await core.store.connection(for: core.a.id).encoding()
+        #expect(encoding.hardwareAcceleration == "none")
+        for (title, rangeType) in [("Dolby Vision 5", "DOVI"), ("Dolby Vision 8.1", "DOVIWithHDR10")] {
+            let movie = try await core.entry("Potluck Awkward - \(title)").movie
+            let video = try #require(movie.copies.first?.sources.first?.video)
+            #expect(video.rangeType == rangeType)
+            #expect(video.isHDR)
+            #expect(video.converted(by: encoding) == .toneMapped)
+            #expect(video.converted(by: ServerEncoding(hardwareAcceleration: "videotoolbox")) == (title.hasSuffix("5") ? .wrongColours : .faded))
+        }
+        await core.cleanUp()
+    }
+
     @Test func theBackgroundLoopsFillTheCatalogOnTheirOwn() async throws {
         let core = try await Core()
         await core.health.start()
