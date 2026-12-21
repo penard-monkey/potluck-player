@@ -113,6 +113,22 @@ struct RenamePlaylistPrompt: ViewModifier {
     }
 }
 
+/// A playlist's picture: its first title's poster, or a mark when it is
+/// empty.
+struct PlaylistPicture: View {
+    @Environment(AppModel.self) private var app
+    let playlist: PlaylistID
+
+    var body: some View {
+        let first = app.rows(in: playlist).first { if case .missing = $0 { false } else { true } }
+        PosterImage(
+            title: app.playlist(playlist)?.name ?? "", systemImage: "music.note.list",
+            sources: first.map(app.posterSources(for:)) ?? []
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+}
+
 extension PlaylistRow {
     /// The title as the playlist shows it.
     var title: String {

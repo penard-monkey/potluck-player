@@ -314,7 +314,11 @@ struct TVPlayerScreen: View {
         var parts = playback.isPaused
             ? ["Press to play", "Left and right: 5 minutes"]
             : ["Press to pause", "Left: back 10 seconds", "Right: forward 30 seconds"]
-        parts.append(playback.chapters.isEmpty ? "Down: subtitles, quality, speed, sleep timer" : "Down: chapters and more")
+        parts.append(
+            !playback.chapters.isEmpty || playback.offersSkipToNext
+                ? "Down: \(playback.chapters.isEmpty ? "next in the playlist" : "chapters") and more"
+                : "Down: subtitles, quality, speed, sleep timer"
+        )
         return parts.joined(separator: "  ·  ")
     }
 
@@ -565,6 +569,7 @@ struct TVPlayerScreen: View {
             case .endOfItem: "sleep/end"
             case .at: nil
             }
+        case .playlist: "playlist/next"
         }
     }
 
@@ -575,7 +580,7 @@ struct TVPlayerScreen: View {
         case .sound: if let id = playback.audioTracks.first(where: \.isSelected)?.id { reader.scrollTo(id, anchor: .leading) }
         case .subtitles: reader.scrollTo(playback.subtitleTracks.first(where: \.isSelected)?.id ?? -1, anchor: .leading)
         case .quality: if let quality = playback.quality { reader.scrollTo(quality.rawValue, anchor: .leading) }
-        case .speed, .sleep: break
+        case .speed, .sleep, .playlist: break
         }
     }
 
