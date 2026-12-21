@@ -166,6 +166,13 @@ final class PlaybackModel: Identifiable {
             screen.set(!isAudioOnly && phase != .paused)
         }
     }
+    /// What the server's conversion does to this copy's picture, when it
+    /// is HDR and the server's settings are known: the TV's Quality panel
+    /// marks the smaller sizes with it.
+    private(set) var convertedPicture: ConvertedPicture?
+    /// The person was told once in this sitting that a conversion shows
+    /// the wrong colours.
+    @ObservationIgnored private var toldOfColours = false
 
     @ObservationIgnored private let app: AppModel
     @ObservationIgnored private let firstCopy: Copy?
@@ -397,6 +404,7 @@ final class PlaybackModel: Identifiable {
         isPlayingLocal = true
         quality = nil
         qualityNote = nil
+        convertedPicture = nil
         copy = nil
         streamAddress = nil
         serverName = "your downloads"
@@ -851,6 +859,7 @@ final class PlaybackModel: Identifiable {
         if player is AirPlayPlayer {
             quality = nil
             qualityNote = nil
+            convertedPicture = nil
             return connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
                 .map { Stream(url: $0, isConverted: false, level: nil) }
         }
@@ -859,13 +868,30 @@ final class PlaybackModel: Identifiable {
         quality = wanted
         let level = wanted.resolved(width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate)
         guard let conversion = level.conversion else {
-            qualityNote = wanted == .original ? nil : "This file is lighter than \(wanted.label): it plays as it is."
+            // Not worth waiting for to start the file as it is.
+            convertedPicture = app.convertedPicture(of: copy.video, on: copy.remoteID)
+            qualityNote = wanted == .original ? convertedPicture?.note : "This file is lighter than \(wanted.label): it plays as it is."
             if wanted == .original { restoreEngineTracks() }
             let subtitles = await subtitlesBeside(copy, from: connection)
             return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
                 .map { Stream(url: $0, isConverted: false, level: .original, subtitles: subtitles) }
         }
-        qualityNote = level == .audioOnly ? "The sound alone, with no picture and no subtitles." : nil
+        if level == .audioOnly {
+            convertedPicture = nil
+            qualityNote = "The sound alone, with no picture and no subtitles."
+        } else {
+            convertedPicture = await app.convertedPicture(of: copy.video, from: connection)
+            qualityNote = convertedPicture?.note
+            if convertedPicture == .wrongColours, !toldOfColours {
+                toldOfColours = true
+                show(
+                    "Colours are wrong at \(level.label) on this server. Choose Original in Quality to see them right.",
+                    log: "Converted Dolby Vision will show wrong colours at \(level.rawValue)"
+                )
+            } else if convertedPicture == .faded {
+                Log.playback("Converted HDR will look faded at \(level.rawValue)")
+            }
+        }
         let tracks = await convertedTracks(of: copy, from: connection, audioOnly: level == .audioOnly)
         let url = connection.hlsStreamURL(
             itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, conversion: conversion, playSessionID: playSessionID,
@@ -1298,6 +1324,7 @@ extension PlaybackModel {
         // The device shows its own stream, picture and all.
         if isAudioOnly { Log.playback("AirPlay takes the picture too: audio only is left while sending") }
         isAudioOnly = false
+        convertedPicture = nil
         adopt(sender)
         listen(to: sender)
         // This screen played on while the stream was readied.

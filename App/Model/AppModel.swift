@@ -180,6 +180,11 @@ final class AppModel {
     /// What is playing, if anything. The player covers the whole window.
     private(set) var playback: PlaybackModel?
 
+    /// Each server's settings for converting video, read once a launch
+    /// for the first HDR title asked about (`ConvertedColours.swift`).
+    var serverEncodings: [RemoteID: ServerEncoding] = [:]
+    @ObservationIgnored var askingForEncoding: Set<RemoteID> = []
+
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
     init() {

@@ -365,6 +365,14 @@ struct TVPlayerScreen: View {
         .font(.callout)
     }
 
+    /// Under a level in the Quality tab: its picture size, and for a
+    /// smaller size whether the server's conversion gets the colours wrong.
+    private func qualityDetail(_ level: StreamLevel) -> String {
+        guard let picture = level.pictureLabel else { return level.isAudioOnly ? "No picture" : "The file as it is" }
+        guard let note = playback.convertedPicture?.shortNote else { return picture }
+        return "\(picture) · \(note)"
+    }
+
     private var sleepText: String? {
         if let left = playback.sleepTimeLeft { return left.formattedAsCountdown }
         return playback.sleepTimer == .endOfItem ? "At the end" : nil
@@ -494,7 +502,7 @@ struct TVPlayerScreen: View {
         case .quality:
             ForEach(StreamLevel.allCases) { level in
                 choice(
-                    level.label, detail: level.pictureLabel ?? (level.isAudioOnly ? "No picture" : "The file as it is"), isChosen: playback.quality == level,
+                    level.label, detail: qualityDetail(level), isChosen: playback.quality == level,
                     key: "quality/\(level.rawValue)"
                 ) {
                     playback.setQuality(level)

@@ -8,6 +8,7 @@ import CatalogCache
 import Downloads
 import Merging
 import PlayerKit
+import Remotes
 import SwiftUI
 
 /// A film or an episode, as something to download.
@@ -37,20 +38,24 @@ enum DownloadTarget {
         }
     }
 
-    /// The nearest file's picture, size and length, for the sizes offered.
-    private var nearest: (video: VideoInfo?, bytes: Int64?, runtime: TimeInterval?) {
+    /// The nearest file's picture, size, length and server, for the sizes
+    /// offered.
+    private var nearest: (video: VideoInfo?, bytes: Int64?, runtime: TimeInterval?, remoteID: RemoteID?) {
         switch self {
         case let .film(entry):
             let copy = entry.nearestCopy ?? entry.movie.copies.first
-            return (copy?.sources.first?.video, copy?.sources.first?.sizeInBytes, copy?.runtime ?? entry.movie.runtime)
+            return (copy?.sources.first?.video, copy?.sources.first?.sizeInBytes, copy?.runtime ?? entry.movie.runtime, copy?.remoteID)
         case let .episode(episode, _):
             let copy = episode.nearestCopy ?? episode.episode.copies.first
-            return (copy?.sources.first?.video, copy?.sources.first?.sizeInBytes, copy?.runtime ?? episode.episode.runtime)
+            return (
+                copy?.sources.first?.video, copy?.sources.first?.sizeInBytes, copy?.runtime ?? episode.episode.runtime, copy?.remoteID
+            )
         }
     }
 
-    /// "720p, 3 Mbps, up to 1.2 GB": what a size gives for this title.
-    func label(for quality: DownloadQuality) -> String {
+    /// "720p, 3 Mbps, up to 1.2 GB": what a size gives for this title,
+    /// and "wrong colours" when the server's conversion gets them wrong.
+    @MainActor func label(for quality: DownloadQuality, in app: AppModel) -> String {
         let nearest = nearest
         let name = quality.name
         let resolved = quality.resolved(for: nearest.video, sizeInBytes: nearest.bytes, runtime: nearest.runtime)
@@ -65,6 +70,10 @@ enum DownloadTarget {
         if quality != .original, resolved == .original { parts.append("the original") }
         if resolved != .original, resolved != .audio { parts.append(resolved.level.label) }
         if let bytes { parts.append((resolved == .original ? "" : "up to ") + bytes.formatted(.byteCount(style: .file))) }
+        if resolved != .original, resolved != .audio, let remoteID = nearest.remoteID,
+           let note = app.convertedPicture(of: nearest.video, on: remoteID)?.shortNote {
+            parts.append(note.lowercased())
+        }
         return parts.joined(separator: ", ")
     }
 }
@@ -133,7 +142,7 @@ struct DownloadMenuItems: View {
             let languages = target.copy.flatMap { downloads.soundLanguages[$0.id] } ?? []
             Menu("Download", systemImage: "arrow.down.circle") {
                 ForEach(offeredSizes) { quality in
-                    DownloadSizeItem(title: target.label(for: quality), quality: quality, languages: languages) { sound in
+                    DownloadSizeItem(title: target.label(for: quality, in: app), quality: quality, languages: languages) { sound in
                         target.start(at: quality, sound: sound, in: downloads)
                     }
                 }
@@ -179,7 +188,7 @@ struct DownloadButton: View {
             List {
                 Section("Download") {
                     ForEach(offeredSizes) { quality in
-                        Button(target.label(for: quality)) { target.start(at: quality, in: app.downloads) }
+                        Button(target.label(for: quality, in: app)) { target.start(at: quality, in: app.downloads) }
                     }
                 }
                 if !languages.isEmpty {

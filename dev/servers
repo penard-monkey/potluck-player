@@ -68,6 +68,8 @@ SOURCES = {
 #   clip        three minutes in MP4 (H.264 and AAC), for the subtitle films
 #   languages   three minutes with sound in English, Spanish and French, full
 #               and forced subtitles, and six named chapters
+#   dovi-5      1600p Dolby Vision profile 5 (IPT, no HDR10 base), one minute
+#   dovi-8.1    1600p Dolby Vision profile 8.1 (HDR10 base), one minute
 # "beside" puts subtitle files next to the film (BESIDE_SUBTITLES), named for
 # the server, so a picture tells which server's file is showing.
 LIBRARY = {
@@ -96,6 +98,10 @@ LIBRARY = {
          "make": "clip", "source": "tos-720p", "subtitles": "encodings"},
         {"folder": "Potluck Awkward - Subtitle Names", "file": "Potluck Awkward - Subtitle Names.mp4",
          "make": "clip", "source": "tos-720p", "subtitles": "names"},
+        {"folder": "Potluck Awkward - Dolby Vision 5", "file": "Potluck Awkward - Dolby Vision 5.mkv",
+         "make": "dovi-5", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - Dolby Vision 8.1", "file": "Potluck Awkward - Dolby Vision 8.1.mkv",
+         "make": "dovi-8.1", "source": "tos-720p"},
     ],
     "b": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 360p.m4v",
@@ -295,6 +301,107 @@ HDR10_FILTER = ",".join([
 ])
 HDR10_X265 = ("log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:"
               "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=203,100")
+
+
+# Dolby Vision. Profile 8.1 is the HDR10 picture above with Dolby Vision
+# metadata (an RPU per frame, from dovi_tool) added. Profile 5 has no HDR10
+# base: its picture is IPT-PQ-c2, which only a player that reads the
+# metadata shows right (anything else shows it purple and green). It is
+# made here as libplacebo and Jellyfin's tonemapx read it back: BT.2020
+# linear light to LMS through the RPU's own crosstalk matrix, the PQ curve,
+# then the inverse of the RPU's YCC-to-LMS matrix, full range.
+DOVI_GENERATOR = {
+    "cm_version": "V40",
+    "level6": {"max_display_mastering_luminance": 1000, "min_display_mastering_luminance": 1,
+               "max_content_light_level": 1000, "max_frame_average_light_level": 400},
+}
+# libplacebo's fixed BT.2020 LMS-to-RGB matrix for Dolby Vision, and the
+# matrices dovi_tool writes into a profile 5 RPU (coefficients over 2^14
+# and 2^13, offsets 0, 1/2, 1/2).
+DOVI_LMS_TO_RGB = [[3.064396767855625, -2.165961226711146, 0.1015574148869036],
+                   [-0.65613130540261551, 1.7855694129834121, -0.12943951030147041],
+                   [0.017360633500538487, -0.047244531564539943, 1.0298894699757705]]
+DOVI_RGB_TO_LMS = [[17081 / 16384, -349 / 16384, -349 / 16384],
+                   [-349 / 16384, 17081 / 16384, -349 / 16384],
+                   [-349 / 16384, -349 / 16384, 17081 / 16384]]
+DOVI_YCC_TO_LMS = [[1, 799 / 8192, 1681 / 8192], [1, -933 / 8192, 1091 / 8192], [1, 267 / 8192, -5545 / 8192]]
+BT709_TO_BT2020 = [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.0880, 0.8956]]
+
+
+def matrix_product(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def matrix_inverse(m):
+    (a, b, c), (d, e, f), (g, h, i) = m
+    det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+    return [[(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det],
+            [(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det],
+            [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det]]
+
+
+def mixer(m, offsets=(0, 0, 0)):
+    """colorchannelmixer for a matrix, with offsets through the alpha
+    channel (always at its maximum)."""
+    names = "rgb"
+    parts = [f"{names[i]}{names[j]}={m[i][j]:.6f}" for i in range(3) for j in range(3)]
+    parts += [f"{names[i]}a={offsets[i]:.6f}" for i in range(3) if offsets[i]]
+    return "colorchannelmixer=" + ":".join(parts)
+
+
+def dovi5_filter(width):
+    to_lms = matrix_product(DOVI_RGB_TO_LMS, matrix_product(matrix_inverse(DOVI_LMS_TO_RGB), BT709_TO_BT2020))
+    to_ipt = matrix_inverse(DOVI_YCC_TO_LMS)
+    # colorchannelmixer takes coefficients from -2 to 2, and the Ct row is
+    # larger: it is made at a quarter (plus a quarter), then doubled twice.
+    ct = [value / 4 for value in to_ipt[1]]
+    first = [to_ipt[0], ct, to_ipt[2]]
+    return ",".join([
+        f"scale={width}:-2:flags=bicubic:in_color_matrix=bt709:in_range=tv",
+        "format=gbrap16le",
+        f"lutrgb=r={LINEAR}:g={LINEAR}:b={LINEAR}",
+        mixer(to_lms),
+        f"lutrgb=r={PQ}:g={PQ}:b={PQ}",
+        mixer(first, (0, 0.25, 0.5)),
+        mixer([[1, 0, 0], [0, 2, 0], [0, 0, 1]]),
+        mixer([[1, 0, 0], [0, 2, 0], [0, 0, 1]], (0, -0.5, 0)),
+        # I, Ct and Cp go into the Y, U and V planes as they are.
+        "mergeplanes=map0s=0:map0p=2:map1s=0:map1p=0:map2s=0:map2p=1:format=yuv444p16le",
+        "setparams=range=pc",
+        "scale=in_range=pc:out_range=pc",
+        "format=yuv420p10le",
+    ])
+
+
+def make_dolby_vision(film, folder, partial, ffmpeg):
+    """A minute of Tears of Steel in Dolby Vision, 2560 wide so that every
+    smaller size is a conversion."""
+    need("dovi_tool", "mkvmerge")
+    profile = film["make"].removeprefix("dovi-")
+    say(f"making {film['file']} (Dolby Vision profile {profile}; a few minutes)")
+    source = str(download(film["source"]))
+    base = folder / ".partial-base.hevc"
+    with_rpu = folder / ".partial-rpu.hevc"
+    rpu = folder / ".partial.rpu"
+    config = folder / ".partial-generator.json"
+    sound = folder / ".partial-sound.m4a"
+    if profile == "5":
+        picture = dovi5_filter(2560)
+        x265 = "log-level=error:range=full:repeat-headers=1"
+    else:
+        picture = HDR10_FILTER.replace("scale=3840:-2", "scale=2560:-2")
+        x265 = HDR10_X265
+    run(*ffmpeg, "-ss", "60", "-t", "60", "-i", source, "-an", "-vf", picture,
+        "-c:v", "libx265", "-preset", "fast", "-crf", "18", "-x265-params", x265, "-f", "hevc", str(base))
+    frames = int(run("ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0",
+                     "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(base), quiet=True).strip())
+    config.write_text(json.dumps({**DOVI_GENERATOR, "length": frames, "profile": profile}))
+    run("dovi_tool", "generate", "-j", str(config), "-o", str(rpu), quiet=True)
+    run("dovi_tool", "inject-rpu", "-i", str(base), "--rpu-in", str(rpu), "-o", str(with_rpu), quiet=True)
+    run(*ffmpeg, "-ss", "60", "-t", "60", "-i", source, "-vn", "-c:a", "aac", "-b:a", "192k", str(sound))
+    run("mkvmerge", "-q", "-o", str(partial), "--default-duration", "0:24p", str(with_rpu), str(sound))
+    for path in (base, with_rpu, rpu, config, sound):
+        path.unlink()
 
 
 # The languages film: every caption names its track and shows its own time,
@@ -574,6 +681,8 @@ def make_film(server, film):
         for srt in extras:
             srt.unlink()
         chapters.unlink()
+    elif film["make"].startswith("dovi-"):
+        make_dolby_vision(film, folder, partial, ffmpeg)
     elif film["make"] == "large":
         say(f"making {film['file']} (two hours, about 4 GB)")
         run(*ffmpeg, "-stream_loop", "9", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
