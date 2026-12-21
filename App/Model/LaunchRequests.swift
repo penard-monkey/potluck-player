@@ -590,12 +590,10 @@ extension AppModel {
             if let playlist = playlists.playlists.first(where: { $0.name.localizedCaseInsensitiveContains(wanted) }) {
                 if !opened {
                     #if !os(tvOS)
-                    if hasPlaylistsTab, tab != .playlists {
-                        tab = .playlists
-                        // The tab's navigation must be on screen to take a page.
-                        try? await Task.sleep(for: .milliseconds(500))
-                    }
+                    if hasPlaylistsTab { tab = .playlists }
                     #endif
+                    // The tab's navigation must be on screen to take a page.
+                    try? await Task.sleep(for: .milliseconds(800))
                     path = [.playlist(playlist.id)]
                     opened = true
                 }

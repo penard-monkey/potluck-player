@@ -132,7 +132,6 @@ struct ShowDetailScreen: View {
                 }
                 FavouriteButton(isFavourite: app.isFavourite(show)) { app.setFavourite($0, for: show) }
                 AddToPlaylistMenu(ids: show.playlistItemIDs)
-                    .fixedSize()
                 EpisodeDownloadMenu(
                     show: entry, episodes: entry.seasons.flatMap(\.episodes),
                     choices: [

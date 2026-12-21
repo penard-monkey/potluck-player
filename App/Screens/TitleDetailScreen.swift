@@ -115,7 +115,6 @@ struct TitleDetailScreen: View {
                 }
                 FavouriteButton(isFavourite: app.isFavourite(movie)) { app.setFavourite($0, for: movie) }
                 AddToPlaylistMenu(ids: movie.playlistItemIDs)
-                    .fixedSize()
                     #if DEBUG
                     .popover(isPresented: $showsPlaylistMenu) {
                         List { AddToPlaylistItems(ids: movie.playlistItemIDs) }
