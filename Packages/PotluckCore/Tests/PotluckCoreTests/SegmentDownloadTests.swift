@@ -609,11 +609,13 @@ final class HLSStub: @unchecked Sendable {
         #expect(await first.store.all.map(\.state) == [.paused, .paused])
         await first.runnerWake()
         #expect(await first.store.all.map(\.state) == [.paused, .paused])
-        let asked = hls.requests
         // The segments on disk stay.
         let parts = first.store.partsFolder(of: converting.id)
         #expect((0 ..< 4).allSatisfy { FileManager.default.fileExists(atPath: SegmentJob.file(of: $0, in: parts).path) })
         await first.shutDown()
+        // Counted once the first is gone: a segment already on its way when
+        // everything was paused can reach the server a moment later.
+        let asked = hls.requests
 
         // Another launch, and the background session waking the app: still
         // nothing starts.
