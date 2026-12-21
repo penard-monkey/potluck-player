@@ -55,6 +55,8 @@ import UIKit
 ///   of it. For a simulator, whose form a terminal cannot type into.
 /// - `POTLUCK_IMPORT=1`: import watch history again from every remote.
 /// - `POTLUCK_OPEN`: open the first title whose name contains this.
+///   With `POTLUCK_FROM_COLLECTION=<part of its name>`, the page is opened
+///   from that collection's page, so the film plays on through it.
 /// - `POTLUCK_AUTOPLAY=1`: with `POTLUCK_OPEN`, play it once it is playable.
 ///   `POTLUCK_START` gives the second to start from, in place of the saved
 ///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
@@ -386,7 +388,15 @@ extension AppModel {
         for _ in 0 ..< 120 {
             if let entry = entries.first(where: { $0.movie.title.localizedCaseInsensitiveContains(wanted) }) {
                 if !opened {
-                    path = [.title(entry.id)]
+                    let collection = environment["POTLUCK_FROM_COLLECTION"].flatMap { name in
+                        browse.collections.first { $0.displayName.localizedCaseInsensitiveContains(name) }
+                    }
+                    if environment["POTLUCK_FROM_COLLECTION"] != nil, collection == nil {
+                        // The collections are worked out after the films are listed.
+                        try? await Task.sleep(for: .milliseconds(250))
+                        continue
+                    }
+                    path = (collection.map { [Route.collection($0.id)] } ?? []) + [.title(entry.id)]
                     opened = true
                 }
                 if !autoplay { return }
