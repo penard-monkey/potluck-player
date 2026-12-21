@@ -108,14 +108,11 @@ public struct SourceStream: Decodable, Sendable, Equatable {
     /// Subtitles as text (SubRip, ASS, WebVTT...), which the server can
     /// hand over as a file of their own. Pictures (PGS, DVD) it cannot.
     public let isTextSubtitle: Bool
-    /// How many channels a sound stream has, when the server says.
-    public let channels: Int?
 
     public init(
         index: Int, kind: Kind, language: String?, displayTitle: String?, title: String? = nil, isForced: Bool, isDefault: Bool,
-        codec: String? = nil, isExternal: Bool = false, isTextSubtitle: Bool? = nil, channels: Int? = nil
+        codec: String? = nil, isExternal: Bool = false, isTextSubtitle: Bool? = nil
     ) {
-        self.channels = channels
         self.index = index
         self.kind = kind
         self.language = language
@@ -129,7 +126,7 @@ public struct SourceStream: Decodable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case Index, `Type`, Language, DisplayTitle, Title, IsForced, IsDefault, Codec, IsExternal, IsTextSubtitleStream, Channels
+        case Index, `Type`, Language, DisplayTitle, Title, IsForced, IsDefault, Codec, IsExternal, IsTextSubtitleStream
     }
 
     /// Subtitle formats made of pictures, which can only be shown from the
@@ -163,19 +160,5 @@ public struct SourceStream: Decodable, Sendable, Equatable {
         isExternal = try values.decodeIfPresent(Bool.self, forKey: .IsExternal) ?? false
         let saysText = try values.decodeIfPresent(Bool.self, forKey: .IsTextSubtitleStream)
         isTextSubtitle = kind == .subtitle && (saysText ?? Self.isText(codec: codec))
-        channels = try values.decodeIfPresent(Int.self, forKey: .Channels)
-    }
-
-    /// The sound track the server's sound-only stream (`/Audio`) carries:
-    /// it names none to its converter, which takes its own, as ffmpeg
-    /// does: the one marked default, then the most channels, then the
-    /// first. Nil when there is no sound.
-    public static func serversOwnSound(in streams: [SourceStream]) -> SourceStream? {
-        let sound = streams.filter { $0.kind == .audio && !$0.isExternal }
-        return sound.max { a, b in
-            if a.isDefault != b.isDefault { return !a.isDefault }
-            if (a.channels ?? 0) != (b.channels ?? 0) { return (a.channels ?? 0) < (b.channels ?? 0) }
-            return a.index > b.index
-        }
     }
 }

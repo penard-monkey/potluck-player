@@ -14,9 +14,8 @@ import Foundation
 /// fragmented MP4 segments of six seconds, within the level's bitrate and
 /// picture size.
 ///
-/// `audioOnly` is the sound alone, AAC in the same segments: no picture at
-/// all when the server's own choice of sound track is the one wanted,
-/// else a tiny picture the player keeps out of sight (see
+/// `audioOnly` is the sound alone: stereo AAC in the same stream, with a
+/// picture of 160 by 90 that the player never shows (see
 /// `RemoteConnection.hlsStreamURL`).
 public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
     case original
@@ -103,14 +102,13 @@ public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
         public let maxHeight: Int
         public let audioBitrate: Int
         public let audioChannels: Int
-        /// The sound alone: what the picture limits give is only the
-        /// tiny picture a stream carries when the server cannot leave it
-        /// out (another sound track than its own choice).
+        /// The sound alone: the picture limits only make the picture the
+        /// stream must carry as small as it gets.
         public var isAudioOnly = false
 
-        /// Audio only: stereo AAC at 160 kbps, and when a picture cannot
-        /// be left out, 160 by 90 at 40 kbps (measured on the dev
-        /// servers: about a fifth more bytes than the sound alone).
+        /// Audio only: stereo AAC at 160 kbps, with a picture of 160 by
+        /// 90 at 40 kbps at most (on the dev servers about 17 kbps: some
+        /// 187 kbps in all, against 1.5 Mbps for 480p).
         public static let audioOnly = Conversion(
             bitrate: 200_000, maxWidth: 160, maxHeight: 90, audioBitrate: 160_000, audioChannels: 2, isAudioOnly: true
         )

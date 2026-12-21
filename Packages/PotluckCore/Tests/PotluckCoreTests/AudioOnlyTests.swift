@@ -26,10 +26,6 @@ import Testing
         return try await sources.connection(for: Fixtures.a)
     }
 
-    private func sound(_ index: Int, default isDefault: Bool = false, channels: Int? = 2, language: String? = nil) -> SourceStream {
-        SourceStream(index: index, kind: .audio, language: language, displayTitle: nil, isForced: false, isDefault: isDefault, channels: channels)
-    }
-
     // MARK: The level
 
     @Test func audioOnlyIsTheLastLevelAndNeverTheOriginal() throws {
@@ -58,80 +54,30 @@ import Testing
 
     // MARK: The address
 
-    @Test func theSoundAloneIsAskedForWhenNoTrackIsChosen() async throws {
+    @Test func theSoundComesWithTheSmallestPictureAndTheTrackAskedFor() async throws {
         let connection = try await connection("audio-request")
         let conversion = try #require(StreamLevel.audioOnly.conversion)
         let url = try #require(connection.hlsStreamURL(
-            itemID: "item", mediaSourceID: "source", conversion: conversion, playSessionID: "play-1", subtitleStreamIndex: 4
+            itemID: "item", mediaSourceID: "source", conversion: conversion, playSessionID: "play-1",
+            audioStreamIndex: 2, subtitleStreamIndex: 4
         ))
-        // The media playlist: the master fails for a video item.
-        #expect(url.path() == "/Audio/item/main.m3u8")
+        #expect(url.path() == "/Videos/item/master.m3u8")
         let query = query(url)
         #expect(query["MediaSourceId"] == "source")
         #expect(query["PlaySessionId"] == "play-1")
-        #expect(query["DeviceId"] == "device-1")
         #expect(query["AudioCodec"] == "aac")
         #expect(query["AudioBitrate"] == "160000")
-        #expect(query["AudioChannels"] == "2")
-        #expect(query["SegmentContainer"] == "mp4")
-        #expect(query["SegmentLength"] == "6")
-        #expect(query["VideoCodec"] == nil)
-        #expect(query["MaxWidth"] == nil)
-        // Nothing to draw subtitles into.
-        #expect(query["SubtitleStreamIndex"] == nil)
-        #expect(query["ApiKey"] == "secret-token")
-    }
-
-    @Test func theServersOwnTrackIsTheDefaultThenTheMostChannelsThenTheFirst() {
-        #expect(SourceStream.serversOwnSound(in: [sound(1), sound(2, default: true), sound(3)])?.index == 2)
-        #expect(SourceStream.serversOwnSound(in: [sound(1, channels: 2), sound(2, channels: 6)])?.index == 2)
-        #expect(SourceStream.serversOwnSound(in: [sound(1, default: true, channels: 2), sound(2, channels: 6)])?.index == 1)
-        #expect(SourceStream.serversOwnSound(in: [sound(3), sound(1), sound(2)])?.index == 1)
-        let subtitle = SourceStream(index: 0, kind: .subtitle, language: nil, displayTitle: nil, isForced: false, isDefault: true)
-        #expect(SourceStream.serversOwnSound(in: [subtitle]) == nil)
-    }
-
-    @Test func theServersOwnTrackComesAloneAndAnotherComesWithATinyPicture() async throws {
-        let connection = try await connection("audio-track")
-        let conversion = try #require(StreamLevel.audioOnly.conversion)
-        let streams = [sound(1, default: true, language: "eng"), sound(2, language: "spa")]
-
-        let own = try #require(connection.hlsStreamURL(
-            itemID: "item", mediaSourceID: "source", conversion: conversion, playSessionID: "p", audioStreamIndex: 1, streams: streams
-        ))
-        #expect(own.path() == "/Audio/item/main.m3u8")
-
-        // The sound-only stream names no track to the converter: Spanish
-        // comes in the video's stream, whose picture is as small as it gets.
-        let other = try #require(connection.hlsStreamURL(
-            itemID: "item", mediaSourceID: "source", conversion: conversion, playSessionID: "p", audioStreamIndex: 2,
-            subtitleStreamIndex: 4, streams: streams
-        ))
-        #expect(other.path() == "/Videos/item/master.m3u8")
-        let query = query(other)
+        #expect(query["TranscodingMaxAudioChannels"] == "2")
         #expect(query["AudioStreamIndex"] == "2")
         #expect(query["MaxWidth"] == "160")
         #expect(query["MaxHeight"] == "90")
         #expect(query["VideoBitrate"] == "40000")
-        #expect(query["AudioBitrate"] == "160000")
+        #expect(query["MaxStreamingBitrate"] == "200000")
+        #expect(query["AllowVideoStreamCopy"] == "false")
+        // No picture is shown, so nothing is drawn into it.
         #expect(query["SubtitleStreamIndex"] == nil)
-
-        // Not knowing the streams, a track asked for is kept.
-        let unknown = try #require(connection.hlsStreamURL(
-            itemID: "item", mediaSourceID: "source", conversion: conversion, playSessionID: "p", audioStreamIndex: 1
-        ))
-        #expect(unknown.path() == "/Videos/item/master.m3u8")
-    }
-
-    @Test func aMediaPlaylistIsReadAsItIs() async throws {
-        let hls = HLSStub("audio-playlist", count: 5)
-        let sources = StandInSources([Fixtures.a: hls.server])
-        let connection = try await sources.connection(for: Fixtures.a)
-        let conversion = try #require(StreamLevel.audioOnly.conversion)
-        let url = try #require(connection.hlsStreamURL(itemID: "item", mediaSourceID: nil, conversion: conversion, playSessionID: "p"))
-        let playlist = try await connection.hlsSegments(at: url)
-        #expect(playlist.segments.count == 5)
-        #expect(!hls.server.recorded.contains { $0.url.path().hasSuffix("master.m3u8") })
+        #expect(query["SubtitleMethod"] == nil)
+        #expect(query["ApiKey"] == "secret-token")
     }
 
     // MARK: Downloads
@@ -141,7 +87,7 @@ import Testing
         #expect(DownloadQuality(rawValue: "audio") == .audio)
         let small = VideoInfo(width: 640, height: 360)
         #expect(DownloadQuality.audio.resolved(for: small, sizeInBytes: 1000, runtime: 3600) == .audio)
-        // An hour: the sound's bitrate with room for the tiny picture,
+        // An hour: the most the sound and the tiny picture can take,
         // never more than the file.
         let copy = DownloadCopy(
             id: CopyID(remoteID: Fixtures.a, itemID: "item"), mediaSourceID: nil, video: VideoInfo(width: 1920, height: 1080),
@@ -199,9 +145,10 @@ import Testing
         #expect(finished.resolvedQuality == .audio)
         let file = try #require(await manager.store.file(for: [Self.film.historyID]))
         #expect(try Data(contentsOf: file) == hls.joined)
-        // The sound alone was asked for, at the download's segment length.
-        let playlist = try #require(hls.server.recorded.first { $0.url.path().hasSuffix("main.m3u8") })
-        #expect(playlist.url.path() == "/Audio/item-a/main.m3u8")
+        // Audio only was asked for, at the download's segment length.
+        let playlist = try #require(hls.server.recorded.first { $0.url.path().hasSuffix("master.m3u8") })
+        #expect(query(playlist.url)["MaxHeight"] == "90")
+        #expect(query(playlist.url)["AudioBitrate"] == "160000")
         #expect(query(playlist.url)["SegmentLength"] == "30")
         let log = lines.withLock { $0 }
         #expect(log.contains { $0.contains("audio only") && $0.contains("network") })

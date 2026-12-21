@@ -458,25 +458,16 @@ public final class RemoteConnection: Sendable {
     /// what `stopConverting` stops. It carries the token, so it must not
     /// be logged or shown.
     ///
-    /// Audio only (`conversion.isAudioOnly`) is the server's sound-only
-    /// stream, `/Audio/<id>/main.m3u8` (its master playlist fails for a
-    /// video), when no sound track is asked for or the one asked for is
-    /// the server's own choice there (`SourceStream.serversOwnSound` of
-    /// `streams`): that stream names no track to the converter. Any
-    /// other track comes in the video's stream, with the conversion's
-    /// tiny picture, since that is the only one that takes
-    /// `AudioStreamIndex`. Subtitles are never drawn into it.
+    /// Audio only (`conversion.isAudioOnly`) is the same stream with a
+    /// picture of 160 by 90 the app never shows, and no subtitles drawn
+    /// into it. The server's own sound-only stream (`/Audio/<id>/main.m3u8`)
+    /// was tried and left: it takes no `AudioStreamIndex`, and once the
+    /// server starts converting again after a seek its segments' times
+    /// start from zero, which the engines took 17 seconds to get past.
     public func hlsStreamURL(
         itemID: String, mediaSourceID: String?, conversion: StreamLevel.Conversion, playSessionID: String,
-        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, segmentLength: Int = segmentLength,
-        streams: [SourceStream]? = nil
+        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, segmentLength: Int = segmentLength
     ) -> URL? {
-        if conversion.isAudioOnly {
-            let own = streams.flatMap { SourceStream.serversOwnSound(in: $0) }
-            if audioStreamIndex == nil || (own != nil && own?.index == audioStreamIndex) {
-                return soundOnlyStreamURL(itemID: itemID, mediaSourceID: mediaSourceID, conversion: conversion, playSessionID: playSessionID, segmentLength: segmentLength)
-            }
-        }
         var query: [(String, String?)] = [
             ("MediaSourceId", mediaSourceID ?? itemID),
             ("DeviceId", remote.deviceID),
@@ -504,29 +495,6 @@ public final class RemoteConnection: Sendable {
         return client.url(with: Request<Data>(path: "/Videos/\(itemID)/master.m3u8", query: query), queryAPIKey: true)
     }
 
-    /// The server's sound alone, as a media playlist of AAC in fragmented
-    /// MP4: the converter is given no picture and no track (`-vn`).
-    private func soundOnlyStreamURL(
-        itemID: String, mediaSourceID: String?, conversion: StreamLevel.Conversion, playSessionID: String, segmentLength: Int
-    ) -> URL? {
-        let query: [(String, String?)] = [
-            ("MediaSourceId", mediaSourceID ?? itemID),
-            ("DeviceId", remote.deviceID),
-            ("PlaySessionId", playSessionID),
-            ("AudioCodec", "aac"),
-            ("SegmentContainer", "mp4"),
-            ("SegmentLength", String(segmentLength)),
-            ("MinSegments", "1"),
-            ("MaxStreamingBitrate", String(conversion.audioBitrate)),
-            ("AudioBitrate", String(conversion.audioBitrate)),
-            ("AudioChannels", String(conversion.audioChannels)),
-            ("TranscodingMaxAudioChannels", String(conversion.audioChannels)),
-            ("AllowAudioStreamCopy", "false"),
-            ("BreakOnNonKeyFrames", "false"),
-        ]
-        return client.url(with: Request<Data>(path: "/Audio/\(itemID)/main.m3u8", query: query), queryAPIKey: true)
-    }
-
     /// Fetches a converted stream's playlist, or anything else at an
     /// address of this server's: the master playlist's address, or one a
     /// playlist gave. Refuses an address on another host, so the token
@@ -550,13 +518,9 @@ public final class RemoteConnection: Sendable {
     }
 
     /// A converted stream's segments: the master playlist at `url` is read,
-    /// then the one variant it lists. A media playlist at `url` (audio
-    /// only's) is read as it is.
+    /// then the one variant it lists.
     public func hlsSegments(at url: URL, timeout: Duration = defaultTimeout) async throws -> HLSMediaPlaylist {
         let master = try await fetch(url, timeout: timeout)
-        if let playlist = HLSMediaPlaylist(String(decoding: master, as: UTF8.self), relativeTo: url) {
-            return playlist
-        }
         guard let variant = HLSMediaPlaylist.variant(inMaster: String(decoding: master, as: UTF8.self), relativeTo: url) else {
             throw RemoteError.invalidResponse("no variant in the playlist")
         }
