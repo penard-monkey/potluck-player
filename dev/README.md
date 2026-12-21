@@ -35,6 +35,14 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 - **Big Buck Bunny is on both**, as two different files, so merging and
   choosing a copy can be tested.
+- **Subtitle files beside the video**: Big Buck Bunny on both servers and
+  Tears of Steel on server a each have a Spanish SubRip file
+  (`<film>.es.srt`) and a French ASS file (`<film>.fr.ass`, yellow, at the
+  top of the picture, so it shows that the styling survived) next to them,
+  which Jellyfin lists as external subtitle streams. Every caption names
+  its language, its format, its server and its time ("Español, archivo
+  SRT, servidor a 1:12"), for the first ten minutes. `up` writes any that
+  are missing and has the servers scan until they list them.
 - **Tears of Steel cannot be played by Apple's player**: it is an MKV with DTS
   audio, made with ffmpeg from Blender's file.
 - **Potluck Test Pattern has no TMDB or IMDb ID**. It is a generated one-minute
