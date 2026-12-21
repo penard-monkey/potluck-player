@@ -861,7 +861,11 @@ with Next and Previous and with the countdown at the end of each entry.
   `.title` is `.collection`, `AppModel.collectionSitting`). A film started
   anywhere else plays alone: no buttons, no countdown.
 - **Previous** (`PlaybackQueue.back`): more than five seconds in
-  (`previousRestartsAfter`), back to the start; else the entry before that
+  (`previousRestartsAfter`; `PlaybackModel.positionForPrevious`, which
+  until the person seeks is no more than the time since the picture
+  showed: a converted stream's position jumps about seven seconds as it
+  starts, and an entry resumed from its place has only just begun), back
+  to the start; else the entry before that
   can be played, stepping over what cannot and the other episodes of the
   file playing. Greyed at the first entry near its start.
 - **Next** goes on at once to the next entry that can be played, or says

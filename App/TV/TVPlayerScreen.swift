@@ -544,7 +544,7 @@ struct TVPlayerScreen: View {
             // say why they do nothing.
             choice(
                 "Previous",
-                detail: playback.position > PlaybackQueue.previousRestartsAfter
+                detail: playback.positionForPrevious > PlaybackQueue.previousRestartsAfter
                     ? "Back to the start"
                     : "The \(playback.sitting?.entryName ?? "title") before this",
                 isChosen: false, key: "list/previous"

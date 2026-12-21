@@ -205,6 +205,10 @@ final class PlaybackModel: Identifiable {
     #endif
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    /// When the picture first showed, and whether the person has moved in
+    /// the stream since: how far in this entry is, for Previous.
+    @ObservationIgnored private var pictureSince: ContinuousClock.Instant?
+    @ObservationIgnored private var seekedByHand = false
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     /// The tracks the person chose by hand during this sitting.
     @ObservationIgnored private var trackOverride: TrackOverride
@@ -491,6 +495,7 @@ final class PlaybackModel: Identifiable {
         if let duration { target = min(target, duration - .seconds(1)) }
         position = target
         lastMovement = .now
+        seekedByHand = true
         Log.playback("Seek to \(target.formattedAsTime)")
         nowPlayingChanged()
         Task { await player.seek(to: target) }
@@ -685,6 +690,7 @@ final class PlaybackModel: Identifiable {
             }
             if phase == .loading {
                 phase = .playing
+                if pictureSince == nil { pictureSince = .now }
                 Log.playback("Picture from \(logName) at \(newPosition.formattedAsTime)")
             }
             let isPaused = isPaused
@@ -1054,8 +1060,18 @@ final class PlaybackModel: Identifiable {
     /// to the one before.
     var canGoPrevious: Bool {
         guard offersNextAndPrevious, let sitting else { return false }
-        return position > PlaybackQueue.previousRestartsAfter
+        return positionForPrevious > PlaybackQueue.previousRestartsAfter
             || sitting.queue.hasEntry(before: sitting.index, playing: Set(historyIDs))
+    }
+
+    /// How far into this entry Previous counts it: its position, but no
+    /// more than the time since its picture showed until the person moves
+    /// in it. A converted stream's position jumps some seconds ahead as it
+    /// starts, and an entry carried on from its saved place has only just
+    /// begun for the person.
+    var positionForPrevious: Duration {
+        guard !seekedByHand, let pictureSince else { return position }
+        return min(position, ContinuousClock.now - pictureSince)
     }
 
     /// The sitting with its queue as the catalog has it now.
@@ -1085,7 +1101,7 @@ final class PlaybackModel: Identifiable {
     func skipToPrevious() {
         guard offersNextAndPrevious, let sitting = currentSitting else { return }
         switch sitting.queue.back(
-            from: sitting.index, at: position, playing: Set(historyIDs), current: app.playlistCatalog.current
+            from: sitting.index, at: positionForPrevious, playing: Set(historyIDs), current: app.playlistCatalog.current
         ) {
         case .restart:
             Log.playback("Previous: back to the start")
