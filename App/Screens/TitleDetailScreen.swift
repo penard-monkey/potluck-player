@@ -98,9 +98,13 @@ struct TitleDetailScreen: View {
             } else {
                 // Side by side when they fit; one above the other on a
                 // narrow screen, where "Resume from 1:21" would wrap.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { playButtons(entry, resume: resume) }
-                    VStack(alignment: .leading, spacing: 12) { playButtons(entry, resume: resume) }
+                VStack(alignment: .leading, spacing: 6) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { playButtons(entry, resume: resume) }
+                        VStack(alignment: .leading, spacing: 12) { playButtons(entry, resume: resume) }
+                    }
+                    .playAtMenuForPictures(file: PlayableFile(entry)) { app.play(entry) }
+                    SessionQualityNote()
                 }
             }
 
@@ -167,6 +171,8 @@ struct TitleDetailScreen: View {
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
         .keyboardShortcut(.defaultAction)
+        // Held, the sizes to play at until the app quits.
+        .contextMenu { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
 
         if resume > 0 {
             Button("From the Beginning") { app.play(entry, fromBeginning: true) }

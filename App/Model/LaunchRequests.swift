@@ -104,12 +104,15 @@ import UIKit
 ///   episodes of it watched first, for pictures of a show partly watched.
 /// - `POTLUCK_QUALITY=3mbps`: play at this quality (`original`, `20mbps`,
 ///   `10mbps`, `6mbps`, `3mbps`, `1.5mbps`, `720kbps`, `audio`) whatever the network,
-///   as if chosen in the player's Quality menu. The setting for each kind
+///   as if chosen from a Play button or the player's Quality menu: every
+///   playback until the app quits (`AppModel.sessionQuality`). The setting for each kind
 ///   of network can be given as launch arguments: `-qualityAtHome 3mbps
 ///   -qualityAway 720kbps`.
 /// - `POTLUCK_QUALITY_AT=15:original`: 15 seconds after playback starts,
-///   change the quality as the menu would. Several are joined by `,`
-///   (`15:3mbps,30:audio`).
+///   change the quality as the menu would (`automatic` too). Several are
+///   joined by `,` (`15:3mbps,30:audio`).
+/// - `POTLUCK_PLAY_MENU=1`: a film's page shows its Play button's "Play
+///   At" choices in a popover, for pictures.
 /// - `POTLUCK_QUALITY_MENU=1`: once a stream plays, show the Quality
 ///   choices (on the TV, the panel's Quality tab), for pictures.
 /// - `POTLUCK_RATE=1.5`: once playback starts, play at this speed.
@@ -199,6 +202,10 @@ extension AppModel {
     /// iPad and iPhone (a SwiftUI menu cannot be opened from code, so it is
     /// the same choices in a popover), and the panel's Quality tab on the TV.
     static let opensQualityMenu = ProcessInfo.processInfo.environment["POTLUCK_QUALITY_MENU"] == "1"
+
+    /// `POTLUCK_PLAY_MENU=1`: a film's page shows the Play button's "Play
+    /// At" choices in a popover, for pictures (`playAtMenuForPictures`).
+    static let opensPlayMenu = ProcessInfo.processInfo.environment["POTLUCK_PLAY_MENU"] == "1"
 
     /// `POTLUCK_DOWNLOAD_MENU=season|show|film`: a show's or film's page shows that
     /// download menu's items in a popover, for pictures.
@@ -698,11 +705,11 @@ extension AppModel {
         await applyPlayerRequests(environment)
         for change in (environment["POTLUCK_QUALITY_AT"] ?? "").split(separator: ",") {
             let parts = change.split(separator: ":", maxSplits: 1)
-            if parts.count == 2, let seconds = Double(parts[0]), let level = StreamLevel(name: String(parts[1])) {
+            if parts.count == 2, let seconds = Double(parts[0]), let choice = QualityChoice(name: String(parts[1])) {
                 Task {
                     try? await Task.sleep(for: .seconds(seconds))
-                    Log.playback("POTLUCK_QUALITY_AT: changing to \(level.logName)")
-                    playback?.setQuality(level)
+                    Log.playback("POTLUCK_QUALITY_AT: changing to \(choice.level?.logName ?? "automatic")")
+                    playback?.setQuality(choice)
                 }
             } else {
                 Log.playback("POTLUCK_QUALITY_AT: cannot read it (want seconds:level, as 15:original or 15:3mbps,30:audio)")

@@ -147,6 +147,7 @@ struct TVFilmLink: View {
         }
         .buttonStyle(.card)
         .contextMenu {
+            PlayAtPosterMenu(item: .movie(entry))
             FavouriteMenuItem(movie: entry.movie)
             AddToPlaylistMenu(ids: entry.movie.playlistItemIDs)
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
@@ -169,6 +170,7 @@ struct TVShowLink: View {
         }
         .buttonStyle(.card)
         .contextMenu {
+            PlayAtPosterMenu(item: .show(entry))
             FavouriteMenuItem(show: entry.show)
             AddToPlaylistMenu(ids: entry.show.playlistItemIDs)
             Button(isWatched ? "Mark Show as Unwatched" : "Mark Show as Watched") {
@@ -361,9 +363,17 @@ struct TVContinueWatchingRow: View {
                         .contextMenu {
                             switch item {
                             case let .film(entry, _):
+                                if entry.isPlayable {
+                                    Menu("Play At") { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
+                                }
                                 Button("Go to Film") { app.path = [.title(entry.id)] }
                                 FavouriteMenuItem(movie: entry.movie)
-                            case let .episode(_, show):
+                            case let .episode(next, show):
+                                if next.episode.isPlayable {
+                                    Menu("Play At") {
+                                        PlayAtItems(file: PlayableFile(next.episode)) { app.play(next.episode, of: show) }
+                                    }
+                                }
                                 Button("Go to Show") { app.path = [.show(show.id)] }
                                 FavouriteMenuItem(show: show.show)
                             }

@@ -482,16 +482,25 @@ struct PlayerScreen: View {
     @ViewBuilder
     private var qualityItems: some View {
         Section {
+            checked(
+                playback.automaticQuality.map { "Automatic (\($0.label))" } ?? "Automatic", app.sessionQuality == .automatic
+            ) {
+                playback.setQuality(.automatic)
+                revealControls()
+            }
             ForEach(StreamLevel.allCases) { level in
-                checked(level.title, playback.quality == level) {
-                    playback.setQuality(level)
+                checked(level.title, app.sessionQuality == .level(level)) {
+                    playback.setQuality(.level(level))
                     revealControls()
                 }
             }
         } header: {
             Text("Quality")
         } footer: {
-            Text(playback.qualityNote ?? "For the rest of this sitting. Original is the file as it is; the others are made smaller by the server.")
+            Text(
+                playback.qualityNote
+                    ?? "For everything you play until you quit the app. Original is the file as it is; the others are made smaller by the server. Automatic follows the setting for the network."
+            )
         }
     }
 

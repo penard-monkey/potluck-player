@@ -179,6 +179,10 @@ final class AppModel {
     #endif
     /// What is playing, if anything. The player covers the whole window.
     private(set) var playback: PlaybackModel?
+    /// The quality chosen from a Play button or the player's Quality menu,
+    /// for every playback until the app quits; in memory only
+    /// (`SessionQuality.swift`).
+    private(set) var sessionQuality: QualityChoice = AppModel.sessionQualityAtLaunch
 
     /// Each server's settings for converting video, read once a launch
     /// for the first HDR title asked about (`ConvertedColours.swift`).
@@ -606,6 +610,14 @@ final class AppModel {
             }
         }
         #endif
+    }
+
+    /// Sets the quality for every playback until the app quits; automatic
+    /// goes back to the setting for the network (`SessionQuality.swift`).
+    func chooseQuality(_ choice: QualityChoice) {
+        guard choice != sessionQuality else { return }
+        sessionQuality = choice
+        Log.playback("Quality chosen for the session: \(choice.level?.logName ?? "automatic")")
     }
 
     func closePlayback() {

@@ -296,6 +296,7 @@ struct ItemLink: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            PlayAtPosterMenu(item: item)
             switch item {
             case let .movie(entry):
                 FavouriteMenuItem(movie: entry.movie)
@@ -497,11 +498,19 @@ struct ContinueWatchingRow: View {
                 .contextMenu {
                     switch item {
                     case let .film(entry, _):
+                        if entry.isPlayable {
+                            Menu("Play At") { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
+                        }
                         Button("Go to Film") { app.path = [.title(entry.id)] }
                         FavouriteMenuItem(movie: entry.movie)
                         AddToPlaylistMenu(ids: entry.movie.playlistItemIDs)
                         DownloadMenuItems(target: .film(entry))
                     case let .episode(next, show):
+                        if next.episode.isPlayable {
+                            Menu("Play At") {
+                                PlayAtItems(file: PlayableFile(next.episode)) { app.play(next.episode, of: show) }
+                            }
+                        }
                         Button("Go to Show") { app.path = [.show(show.id)] }
                         FavouriteMenuItem(show: show.show)
                         AddToPlaylistMenu(ids: show.show.playlistItemIDs)

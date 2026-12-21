@@ -1,0 +1,138 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import Remotes
+import SwiftUI
+
+/// The sizes a Play button offers when held (right-clicked on the Mac,
+/// Select held on the TV): each plays at that size and keeps it for every
+/// playback until the app quits (`AppModel.chooseQuality`); Automatic
+/// goes back to the setting for the network. Built by every platform.
+struct PlayAtItems: View {
+    @Environment(AppModel.self) private var app
+    /// The file Play would start, to mark the sizes it is lighter than;
+    /// nil for several (a playlist).
+    let file: PlayableFile?
+    let play: () -> Void
+
+    var body: some View {
+        Section {
+            item(.automatic)
+            ForEach(StreamLevel.allCases) { level in
+                item(.level(level))
+            }
+        } header: {
+            Text("Play At")
+        }
+    }
+
+    private func item(_ choice: QualityChoice) -> some View {
+        Button {
+            app.chooseQuality(choice)
+            play()
+        } label: {
+            // A title, a line under it, and a check for the one chosen: a
+            // menu takes the image as the item's icon.
+            let isChosen = app.sessionQuality == choice
+            Text(title(choice))
+            if let detail = detail(choice, isChosen: isChosen) {
+                Text(detail)
+            }
+            if isChosen {
+                Image(systemName: "checkmark")
+            }
+        }
+    }
+
+    private func title(_ choice: QualityChoice) -> String {
+        guard let level = choice.level else { return "Automatic" }
+        return level.title
+    }
+
+    /// Under a size: whether it lasts, what Automatic is now, and whether
+    /// the file is lighter than it.
+    private func detail(_ choice: QualityChoice, isChosen: Bool) -> String? {
+        guard let level = choice.level else {
+            guard let file else { return "The setting for the network" }
+            return "\(app.qualitySetting(on: file.remoteID).label) on this network"
+        }
+        var parts: [String] = []
+        if isChosen { parts.append("Until you quit") }
+        if let file, level.playsAsItIs(width: file.width, height: file.height, bitrate: file.bitrate) {
+            parts.append("The file is lighter: plays as it is")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// "Play At" in a poster's menu (Favourites, grids, rows): a film plays
+/// itself, a show its next episode, when it can be played now.
+struct PlayAtPosterMenu: View {
+    @Environment(AppModel.self) private var app
+    let item: CatalogItem
+
+    var body: some View {
+        switch item {
+        case let .movie(entry):
+            if entry.isPlayable {
+                Menu("Play At") { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
+            }
+        case let .show(show):
+            if let next = app.nextEpisode(in: show), next.episode.isPlayable {
+                Menu("Play At") { PlayAtItems(file: PlayableFile(next.episode)) { app.play(next.episode, of: show) } }
+            }
+        }
+    }
+}
+
+/// Beside a Play button while a size is chosen for the session: what it
+/// is, and that holding Play changes it.
+struct SessionQualityNote: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let level = app.sessionQuality.level {
+            Label("\(level.label) until you quit", systemImage: "dial.medium")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("Hold Play for another size, or Automatic")
+        }
+    }
+}
+
+extension View {
+    /// `POTLUCK_PLAY_MENU=1`: shows a Play button's "Play At" choices in a
+    /// popover, for pictures, since a menu cannot be opened from code. The
+    /// TV's is pictured by holding Select (`scripts/tv-remote`).
+    func playAtMenuForPictures(file: PlayableFile?, play: @escaping () -> Void) -> some View {
+        #if DEBUG && !os(tvOS)
+        modifier(PlayAtMenuForPictures(file: file, play: play))
+        #else
+        self
+        #endif
+    }
+}
+
+#if DEBUG && !os(tvOS)
+private struct PlayAtMenuForPictures: ViewModifier {
+    let file: PlayableFile?
+    let play: () -> Void
+    @State private var isShown = false
+
+    func body(content: Content) -> some View {
+        content
+            .popover(isPresented: $isShown) {
+                List { PlayAtItems(file: file, play: play) }
+                    .frame(minWidth: 320, minHeight: 480)
+            }
+            .task {
+                guard AppModel.opensPlayMenu else { return }
+                try? await Task.sleep(for: .seconds(1))
+                isShown = true
+            }
+    }
+}
+#endif

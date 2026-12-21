@@ -180,6 +180,12 @@ struct ShowDetailScreen: View {
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             .disabled(!episode.isPlayable)
+            // Held, the sizes to play at until the app quits.
+            .contextMenu {
+                if episode.isPlayable {
+                    PlayAtItems(file: PlayableFile(episode)) { app.play(episode, of: entry) }
+                }
+            }
 
             if let reason = episode.unavailableReason(serverName: app.serverName) {
                 Label("\(name) cannot be played now: \(reason)", systemImage: "wifi.slash")
@@ -189,6 +195,7 @@ struct ShowDetailScreen: View {
                 Text(episode.episode.title)
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                SessionQualityNote()
             }
         }
     }
@@ -461,6 +468,9 @@ private struct EpisodeRow: View {
         .contextMenu {
             if reason == nil {
                 Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
+                Menu("Play At") {
+                    PlayAtItems(file: PlayableFile(episode)) { app.play(episode, of: show) }
+                }
             }
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
                 app.setPlayed(!isPlayed, for: [episode])

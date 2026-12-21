@@ -187,6 +187,8 @@ struct PlaylistScreen: View {
                         .frame(minWidth: 90)
                 }
                 .buttonStyle(.borderedProminent)
+                // Held, the sizes to play at until the app quits.
+                .contextMenu { PlayAtItems(file: nil) { app.playPlaylist(id) } }
                 Button {
                     app.playPlaylist(id, shuffled: true)
                 } label: {
@@ -194,9 +196,11 @@ struct PlaylistScreen: View {
                         .frame(minWidth: 90)
                 }
                 .buttonStyle(.bordered)
+                .contextMenu { PlayAtItems(file: nil) { app.playPlaylist(id, shuffled: true) } }
             }
             .controlSize(.large)
             .disabled(!canPlay)
+            SessionQualityNote()
             if !rows.isEmpty, !canPlay {
                 Label("Nothing in this playlist can be played now: no server holding it is online.", systemImage: "wifi.slash")
                     .font(.callout)

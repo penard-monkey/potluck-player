@@ -87,6 +87,20 @@ final class Touch: XCTestCase {
                 guard button.waitForExistence(timeout: 5) else { return XCTFail("No button \"\(value)\"") }
                 button.tap()
                 Thread.sleep(forTimeInterval: 0.6)
+            case "press":
+                // press=Play holds the first button whose name starts so
+                // ("Play", "Resume from 11:05"), as a long press does: its
+                // context menu opens.
+                let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", String(value))).firstMatch
+                guard button.waitForExistence(timeout: 5) else { return XCTFail("No button \"\(value)\"") }
+                button.press(forDuration: 1.2)
+                Thread.sleep(forTimeInterval: 1)
+            case "relaunch":
+                // The app quits for good and starts again, with the same
+                // launch requests.
+                app.terminate()
+                app.launch()
+                Thread.sleep(forTimeInterval: 1)
             case "home":
                 // The home gesture: the app goes to the background.
                 XCUIDevice.shared.press(.home)

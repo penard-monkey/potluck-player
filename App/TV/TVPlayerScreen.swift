@@ -500,12 +500,20 @@ struct TVPlayerScreen: View {
                     .id(track.id)
             }
         case .quality:
+            choice(
+                "Automatic", detail: playback.automaticQuality.map { "\($0.label) on this network" } ?? "The setting",
+                isChosen: app.sessionQuality == .automatic, key: "quality/automatic"
+            ) {
+                playback.setQuality(.automatic)
+                closePanel()
+            }
+            .id("automatic")
             ForEach(StreamLevel.allCases) { level in
                 choice(
-                    level.label, detail: qualityDetail(level), isChosen: playback.quality == level,
+                    level.label, detail: qualityDetail(level), isChosen: app.sessionQuality == .level(level),
                     key: "quality/\(level.rawValue)"
                 ) {
-                    playback.setQuality(level)
+                    playback.setQuality(.level(level))
                     closePanel()
                 }
                 .id(level.rawValue)
@@ -574,7 +582,7 @@ struct TVPlayerScreen: View {
         case .chapters: playback.currentChapter.map { "chapters/\($0)" }
         case .sound: playback.audioTracks.first(where: \.isSelected).map { "sound/\($0.id)" }
         case .subtitles: "subtitles/" + (playback.subtitleTracks.first(where: \.isSelected).map { "\($0.id)" } ?? "off")
-        case .quality: playback.quality.map { "quality/\($0.rawValue)" }
+        case .quality: "quality/" + (app.sessionQuality.level?.rawValue ?? "automatic")
         case .speed: "speed/\(playback.rate)"
         case .sleep:
             switch playback.sleepTimer {
@@ -592,7 +600,7 @@ struct TVPlayerScreen: View {
         case .chapters: if let current = playback.currentChapter { reader.scrollTo(current, anchor: .leading) }
         case .sound: if let id = playback.audioTracks.first(where: \.isSelected)?.id { reader.scrollTo(id, anchor: .leading) }
         case .subtitles: reader.scrollTo(playback.subtitleTracks.first(where: \.isSelected)?.id ?? -1, anchor: .leading)
-        case .quality: if let quality = playback.quality { reader.scrollTo(quality.rawValue, anchor: .leading) }
+        case .quality: reader.scrollTo(app.sessionQuality.level?.rawValue ?? "automatic", anchor: .leading)
         case .speed, .sleep, .playlist: break
         }
     }
