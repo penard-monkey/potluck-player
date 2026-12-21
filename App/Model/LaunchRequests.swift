@@ -15,6 +15,9 @@ import PlayerKit
 import Remotes
 import Search
 import WatchHistory
+#if os(iOS)
+import UIKit
+#endif
 
 /// Things a debug build does at launch when asked through its environment,
 /// so the app can be driven from a terminal for pictures and checks. With
@@ -105,6 +108,20 @@ import WatchHistory
 ///   `-preferredLanguages es,en -subtitleMode always`.
 /// - `POTLUCK_FAVOURITE='Big Buck;Sintel'`: make the first film or show whose
 ///   name contains each part a favourite, once it is listed.
+/// - `POTLUCK_PLAYLIST='Night;Big Buck;Elephants'`: the playlist named by
+///   the first part (made when there is none of that name), with the first
+///   film or show whose name contains each other part added, once listed.
+///   `<show>@s2` adds that season, `<show>@s2e3` that episode.
+/// - `POTLUCK_OPEN_PLAYLIST=Night`: open the first playlist whose name
+///   contains this. With `POTLUCK_AUTOPLAY=1` it plays once something in it
+///   can, shuffled with `POTLUCK_SHUFFLE=1` (`POTLUCK_SHUFFLE_SEED=42` for
+///   the same order each time). `POTLUCK_START` then applies to every
+///   entry of the sitting (`-20` is 20 seconds before each one's end, for
+///   the countdown into the next), and `POTLUCK_PLAYLIST_SKIP=15` presses
+///   Next 15 seconds after each entry starts.
+/// - `POTLUCK_PLAYLIST_MENU=1`: on a film's page, the Add to Playlist
+///   menu's items in a popover, for pictures, since a menu cannot be
+///   opened from code.
 /// - `POTLUCK_DOWNLOAD='Big Buck@720p'`: download the first film whose name
 ///   contains this, at the size after `@` (`480p`, `720p`, `1080p`,
 ///   `original`; 1080p when left out). When no film matches, the first
@@ -312,6 +329,13 @@ extension AppModel {
             #endif
         }
         if let wanted = environment["POTLUCK_BROWSE"] { await openBrowsePage(wanted) }
+        if let list = environment["POTLUCK_PLAYLIST"] {
+            await makePlaylistAtLaunch(list.split(separator: ";").map(String.init))
+        }
+        if let wanted = environment["POTLUCK_OPEN_PLAYLIST"] {
+            await openPlaylist(named: wanted, environment: environment)
+            return
+        }
         if let wanted = environment["POTLUCK_OPEN_SHOW"] {
             await openShow(named: wanted, environment: environment)
             return
@@ -489,6 +513,113 @@ extension AppModel {
         }
         if let route { path.append(route) } else { Log.app("POTLUCK_BROWSE: cannot open it") }
     }
+
+    /// `POTLUCK_START` and `POTLUCK_PLAYLIST_SKIP`, for every entry of a
+    /// playlist played: read once.
+    static let playlistStart: Double? = ProcessInfo.processInfo.environment["POTLUCK_OPEN_PLAYLIST"] == nil
+        ? nil : ProcessInfo.processInfo.environment["POTLUCK_START"].flatMap(Double.init)
+    static let playlistSkip: Double? = ProcessInfo.processInfo.environment["POTLUCK_PLAYLIST_SKIP"].flatMap(Double.init)
+    static let opensPlaylistMenu = ProcessInfo.processInfo.environment["POTLUCK_PLAYLIST_MENU"] != nil
+
+    /// Where a playlist's entry starts when `POTLUCK_START` asks: a negative
+    /// time counts from the end.
+    static func playlistStart(for entry: PlaylistEntry) -> TimeInterval? {
+        guard let start = playlistStart else { return nil }
+        guard start < 0 else { return start }
+        let length: TimeInterval? = switch entry {
+        case let .film(film): film.nearestCopy?.runtime ?? film.movie.runtime
+        case let .episode(episode, _): episode.nearestCopy?.runtime ?? episode.episode.runtime
+        }
+        return max(0, (length ?? 0) + start)
+    }
+
+    /// `POTLUCK_PLAYLIST`: makes the playlist, or finds it, and adds the
+    /// titles named once each is listed.
+    private func makePlaylistAtLaunch(_ parts: [String]) async {
+        guard let name = parts.first, !name.isEmpty else {
+            Log.app("POTLUCK_PLAYLIST: cannot read it (want <name>;<title>;<title>)")
+            return
+        }
+        let found = await playlistsStore.snapshot.playlists.first { $0.name == name }?.id
+        let id: PlaylistID
+        if let found { id = found } else { id = await playlistsStore.create(named: name) }
+        var left = Array(parts.dropFirst())
+        for _ in 0 ..< 120 where !left.isEmpty {
+            for part in left {
+                guard let ids = launchItemIDs(part) else { continue }
+                await playlistsStore.add(ids, to: id)
+                left.removeAll { $0 == part }
+            }
+            if !left.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+        }
+        if !left.isEmpty { Log.app("POTLUCK_PLAYLIST: \(left.count) with no film or show matching") }
+        // The snapshot reaches the screens through the store's updates.
+        try? await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// The names of the title a launch request part names, once listed.
+    private func launchItemIDs(_ part: String) -> [PlaylistItemID]? {
+        let pieces = part.split(separator: "@", maxSplits: 1).map(String.init)
+        guard let wanted = pieces.first else { return nil }
+        if pieces.count == 2 {
+            guard let show = showEntries.first(where: { $0.show.title.localizedCaseInsensitiveContains(wanted) })
+            else { return nil }
+            let which = pieces[1].lowercased()
+            if let number = EpisodeNumber(which), let episode = show.episode(number) {
+                return show.show.playlistItemIDs(episode: episode.episode)
+            }
+            if which.hasPrefix("s"), let season = Int(which.dropFirst()) {
+                return show.show.playlistItemIDs(season: season)
+            }
+            return nil
+        }
+        if let film = entries.first(where: { $0.movie.title.localizedCaseInsensitiveContains(wanted) }) {
+            return film.movie.playlistItemIDs
+        }
+        return showEntries.first { $0.show.title.localizedCaseInsensitiveContains(wanted) }?.show.playlistItemIDs
+    }
+
+    /// `POTLUCK_OPEN_PLAYLIST`: opens the playlist's page and, with
+    /// `POTLUCK_AUTOPLAY`, plays it once something in it can be played.
+    private func openPlaylist(named wanted: String, environment: [String: String]) async {
+        let autoplay = environment["POTLUCK_AUTOPLAY"] != nil
+        let shuffled = environment["POTLUCK_SHUFFLE"] == "1"
+        let seed = environment["POTLUCK_SHUFFLE_SEED"].flatMap(UInt64.init)
+        var opened = false
+        for _ in 0 ..< 120 {
+            if let playlist = playlists.playlists.first(where: { $0.name.localizedCaseInsensitiveContains(wanted) }) {
+                if !opened {
+                    #if !os(tvOS)
+                    if hasPlaylistsTab, tab != .playlists {
+                        tab = .playlists
+                        // The tab's navigation must be on screen to take a page.
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }
+                    #endif
+                    path = [.playlist(playlist.id)]
+                    opened = true
+                }
+                if !autoplay { return }
+                if canPlay(playlist.id) {
+                    playPlaylist(playlist.id, shuffled: shuffled, seed: seed)
+                    return
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        Log.app("POTLUCK_OPEN_PLAYLIST: no playlist matches, or nothing in it is playable")
+    }
+
+    #if !os(tvOS)
+    /// The sidebar has a Playlists tab; the iPhone's tab bar does not.
+    private var hasPlaylistsTab: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        true
+        #endif
+    }
+    #endif
 
     private func addFavourites(named names: [String]) async {
         var left = names

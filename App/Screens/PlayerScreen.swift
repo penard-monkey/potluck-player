@@ -216,21 +216,39 @@ struct PlayerScreen: View {
     @ViewBuilder
     private func endingCard(_ ending: PlaybackModel.Ending) -> some View {
         switch ending {
-        case let .next(episode, note, secondsLeft):
+        case let .next(next, note, secondsLeft):
             VStack(spacing: 12) {
-                Text("Up Next")
+                Text(playback.playlist == nil ? "Up Next" : "Up Next in the Playlist")
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
-                PosterImage(
-                    title: episode.episode.title, systemImage: "tv", aspectRatio: 16 / 9,
-                    sources: app.imageSources(for: episode)
-                )
-                .frame(width: 240)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                Text(episode.episode.label)
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
+                switch next {
+                case let .episode(episode, show):
+                    PosterImage(
+                        title: episode.episode.title, systemImage: "tv", aspectRatio: 16 / 9,
+                        sources: app.imageSources(for: episode)
+                    )
+                    .frame(width: 240)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    if playback.playlist != nil, show.id != playback.showID {
+                        Text(show.show.title)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(episode.episode.label)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                case let .film(film):
+                    PosterImage(
+                        title: film.movie.title, systemImage: "film", aspectRatio: 2 / 3,
+                        sources: app.posterSources(for: film)
+                    )
+                    .frame(width: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Text(film.movie.title)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                }
                 if let note {
                     Label(note, systemImage: "wifi.slash")
                         .font(.callout)
@@ -327,6 +345,11 @@ struct PlayerScreen: View {
                 .keyboardShortcut(.space, modifiers: [])
                 button("goforward.30", label: "Forward 30 seconds") { playback.skip(by: .seconds(30)) }
                     .keyboardShortcut(.rightArrow, modifiers: [])
+                if playback.offersSkipToNext {
+                    // The playlist's next entry.
+                    button("forward.end.fill", label: "Next") { playback.skipToNext() }
+                        .keyboardShortcut(.rightArrow, modifiers: .command)
+                }
             }
             .opacity(canControl ? 1 : 0)
             .disabled(!canControl)

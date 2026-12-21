@@ -131,6 +131,8 @@ struct ShowDetailScreen: View {
                     )
                 }
                 FavouriteButton(isFavourite: app.isFavourite(show)) { app.setFavourite($0, for: show) }
+                AddToPlaylistMenu(ids: show.playlistItemIDs)
+                    .fixedSize()
                 EpisodeDownloadMenu(
                     show: entry, episodes: entry.seasons.flatMap(\.episodes),
                     choices: [
@@ -265,6 +267,11 @@ struct ShowDetailScreen: View {
                             .popover(isPresented: picturing("season")) {
                                 menuItems(entry, episodes: list, choices: [choice])
                             }
+                    }
+                    if season != Self.unnumbered {
+                        AddToPlaylistMenu(ids: entry.show.playlistItemIDs(season: season))
+                            .fixedSize()
+                            .font(.callout)
                     }
                     Button(allWatched ? "Mark Season as Unwatched" : "Mark Season as Watched") {
                         app.setPlayed(!allWatched, for: list)
@@ -459,6 +466,7 @@ private struct EpisodeRow: View {
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
                 app.setPlayed(!isPlayed, for: [episode])
             }
+            AddToPlaylistMenu(ids: show.show.playlistItemIDs(episode: episode.episode))
             DownloadMenuItems(target: .episode(episode, of: show))
         }
     }

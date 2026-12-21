@@ -1,0 +1,310 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import Merging
+import SwiftUI
+import WatchHistory
+
+/// Every playlist, in the person's order: drag to reorder, swipe or the
+/// menu to delete, and a button for a new one.
+struct PlaylistsScreen: View {
+    @Environment(AppModel.self) private var app
+    @State private var renaming: PlaylistID?
+    @State private var deleting: Playlist?
+
+    var body: some View {
+        let playlists = app.playlists.playlists
+        Group {
+            if playlists.isEmpty {
+                ContentUnavailableView {
+                    Label("No playlists", systemImage: "music.note.list")
+                } description: {
+                    Text("Make one here, or choose Add to Playlist on a film, a show, a season or an episode.")
+                } actions: {
+                    Button("New Playlist") { app.newPlaylistRequest = NewPlaylistRequest() }
+                }
+            } else {
+                List {
+                    ForEach(playlists) { playlist in
+                        NavigationLink(value: Route.playlist(playlist.id)) {
+                            PlaylistLine(playlist: playlist)
+                        }
+                        .contextMenu {
+                            Button("Play", systemImage: "play.fill") { app.playPlaylist(playlist.id) }
+                                .disabled(!app.canPlay(playlist.id))
+                            Button("Shuffle", systemImage: "shuffle") { app.playPlaylist(playlist.id, shuffled: true) }
+                                .disabled(!app.canPlay(playlist.id))
+                            Divider()
+                            Button("Rename…", systemImage: "pencil") { renaming = playlist.id }
+                            Button("Delete Playlist…", systemImage: "trash", role: .destructive) { deleting = playlist }
+                        }
+                    }
+                    .onMove { from, to in
+                        var order = playlists.map(\.id)
+                        order.move(fromOffsets: from, toOffset: to)
+                        app.reorderPlaylists(order)
+                    }
+                    .onDelete { offsets in
+                        for index in offsets { app.deletePlaylist(playlists[index].id) }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Playlists")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Playlist", systemImage: "plus") { app.newPlaylistRequest = NewPlaylistRequest() }
+            }
+            #if os(iOS)
+            if !playlists.isEmpty {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+            }
+            #endif
+        }
+        .modifier(RenamePlaylistPrompt(renaming: $renaming))
+        .modifier(DeletePlaylistConfirmation(deleting: $deleting))
+    }
+}
+
+/// A playlist in the list: its picture, name and how much it holds.
+private struct PlaylistLine: View {
+    @Environment(AppModel.self) private var app
+    let playlist: Playlist
+
+    var body: some View {
+        HStack(spacing: 12) {
+            PlaylistPicture(playlist: playlist.id)
+                .frame(width: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playlist.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(app.countLine(of: playlist.id))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// A playlist's picture: its first title's poster, or a mark when it is
+/// empty.
+struct PlaylistPicture: View {
+    @Environment(AppModel.self) private var app
+    let playlist: PlaylistID
+
+    var body: some View {
+        let first = app.rows(in: playlist).first { if case .missing = $0 { false } else { true } }
+        PosterImage(
+            title: app.playlist(playlist)?.name ?? "", systemImage: "music.note.list",
+            sources: first.map(app.posterSources(for:)) ?? []
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// Asks before deleting a playlist.
+private struct DeletePlaylistConfirmation: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Binding var deleting: Playlist?
+    var then: () -> Void = {}
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Delete this playlist?",
+            isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } },
+            presenting: deleting
+        ) { playlist in
+            Button("Delete Playlist", role: .destructive) {
+                app.deletePlaylist(playlist.id)
+                then()
+            }
+        } message: { _ in
+            Text("The films and shows in it stay on your servers. It is deleted on your other devices too.")
+        }
+    }
+}
+
+/// A playlist's page: Play and Shuffle, then its titles in order. Drag to
+/// reorder, swipe or the menu to take one out. Titles that cannot be played
+/// now are greyed out with the reason, and played over.
+struct PlaylistScreen: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let id: PlaylistID
+    @State private var renaming: PlaylistID?
+    @State private var deleting: Playlist?
+
+    var body: some View {
+        if let playlist = app.playlist(id) {
+            let rows = app.rows(in: id)
+            List {
+                Section {
+                    header(playlist, rows: rows)
+                }
+                if rows.isEmpty {
+                    Text("Nothing in it yet. Choose Add to Playlist on a film, a show, a season or an episode.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Section {
+                        ForEach(rows) { row in
+                            PlaylistRowView(row: row, playlist: id)
+                        }
+                        .onMove { from, to in
+                            var order = rows
+                            order.move(fromOffsets: from, toOffset: to)
+                            app.reorder(order, in: id)
+                        }
+                        .onDelete { offsets in
+                            for index in offsets { app.remove(rows[index], from: id) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(playlist.name)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("Playlist", systemImage: "ellipsis.circle") {
+                        Button("Rename…", systemImage: "pencil") { renaming = id }
+                        Button("Delete Playlist…", systemImage: "trash", role: .destructive) { deleting = playlist }
+                    }
+                }
+                #if os(iOS)
+                if !rows.isEmpty {
+                    ToolbarItem(placement: .primaryAction) { EditButton() }
+                }
+                #endif
+            }
+            .modifier(RenamePlaylistPrompt(renaming: $renaming))
+            .modifier(DeletePlaylistConfirmation(deleting: $deleting) { dismiss() })
+        } else {
+            ContentUnavailableView(
+                "No longer here",
+                systemImage: "music.note.list",
+                description: Text("This playlist was deleted, here or on another of your devices.")
+            )
+        }
+    }
+
+    private func header(_ playlist: Playlist, rows: [PlaylistRow]) -> some View {
+        let canPlay = rows.contains(where: \.isPlayable)
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(app.countLine(of: id))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Button {
+                    app.playPlaylist(id)
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                        .frame(minWidth: 90)
+                }
+                .buttonStyle(.borderedProminent)
+                Button {
+                    app.playPlaylist(id, shuffled: true)
+                } label: {
+                    Label("Shuffle", systemImage: "shuffle")
+                        .frame(minWidth: 90)
+                }
+                .buttonStyle(.bordered)
+            }
+            .controlSize(.large)
+            .disabled(!canPlay)
+            if !rows.isEmpty, !canPlay {
+                Label("Nothing in this playlist can be played now: no server holding it is online.", systemImage: "wifi.slash")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// One title of a playlist: its poster, name and kind, greyed out with the
+/// reason when nothing of it can be played now. It opens the title's page.
+private struct PlaylistRowView: View {
+    @Environment(AppModel.self) private var app
+    let row: PlaylistRow
+    let playlist: PlaylistID
+
+    var body: some View {
+        let reason = app.unavailableReason(of: row)
+        let content = HStack(spacing: 12) {
+            PosterImage(title: row.title, systemImage: row.systemImage, sources: app.posterSources(for: row))
+                .frame(width: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .saturation(row.isPlayable ? 1 : 0)
+                .opacity(row.isPlayable ? 1 : 0.45)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(row.kindLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if let reason {
+                    Label(reason, systemImage: "wifi.slash")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .opacity(row.isPlayable ? 1 : 0.6)
+        }
+        .padding(.vertical, 2)
+
+        Group {
+            if let route = row.route {
+                NavigationLink(value: route) { content }
+            } else {
+                content
+            }
+        }
+        .contextMenu {
+            Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
+                app.remove(row, from: playlist)
+            }
+        }
+    }
+}
+
+/// The playlists on the home screen: each one's picture and name. Nothing
+/// is shown when there are none.
+struct PlaylistsRow: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let playlists = app.playlists.playlists
+        if !playlists.isEmpty {
+            BrowseRow(title: "Playlists", seeAll: .playlists) {
+                ForEach(playlists.prefix(BrowseSnapshot.rowLength)) { playlist in
+                    NavigationLink(value: Route.playlist(playlist.id)) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            PlaylistPicture(playlist: playlist.id)
+                            Text(playlist.name)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(2)
+                            Text(app.countLine(of: playlist.id))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Play", systemImage: "play.fill") { app.playPlaylist(playlist.id) }
+                            .disabled(!app.canPlay(playlist.id))
+                        Button("Shuffle", systemImage: "shuffle") { app.playPlaylist(playlist.id, shuffled: true) }
+                            .disabled(!app.canPlay(playlist.id))
+                    }
+                    .frame(width: RowMetrics.posterWidth)
+                }
+            }
+        }
+    }
+}

@@ -188,6 +188,7 @@ targets:
           - Screens/ServersScreen.swift
           - Screens/LanguagesScreen.swift
           - Screens/AboutScreen.swift
+          - Screens/PlaylistScreens.swift
           # No downloads on the Apple TV.
           - Screens/DownloadViews.swift
           - Model/Downloads.swift

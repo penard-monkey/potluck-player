@@ -299,8 +299,11 @@ struct ItemLink: View {
             switch item {
             case let .movie(entry):
                 FavouriteMenuItem(movie: entry.movie)
+                AddToPlaylistMenu(ids: entry.movie.playlistItemIDs)
                 DownloadMenuItems(target: .film(entry))
-            case let .show(entry): FavouriteMenuItem(show: entry.show)
+            case let .show(entry):
+                FavouriteMenuItem(show: entry.show)
+                AddToPlaylistMenu(ids: entry.show.playlistItemIDs)
             }
         }
     }
@@ -496,10 +499,12 @@ struct ContinueWatchingRow: View {
                     case let .film(entry, _):
                         Button("Go to Film") { app.path = [.title(entry.id)] }
                         FavouriteMenuItem(movie: entry.movie)
+                        AddToPlaylistMenu(ids: entry.movie.playlistItemIDs)
                         DownloadMenuItems(target: .film(entry))
                     case let .episode(next, show):
                         Button("Go to Show") { app.path = [.show(show.id)] }
                         FavouriteMenuItem(show: show.show)
+                        AddToPlaylistMenu(ids: show.show.playlistItemIDs)
                         DownloadMenuItems(target: .episode(next.episode, of: show))
                     }
                 }

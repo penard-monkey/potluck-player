@@ -18,7 +18,7 @@ typealias CatalogItem = LibraryItem
 /// The places at the root of the app on the Mac, iPad and iPhone: tabs on
 /// the iPhone, a sidebar on the Mac and the iPad.
 enum AppTab: String, CaseIterable, Hashable {
-    case home, films, shows, genres, collections, search
+    case home, films, shows, genres, collections, playlists, search
     /// Not on the Apple TV, which has no downloads.
     case downloads
 }

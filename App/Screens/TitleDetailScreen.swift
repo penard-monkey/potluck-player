@@ -16,6 +16,10 @@ struct TitleDetailScreen: View {
     @Environment(AppModel.self) private var app
     let id: MovieID
     @State private var width: CGFloat = 0
+    #if DEBUG
+    /// `POTLUCK_PLAYLIST_MENU`: the Add to Playlist items in a popover.
+    @State private var showsPlaylistMenu = false
+    #endif
 
     /// Looked up each time, so the screen follows servers going and coming.
     private var entry: LibraryEntry? {
@@ -110,6 +114,20 @@ struct TitleDetailScreen: View {
                     )
                 }
                 FavouriteButton(isFavourite: app.isFavourite(movie)) { app.setFavourite($0, for: movie) }
+                AddToPlaylistMenu(ids: movie.playlistItemIDs)
+                    .fixedSize()
+                    #if DEBUG
+                    .popover(isPresented: $showsPlaylistMenu) {
+                        List { AddToPlaylistItems(ids: movie.playlistItemIDs) }
+                            .frame(minWidth: 260, minHeight: 220)
+                            .presentationCompactAdaptation(.popover)
+                    }
+                    .task {
+                        guard AppModel.opensPlaylistMenu else { return }
+                        try? await Task.sleep(for: .seconds(1))
+                        showsPlaylistMenu = true
+                    }
+                    #endif
                 DownloadButton(target: .film(entry))
             }
             .buttonStyle(.borderless)

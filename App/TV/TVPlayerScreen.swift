@@ -212,21 +212,39 @@ struct TVPlayerScreen: View {
     @ViewBuilder
     private func endingCard(_ ending: PlaybackModel.Ending) -> some View {
         switch ending {
-        case let .next(episode, note, secondsLeft):
+        case let .next(next, note, secondsLeft):
             VStack(spacing: 22) {
-                Text("Up Next")
+                Text(playback.playlist == nil ? "Up Next" : "Up Next in the Playlist")
                     .font(.caption.weight(.semibold))
                     .textCase(.uppercase)
                     .foregroundStyle(.secondary)
-                PosterImage(
-                    title: episode.episode.title, systemImage: "tv", aspectRatio: 16 / 9,
-                    sources: app.imageSources(for: episode)
-                )
-                .frame(width: 480)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                Text(episode.episode.label)
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
+                switch next {
+                case let .episode(episode, show):
+                    PosterImage(
+                        title: episode.episode.title, systemImage: "tv", aspectRatio: 16 / 9,
+                        sources: app.imageSources(for: episode)
+                    )
+                    .frame(width: 480)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    if playback.playlist != nil, show.id != playback.showID {
+                        Text(show.show.title)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(episode.episode.label)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                case let .film(film):
+                    PosterImage(
+                        title: film.movie.title, systemImage: "film", aspectRatio: 2 / 3,
+                        sources: app.posterSources(for: film)
+                    )
+                    .frame(width: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    Text(film.movie.title)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                }
                 if let note {
                     Label(note, systemImage: "wifi.slash")
                         .font(.callout)
@@ -346,10 +364,11 @@ struct TVPlayerScreen: View {
     // MARK: The panel
 
     enum PanelTab: Hashable {
-        case chapters, sound, subtitles, quality, speed, sleep
+        case chapters, sound, subtitles, quality, speed, sleep, playlist
 
         var title: String {
             switch self {
+            case .playlist: "Playlist"
             case .chapters: "Chapters"
             case .sound: "Sound"
             case .subtitles: "Subtitles"
@@ -366,7 +385,7 @@ struct TVPlayerScreen: View {
         if playback.audioTracks.count > 1 { tabs.append(.sound) }
         if !playback.subtitleTracks.isEmpty { tabs.append(.subtitles) }
         if playback.quality != nil { tabs.append(.quality) }
-        return tabs + [.speed, .sleep]
+        return tabs + [.speed, .sleep] + (playback.offersSkipToNext ? [.playlist] : [])
     }
 
     private func openPanel() {
@@ -494,6 +513,11 @@ struct TVPlayerScreen: View {
                 "End of This \(isEpisode ? "Episode" : "Film")", detail: sleepText,
                 isChosen: playback.sleepTimer == .endOfItem, key: "sleep/end"
             ) { playback.setSleepTimer(.endOfItem) }
+        case .playlist:
+            choice("Next", detail: "The playlist's next title", isChosen: false, key: "playlist/next") {
+                closePanel()
+                playback.skipToNext()
+            }
         }
     }
 
