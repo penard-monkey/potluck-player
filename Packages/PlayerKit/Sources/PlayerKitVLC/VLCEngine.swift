@@ -15,6 +15,7 @@ public enum VLCEngine {
     /// out of the package with `POTLUCK_ENGINES`.
     public static func install() {
         #if POTLUCK_VLC
+        SubtitleFonts.register()
         PlayerEngine.install(.vlc) { VLCPlayer() }
         #endif
     }

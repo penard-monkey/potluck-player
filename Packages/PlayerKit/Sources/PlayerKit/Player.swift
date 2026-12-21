@@ -225,3 +225,12 @@ extension [PlayerChapter] {
 extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
+
+/// A player that can save the frame on screen as a PNG, with the subtitles
+/// drawn on it as the engine draws them: for checking how scripts render
+/// where nothing can take a picture of the screen (the Mac). VLC can; this
+/// build of mpv has no image encoder to save one.
+public protocol FrameSavingPlayer: Player {
+    /// Writes the frame to `url`; false when the engine could not.
+    func saveFrame(to url: URL) async -> Bool
+}

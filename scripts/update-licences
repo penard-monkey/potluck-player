@@ -62,9 +62,10 @@ CHECKOUTS = [
 
 APP_SOURCE = "https://github.com/penard-monkey/potluck-player"
 
-# Packages copied into this repository, by the ID the list gives them. Each
-# folder has a LICENSE and a VENDORED.md with a line "Revision: `<40 hex>`".
-# The package's own repository is private, so its source is the copy here.
+# Packages and fonts copied into this repository, by the ID the list gives
+# them. Each folder has a LICENSE and a VENDORED.md with a line
+# "Revision: `<40 hex>`". The source given is the copy here (OrfisKit's own
+# repository is private); `homepage`, when set, is where it comes from.
 VENDORED = {
     "orfiskit": {
         "name": "OrfisKit",
@@ -74,6 +75,14 @@ VENDORED = {
         "platforms": ["macOS", "iOS"],
         "note": "The Send Feedback form and what sends it, from Orfis. A copy is kept in "
         "Potluck Player's own source code, where its version is recorded.",
+    },
+    "noto-sans-sc": {
+        "name": "Noto Sans SC",
+        "folder": "App/Resources/SubtitleFonts",
+        "licence": "OFL-1.1",
+        "homepage": "https://github.com/notofonts/noto-cjk",
+        "note": "The font Chinese subtitles are drawn with. A copy is kept in Potluck Player's "
+        "own source code, where its version is recorded.",
     },
 }
 
@@ -408,7 +417,7 @@ def vendored_component(identity, texts):
         "name": entry["name"],
         "version": revision[:12],
         "licence": licence,
-        "homepage": source,
+        "homepage": entry.get("homepage", source),
         "source": source,
         "note": entry["note"],
         "texts": [{"title": title, "file": texts.add(licence, text)}],
@@ -444,6 +453,8 @@ def licence_named_by(text):
         return "LGPL-2.1-or-later", "GNU Lesser General Public License 2.1"
     if "permission is hereby granted, free of charge" in start:
         return "MIT", "MIT licence"
+    if "sil open font license" in start and "version 1.1" in start:
+        return "OFL-1.1", "SIL Open Font License 1.1"
     return None, None
 
 

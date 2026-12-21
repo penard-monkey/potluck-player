@@ -110,6 +110,11 @@ final class MPVCore: @unchecked Sendable {
         for (name, value) in options {
             Self.setOption(handle, name, value)
         }
+        // Fonts the app carries for scripts the system's font files lack
+        // (`SubtitleFonts`).
+        if let fonts = SubtitleFonts.folder {
+            Self.setOption(handle, "sub-fonts-dir", fonts.path(percentEncoded: false))
+        }
         // No script at all, mpv's own included. `load-scripts` only covers
         // the scripts folder: mpv's built-in scripts (stats, console, ...)
         // have an option each. On the Mac they run under LuaJIT, whose

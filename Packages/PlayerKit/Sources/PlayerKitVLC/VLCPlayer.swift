@@ -11,7 +11,7 @@ import VLCKitSPM
 
 /// Plays through VLC (VLCKit 3).
 @MainActor
-final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
+final class VLCPlayer: DiagnosablePlayer, FrameSavingPlayer, VideoSurfaceProviding {
     let events: AsyncStream<PlayerEvent>
     private let continuation: AsyncStream<PlayerEvent>.Continuation
 
@@ -21,7 +21,7 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     let surface = PlatformView(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
 
     // Only touched on the main thread, apart from the last `stop` in deinit.
-    private nonisolated(unsafe) let player = VLCMediaPlayer()
+    private nonisolated(unsafe) let player = VLCPlayer.makePlayer()
     private let relay = VLCRelay()
     private var isLoaded = false
     // Whether VLC has started on the stream given to `play`, and whether it
@@ -84,12 +84,38 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         }
         player.media = media
         // Added to the media before it plays, none of them shown. VLC 3
-        // lists them after the stream's own, in this order, saying nothing
-        // of them: what the server said comes from here (`subtitleTracks`).
-        besideFiles = subtitles.filter { file in
+        // lists them after the stream's own, saying nothing of them: what
+        // the server said comes from here (`subtitleTracks`), in the order
+        // VLC opens them (`vlcOrder`).
+        let added = subtitles.filter { file in
             file.url.isFileURL && player.addPlaybackSlave(file.url, type: .subtitle, enforce: false) == 0
         }
+        besideFiles = Self.vlcOrder(added)
         player.play()
+    }
+
+    /// VLC's player. Its text subtitles are drawn with the font the app
+    /// carries (`SubtitleFonts`), when it has one, so that Chinese is not
+    /// boxes on the iPad, iPhone and TV; anything that font lacks still
+    /// comes from the system's. VLC takes a font for the whole player, not
+    /// per track as mpv does.
+    private nonisolated static func makePlayer() -> VLCMediaPlayer {
+        guard let family = SubtitleFonts.vlcFamily else { return VLCMediaPlayer() }
+        return VLCMediaPlayer(options: ["--freetype-font=\(family)"])
+    }
+
+    /// The files beside a stream in the order VLC 3 opens and lists them.
+    /// It sorts the media's subtitle files by priority with the C library's
+    /// `qsort`, which keeps no order among equals, and every file added
+    /// here has the same priority: with eleven, Darwin's `qsort` swaps the
+    /// first and the last, and the Arabic file was listed as Chinese. The
+    /// same `qsort` on the same number of equal pointers gives the same
+    /// order.
+    static func vlcOrder<T>(_ files: [T]) -> [T] {
+        guard files.count > 1 else { return files }
+        var slots: [UnsafeMutableRawPointer?] = files.indices.map { UnsafeMutableRawPointer(bitPattern: $0 + 1) }
+        qsort(&slots, slots.count, MemoryLayout<UnsafeMutableRawPointer?>.size) { _, _ in 0 }
+        return slots.map { files[Int(bitPattern: $0) - 1] }
     }
 
     func resume() {
@@ -204,6 +230,20 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             )
         }
         .numberingDuplicates()
+    }
+
+    // MARK: FrameSavingPlayer
+
+    func saveFrame(to url: URL) async -> Bool {
+        guard isLoaded else { return false }
+        try? FileManager.default.removeItem(at: url)
+        // VLC writes it on its own thread, a moment later.
+        player.saveVideoSnapshot(at: url.path(percentEncoded: false), withWidth: 0, andHeight: 0)
+        for _ in 0 ..< 40 {
+            if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
     }
 
     // MARK: DiagnosablePlayer
