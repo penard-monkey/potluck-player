@@ -249,7 +249,9 @@ final class StandInSources: DownloadSources, @unchecked Sendable {
         let done = try #require(await wait(for: .done, in: manager.store))
         #expect(done.state == .done)
         #expect(done.copyID?.remoteID == Fixtures.b)
-        #expect(a.recorded.count == 1)
+        // The file was asked for once; the list of its subtitles is asked
+        // for beside it.
+        #expect(a.recorded.filter { !$0.url.path().hasSuffix("/PlaybackInfo") }.count == 1)
     }
 
     @Test func aDroppedConnectionCarriesOnFromAnotherCopy() async throws {

@@ -30,7 +30,11 @@ public actor DownloadStore {
         // A finished download whose file has gone (removed by hand, or the
         // system cleared space) is no longer listed.
         let folder = folder
-        downloads.removeAll { $0.isDone && !FileManager.default.fileExists(atPath: folder.appending(path: $0.fileName).path) }
+        let gone = downloads.filter { $0.isDone && !FileManager.default.fileExists(atPath: folder.appending(path: $0.fileName).path) }
+        for download in gone {
+            try? FileManager.default.removeItem(at: Self.subtitlesFolder(of: download.id, in: folder))
+        }
+        downloads.removeAll { download in gone.contains { $0.id == download.id } }
     }
 
     /// Makes the folder, writable while the device is locked, and keeps
@@ -69,6 +73,23 @@ public actor DownloadStore {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// The subtitles kept beside the finished file of an item, with where
+    /// each one is. Only those whose file is there.
+    public func subtitles(for ids: [MovieID]) -> [(url: URL, file: SubtitleFile)] {
+        guard let download = downloads.first(where: { $0.isDone && $0.covers(ids) }) else { return [] }
+        return subtitleFiles(of: download)
+    }
+
+    /// The subtitles of a download that are on the device, with where each
+    /// one is.
+    public nonisolated func subtitleFiles(of download: Download) -> [(url: URL, file: SubtitleFile)] {
+        let folder = subtitlesFolder(of: download.id)
+        return (download.subtitles ?? []).compactMap { file in
+            let url = folder.appending(path: file.fileName)
+            return FileManager.default.fileExists(atPath: url.path) ? (url, file) : nil
+        }
+    }
+
     /// The history IDs of every finished download, with every episode of
     /// a file holding several.
     public var downloadedIDs: Set<MovieID> {
@@ -94,6 +115,15 @@ public actor DownloadStore {
     /// into its file.
     public nonisolated func partsFolder(of id: UUID) -> URL {
         folder.appending(path: "\(id.uuidString).parts", directoryHint: .isDirectory)
+    }
+
+    /// Where a download keeps its subtitles, one file each.
+    public nonisolated func subtitlesFolder(of id: UUID) -> URL {
+        Self.subtitlesFolder(of: id, in: folder)
+    }
+
+    private static func subtitlesFolder(of id: UUID, in folder: URL) -> URL {
+        folder.appending(path: "\(id.uuidString).subtitles", directoryHint: .isDirectory)
     }
 
     /// The bytes the downloads take on the device, finished or not.
@@ -186,6 +216,7 @@ public actor DownloadStore {
         try? FileManager.default.removeItem(at: fileURL(of: download))
         try? FileManager.default.removeItem(at: resumeDataURL(of: download.id))
         try? FileManager.default.removeItem(at: partsFolder(of: download.id))
+        try? FileManager.default.removeItem(at: subtitlesFolder(of: download.id))
     }
 
     private func changed(save: Bool = true) {

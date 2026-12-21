@@ -25,6 +25,12 @@ public protocol Player: AnyObject {
     /// Starts playing `url` from `position`, replacing whatever was playing.
     func play(_ url: URL, from position: Duration)
 
+    /// The same, with subtitle files of the stream's own beside it: once
+    /// the stream opens they are among its `subtitleTracks`, none of them
+    /// shown until chosen. An engine that cannot take them plays the
+    /// stream without them.
+    func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle])
+
     /// Carries on after `pause()`. Does nothing when nothing is loaded.
     func resume()
 
@@ -67,11 +73,37 @@ public protocol Player: AnyObject {
 /// list, no chapters, and normal speed only. The screens then leave the
 /// choices out. mpv and VLC give their own.
 extension Player {
+    public func play(_ url: URL, from position: Duration, subtitles _: [ExternalSubtitle]) {
+        play(url, from: position)
+    }
+
     public var audioTracks: [PlayerTrack] { [] }
     public func selectAudioTrack(_: PlayerTrack.ID) {}
     public var chapters: [PlayerChapter] { [] }
     public var rate: Double { 1 }
     public func setRate(_: Double) {}
+}
+
+/// A subtitle file on the device that goes with a stream: one the server
+/// keeps beside the video, or one taken out of it for a download. What the
+/// file does not say of itself comes with it.
+public struct ExternalSubtitle: Sendable, Equatable {
+    /// A file on the device.
+    public let url: URL
+    /// The stream's own title, when it has one.
+    public let title: String?
+    /// The language as the server gives it ("eng"), when it does.
+    public let language: String?
+    public let isForced: Bool
+    public let isDefault: Bool
+
+    public init(url: URL, title: String? = nil, language: String? = nil, isForced: Bool = false, isDefault: Bool = false) {
+        self.url = url
+        self.title = title
+        self.language = language
+        self.isForced = isForced
+        self.isDefault = isDefault
+    }
 }
 
 /// One selectable track in a stream. The `id` is the engine's own and only

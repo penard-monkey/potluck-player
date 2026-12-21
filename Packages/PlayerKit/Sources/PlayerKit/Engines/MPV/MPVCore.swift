@@ -9,6 +9,7 @@ import Foundation
 import Libmpv
 import os
 import QuartzCore
+import Synchronization
 
 /// What mpv tells the player, already taken out of mpv's own structures.
 enum MPVSignal: Sendable {
@@ -144,6 +145,12 @@ final class MPVCore: @unchecked Sendable {
         return mpv_command(handle, &pointers) >= 0
     }
 
+    /// The subtitle files to add to the stream at `path` (as given to
+    /// `loadfile`) once it has opened. Replaces any for another stream.
+    func setSubtitles(_ files: [ExternalSubtitle], for path: String) {
+        pump.pending.withLock { $0 = files.isEmpty ? nil : PendingSubtitles(path: path, files: files) }
+    }
+
     func command(_ arguments: [String]) {
         var pointers: [UnsafePointer<CChar>?] = arguments.map { UnsafePointer(strdup($0)) }
         pointers.append(nil)
@@ -179,6 +186,12 @@ final class MPVCore: @unchecked Sendable {
     }
 }
 
+/// Subtitle files waiting for their stream to open.
+struct PendingSubtitles: Sendable {
+    let path: String
+    let files: [ExternalSubtitle]
+}
+
 /// Reads mpv's events. mpv keeps it alive through the wake-up callback until
 /// the instance is destroyed, so a late wake-up never finds it gone.
 private final class EventPump: @unchecked Sendable {
@@ -187,6 +200,8 @@ private final class EventPump: @unchecked Sendable {
     private let onSignal: @Sendable (MPVSignal) -> Void
     private let queue = DispatchQueue(label: "potluck.mpv.events", qos: .userInitiated)
     private var isDestroyed = false // only touched on `queue`
+    /// Set by the player before a load; taken when that stream opens.
+    let pending = Mutex<PendingSubtitles?>(nil)
 
     init(handle: OpaquePointer, layer: CAMetalLayer, onSignal: @escaping @Sendable (MPVSignal) -> Void) {
         self.handle = handle
@@ -209,7 +224,8 @@ private final class EventPump: @unchecked Sendable {
         while !isDestroyed, let event = mpv_wait_event(handle, 0)?.pointee, event.event_id != MPV_EVENT_NONE {
             switch event.event_id {
             case MPV_EVENT_FILE_LOADED:
-                onSignal(.fileLoaded(streamInfo()))
+                let added = addPendingSubtitles()
+                onSignal(.fileLoaded(streamInfo(external: added)))
             case MPV_EVENT_PLAYBACK_RESTART:
                 onSignal(.playbackRestart)
             case MPV_EVENT_PROPERTY_CHANGE:
@@ -238,7 +254,45 @@ private final class EventPump: @unchecked Sendable {
         return String(cString: value)
     }
 
-    private func streamInfo() -> MPVStreamInfo {
+    /// Adds the subtitle files waiting for the stream that has just opened,
+    /// none of them shown, and gives them by the path mpv keeps for each.
+    /// Waits for mpv, which reads each file: they are on the device.
+    private func addPendingSubtitles() -> [String: ExternalSubtitle] {
+        let opened = string("path")
+        let waiting = pending.withLock { pending -> PendingSubtitles? in
+            guard let current = pending, let opened, Self.samePath(current.path, opened) else { return nil }
+            pending = nil
+            return current
+        }
+        guard let waiting else { return [:] }
+        var added: [String: ExternalSubtitle] = [:]
+        for file in waiting.files {
+            let path = file.url.path(percentEncoded: false)
+            if syncCommand(["sub-add", path, "auto", file.title ?? "", file.language ?? ""]) {
+                added[path] = file
+            }
+        }
+        return added
+    }
+
+    /// Whether two of mpv's paths name the same stream, written alike or
+    /// one of them percent-decoded.
+    private static func samePath(_ one: String, _ other: String) -> Bool {
+        func plain(_ path: String) -> String {
+            if path.hasPrefix("file:"), let url = URL(string: path) { return url.path(percentEncoded: false) }
+            return path.removingPercentEncoding ?? path
+        }
+        return one == other || plain(one) == plain(other)
+    }
+
+    private func syncCommand(_ arguments: [String]) -> Bool {
+        var pointers: [UnsafePointer<CChar>?] = arguments.map { UnsafePointer(strdup($0)) }
+        pointers.append(nil)
+        defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+        return mpv_command(handle, &pointers) >= 0
+    }
+
+    private func streamInfo(external: [String: ExternalSubtitle] = [:]) -> MPVStreamInfo {
         var info = MPVStreamInfo()
         var duration = 0.0
         if mpv_get_property(handle, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0 { info.duration = duration }
@@ -249,12 +303,15 @@ private final class EventPump: @unchecked Sendable {
             guard let type = string("\(prefix)/type"), type == "audio" || type == "sub",
                   let id = string("\(prefix)/id").flatMap(Int.init)
             else { continue }
+            // A file added beside the stream says nothing of itself: what
+            // the server said of it comes with it.
+            let file = type == "sub" ? string("\(prefix)/external-filename").flatMap { external[$0] } : nil
             let track = PlayerTrack(
                 id: id,
-                title: string("\(prefix)/title"),
-                languageCode: string("\(prefix)/lang"),
-                isForced: string("\(prefix)/forced") == "yes",
-                isDefault: string("\(prefix)/default") == "yes",
+                title: file.map(\.title) ?? string("\(prefix)/title"),
+                languageCode: file.map(\.language) ?? string("\(prefix)/lang"),
+                isForced: file?.isForced ?? (string("\(prefix)/forced") == "yes"),
+                isDefault: file?.isDefault ?? (string("\(prefix)/default") == "yes"),
                 isSelected: string("\(prefix)/selected") == "yes",
                 fallbackName: type == "sub" ? "Subtitles \(id)" : "Track \(id)"
             )

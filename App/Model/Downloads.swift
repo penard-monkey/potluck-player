@@ -223,6 +223,13 @@ final class DownloadsModel {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// The subtitles kept beside the finished file of a film or an
+    /// episode, with where each one is.
+    func subtitles(for ids: [MovieID]) -> [(url: URL, file: SubtitleFile)] {
+        guard let download = all.first(where: { $0.isDone && $0.covers(ids) }) else { return [] }
+        return manager.store.subtitleFiles(of: download)
+    }
+
     var isEmpty: Bool { all.isEmpty }
 
     /// How fast a download comes in, while it downloads.
