@@ -14,12 +14,14 @@ import Remotes
 /// server's conversion at a streaming level (`StreamLevel`), fetched as
 /// HLS segments and joined into one MP4 on the device: smaller, playable
 /// anywhere, with one sound track and none of the file's subtitles: its
-/// text subtitles are kept beside it as files of their own.
+/// text subtitles are kept beside it as files of their own. `audio` is
+/// the sound alone (`StreamLevel.audioOnly`), joined the same way.
 public enum DownloadQuality: String, Codable, Sendable, CaseIterable, Identifiable {
     case p480 = "480p"
     case p720 = "720p"
     case p1080 = "1080p"
     case original
+    case audio
 
     /// What a download is made at unless the person picks another.
     public static let standard = DownloadQuality.p1080
@@ -33,6 +35,7 @@ public enum DownloadQuality: String, Codable, Sendable, CaseIterable, Identifiab
         case .p720: .mbps3
         case .p1080: .mbps6
         case .original: .original
+        case .audio: .audioOnly
         }
     }
 
@@ -42,7 +45,8 @@ public enum DownloadQuality: String, Codable, Sendable, CaseIterable, Identifiab
     /// What is actually downloaded for a file with this picture, size and
     /// length: the original when it is no heavier than the size asked for,
     /// in picture and in bitrate, since converting would only lose quality.
-    /// A file the server never measured is converted.
+    /// A file the server never measured is converted. Audio only is
+    /// always converted.
     public func resolved(for video: VideoInfo?, sizeInBytes: Int64? = nil, runtime: TimeInterval? = nil) -> DownloadQuality {
         level.resolved(width: video?.width, height: video?.height, bitrate: Self.bitrate(sizeInBytes: sizeInBytes, runtime: runtime))
             == .original ? .original : self

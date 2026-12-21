@@ -457,10 +457,26 @@ public final class RemoteConnection: Sendable {
     /// `playSessionID` ties the conversion to the playback reports and is
     /// what `stopConverting` stops. It carries the token, so it must not
     /// be logged or shown.
+    ///
+    /// Audio only (`conversion.isAudioOnly`) is the server's sound-only
+    /// stream, `/Audio/<id>/main.m3u8` (its master playlist fails for a
+    /// video), when no sound track is asked for or the one asked for is
+    /// the server's own choice there (`SourceStream.serversOwnSound` of
+    /// `streams`): that stream names no track to the converter. Any
+    /// other track comes in the video's stream, with the conversion's
+    /// tiny picture, since that is the only one that takes
+    /// `AudioStreamIndex`. Subtitles are never drawn into it.
     public func hlsStreamURL(
         itemID: String, mediaSourceID: String?, conversion: StreamLevel.Conversion, playSessionID: String,
-        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, segmentLength: Int = segmentLength
+        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, segmentLength: Int = segmentLength,
+        streams: [SourceStream]? = nil
     ) -> URL? {
+        if conversion.isAudioOnly {
+            let own = streams.flatMap { SourceStream.serversOwnSound(in: $0) }
+            if audioStreamIndex == nil || (own != nil && own?.index == audioStreamIndex) {
+                return soundOnlyStreamURL(itemID: itemID, mediaSourceID: mediaSourceID, conversion: conversion, playSessionID: playSessionID, segmentLength: segmentLength)
+            }
+        }
         var query: [(String, String?)] = [
             ("MediaSourceId", mediaSourceID ?? itemID),
             ("DeviceId", remote.deviceID),
@@ -481,11 +497,34 @@ public final class RemoteConnection: Sendable {
             ("BreakOnNonKeyFrames", "false"),
         ]
         if let audioStreamIndex { query.append(("AudioStreamIndex", String(audioStreamIndex))) }
-        if let subtitleStreamIndex {
+        if let subtitleStreamIndex, !conversion.isAudioOnly {
             query.append(("SubtitleStreamIndex", String(subtitleStreamIndex)))
             query.append(("SubtitleMethod", "Encode"))
         }
         return client.url(with: Request<Data>(path: "/Videos/\(itemID)/master.m3u8", query: query), queryAPIKey: true)
+    }
+
+    /// The server's sound alone, as a media playlist of AAC in fragmented
+    /// MP4: the converter is given no picture and no track (`-vn`).
+    private func soundOnlyStreamURL(
+        itemID: String, mediaSourceID: String?, conversion: StreamLevel.Conversion, playSessionID: String, segmentLength: Int
+    ) -> URL? {
+        let query: [(String, String?)] = [
+            ("MediaSourceId", mediaSourceID ?? itemID),
+            ("DeviceId", remote.deviceID),
+            ("PlaySessionId", playSessionID),
+            ("AudioCodec", "aac"),
+            ("SegmentContainer", "mp4"),
+            ("SegmentLength", String(segmentLength)),
+            ("MinSegments", "1"),
+            ("MaxStreamingBitrate", String(conversion.audioBitrate)),
+            ("AudioBitrate", String(conversion.audioBitrate)),
+            ("AudioChannels", String(conversion.audioChannels)),
+            ("TranscodingMaxAudioChannels", String(conversion.audioChannels)),
+            ("AllowAudioStreamCopy", "false"),
+            ("BreakOnNonKeyFrames", "false"),
+        ]
+        return client.url(with: Request<Data>(path: "/Audio/\(itemID)/main.m3u8", query: query), queryAPIKey: true)
     }
 
     /// Fetches a converted stream's playlist, or anything else at an
@@ -511,9 +550,13 @@ public final class RemoteConnection: Sendable {
     }
 
     /// A converted stream's segments: the master playlist at `url` is read,
-    /// then the one variant it lists.
+    /// then the one variant it lists. A media playlist at `url` (audio
+    /// only's) is read as it is.
     public func hlsSegments(at url: URL, timeout: Duration = defaultTimeout) async throws -> HLSMediaPlaylist {
         let master = try await fetch(url, timeout: timeout)
+        if let playlist = HLSMediaPlaylist(String(decoding: master, as: UTF8.self), relativeTo: url) {
+            return playlist
+        }
         guard let variant = HLSMediaPlaylist.variant(inMaster: String(decoding: master, as: UTF8.self), relativeTo: url) else {
             throw RemoteError.invalidResponse("no variant in the playlist")
         }

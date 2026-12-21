@@ -148,7 +148,7 @@ extension DownloadManager.Runner {
         }
         let carrying = kept.isEmpty ? "" : ", carrying on with \(kept.count) of \(job.count) segments"
         let taken = inFlight.isEmpty ? "" : ", \(inFlight.count) still with the system"
-        log("Download \(Self.label(id)) started at \(quality.rawValue) as \(job.count) segments\(carrying)\(taken), network \(connection.address.network)")
+        log("Download \(Self.label(id)) started at \(quality == .audio ? "audio only" : quality.rawValue) as \(job.count) segments\(carrying)\(taken), network \(connection.address.network)")
         await fill(id)
     }
 
