@@ -39,6 +39,9 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     private var lastReport = ContinuousClock.now
     private var decoder: String?
     private var recentErrors: [String] = []
+    /// The subtitle files added beside the stream playing now, in the
+    /// order VLC took them.
+    private var besideFiles: [ExternalSubtitle] = []
 
     init() {
         (events, continuation) = AsyncStream.makeStream()
@@ -81,9 +84,10 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         }
         player.media = media
         // Added to the media before it plays, none of them shown. VLC 3
-        // lists them without the language the server gave.
-        for file in subtitles where file.url.isFileURL {
-            _ = player.addPlaybackSlave(file.url, type: .subtitle, enforce: false)
+        // lists them after the stream's own, in this order, saying nothing
+        // of them: what the server said comes from here (`subtitleTracks`).
+        besideFiles = subtitles.filter { file in
+            file.url.isFileURL && player.addPlaybackSlave(file.url, type: .subtitle, enforce: false) == 0
         }
         player.play()
     }
@@ -118,10 +122,23 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     var subtitleTracks: [PlayerTrack] {
         guard isLoaded else { return [] }
-        return tracks(
+        let listed = tracks(
             ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames,
             current: player.currentVideoSubTitleIndex, type: VLCMediaTracksInformationTypeText
         )
+        // The files added beside the stream are the last ones, once VLC
+        // has opened them all.
+        guard !besideFiles.isEmpty, listed.count >= besideFiles.count else { return listed }
+        let own = listed.count - besideFiles.count
+        return listed.enumerated().map { index, track in
+            guard index >= own else { return track }
+            let file = besideFiles[index - own]
+            return PlayerTrack(
+                id: track.id, title: file.title, languageCode: file.language, isForced: file.isForced,
+                isDefault: file.isDefault, isSelected: track.isSelected, fallbackName: track.name
+            )
+        }
+        .numberingDuplicates()
     }
 
     func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
