@@ -486,7 +486,7 @@ struct TVPlayerScreen: View {
         case .sleep:
             choice("Off", isChosen: playback.sleepTimer == nil, key: "sleep/off") { playback.setSleepTimer(nil) }
             ForEach(PlaybackSettings.sleepMinutes, id: \.self) { minutes in
-                choice("\(minutes) min", isChosen: false, key: "sleep/\(minutes)") {
+                choice(PlaybackSettings.sleepTitle(minutes: minutes, short: true), isChosen: false, key: "sleep/\(minutes)") {
                     playback.setSleepTimer(minutes: minutes)
                 }
             }

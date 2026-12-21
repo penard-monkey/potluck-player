@@ -858,9 +858,13 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
   sitting**, by language: on another copy after a server stops and in the
   next episode (`PlaybackModel.Carryover`). So do the speed and a sleep
   timer on time. Nothing of it is remembered once the player closes.
-- **The sleep timer** counts on the clock. When it runs out it pauses,
-  saves the place and lets the screen sleep; "end of this episode" closes
-  the player instead of starting the next one.
+- **The sleep timer** offers 30 and 60 minutes, 2, 3, 4 and 5 hours
+  (`PlaybackSettings.sleepMinutes`, labels from `sleepTitle`), the end of
+  this film or episode, and off. It counts on the clock (a deadline on
+  `ContinuousClock`), so time in the background counts. Time left shows as
+  `14:59` under an hour and `1 hr 52 min` past it. When it runs out it
+  pauses, saves the place and lets the screen sleep; "end of this episode"
+  closes the player instead of starting the next one.
 - **VLCKit pauses at the end of a stream** instead of saying it ended
   ("play and pause"). `VLCPlayer` takes a pause the app did not ask for as
   the end; `EngineTrackTests` plays a four-second file with two sound
