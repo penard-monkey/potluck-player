@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import PlayerKit
+import Remotes
 import SwiftUI
 
 /// About & Licences on the TV: the app's version and licence, and every
@@ -13,7 +14,9 @@ import SwiftUI
 /// An Apple TV has no browser, so addresses are shown to be read, not
 /// opened. It goes inside a `NavigationStack`.
 struct TVAboutScreen: View {
+    @Environment(AppModel.self) private var app
     private let list = LicenceList.bundled
+    @State private var versions: [RemoteID: JellyfinVersion] = [:]
 
     var body: some View {
         List {
@@ -32,6 +35,30 @@ struct TVAboutScreen: View {
                 Text("Potluck Player is free software. You may use, change and share it under the terms of the Mozilla Public License 2.0.")
             }
 
+            Section {
+                TVReadableRow(title: "Playback engine", detail: EngineInUse.text)
+                ForEach(app.remotes) { remote in
+                    TVReadableRow(
+                        title: app.serverName(remote.id),
+                        detail: versions[remote.id].text(health: app.health(of: remote.id))
+                    )
+                }
+            } header: {
+                Text("In Use")
+            } footer: {
+                Text("What plays your films, and the version of Jellyfin each of your servers runs.")
+            }
+
+            Section {
+                ForEach(Acknowledgements.bundled) { project in
+                    TVReadableRow(title: project.name, detail: project.line, address: project.url.absoluteString)
+                }
+            } header: {
+                Text("Thanks")
+            } footer: {
+                Text("Potluck Player is built on the work of these projects and the people who give their time to them.")
+            }
+
             if let list {
                 section("Libraries", list.libraries(ofEngine: nil), footer: "Used to talk to your Jellyfin servers.")
                 ForEach(Engine.available) { engine in
@@ -43,6 +70,10 @@ struct TVAboutScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+        // Asked again whenever a server comes online or goes.
+        .task(id: app.remotes.filter { app.health(of: $0.id).isOnline }.map(\.id)) {
+            versions = await app.jellyfinVersions()
         }
         .navigationTitle("About & Licences")
     }
@@ -114,6 +145,36 @@ private struct TVLibraryLicenceScreen: View {
                 .foregroundStyle(.secondary)
         }
         // In focus one at a time, so that the list scrolls to each.
+        .focusable()
+    }
+}
+
+/// A line to be read, which takes the focus so that the list scrolls to
+/// it: a title, what it says, and an address to type elsewhere, as text.
+private struct TVReadableRow: View {
+    let title: String
+    let detail: String
+    var address: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 24) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                if let address {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(address)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if address == nil {
+                Spacer()
+                Text(detail)
+                    .foregroundStyle(.secondary)
+            }
+        }
         .focusable()
     }
 }

@@ -151,6 +151,10 @@ struct DevServerTests {
         )
         #expect(await store.remotes.count == 1)
 
+        // The server says which Jellyfin it runs.
+        let version = try #require(try await store.jellyfinVersion(of: remote.id))
+        #expect(version.split(separator: ".").count >= 3)
+
         try await store.signOut(remote.id)
         #expect(await store.remotes.isEmpty)
         #expect(credentials.all().isEmpty)

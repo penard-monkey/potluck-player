@@ -75,10 +75,13 @@ public final class RemoteConnection: Sendable {
 
     // MARK: Signing in and out
 
-    /// The server's own ID and name, as it reports them to anyone.
+    /// The server's own ID, name and Jellyfin version, as it reports them
+    /// to anyone.
     public struct ServerInfo: Decodable, Sendable, Hashable {
         public let Id: String
         public let ServerName: String?
+        /// Jellyfin's version, such as `10.11.5`.
+        public let Version: String?
     }
 
     /// Asks the server at an address who it is. Needs no token, and sends

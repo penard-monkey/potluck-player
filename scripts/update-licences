@@ -680,7 +680,30 @@ def check():
                 problems.append(f"the licence text {text['file']} is missing")
     if problems:
         fail("; ".join(problems) + ". Run scripts/update-licences and commit what it writes.")
+    check_acknowledgements(listed)
     print(f"The list of licences matches the packages ({len(saved['components'])} libraries).")
+
+
+def check_acknowledgements(listed):
+    """Every library is thanked by a project in Acknowledgements.json or
+    named there as not thanked, and the file names no library the list does
+    not have."""
+    path = ROOT / "App" / "Resources" / "Acknowledgements.json"
+    saved = json.loads(path.read_text())
+    named = [
+        library
+        for group in [*saved["projects"], *saved["notThanked"]]
+        for library in group["libraries"]
+    ]
+    problems = []
+    for library in sorted(listed - set(named)):
+        problems.append(f"{library} is in neither its projects nor notThanked")
+    for library in sorted(set(named) - listed):
+        problems.append(f"{library} is not in the list of licences")
+    for library in sorted({n for n in named if named.count(n) > 1}):
+        problems.append(f"{library} is named more than once")
+    if problems:
+        fail(f"{path.relative_to(ROOT)}: " + "; ".join(problems) + ".")
 
 
 if __name__ == "__main__":

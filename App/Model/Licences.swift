@@ -83,12 +83,15 @@ struct LicenceList: Decodable {
     }
 }
 
-/// The app's own version, as the person would quote it.
+/// The app's own version, as the person would quote it: "0.8.3 (build 42)".
+/// The build number is Xcode Cloud's (CFBundleVersion); a local build shows
+/// whatever project.yml has. Send Feedback sends both already
+/// (`OrfisAppVersion`).
 enum AppVersion {
     static var text: String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info["CFBundleVersion"] as? String ?? "?"
-        return "\(version) (\(build))"
+        guard let build = info["CFBundleVersion"] as? String, !build.isEmpty else { return version }
+        return "\(version) (build \(build))"
     }
 }
