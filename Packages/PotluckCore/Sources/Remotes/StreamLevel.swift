@@ -13,6 +13,10 @@ import Foundation
 /// A converted level is the server's HLS (`master.m3u8`): H.264 and AAC in
 /// fragmented MP4 segments of six seconds, within the level's bitrate and
 /// picture size.
+///
+/// `audioOnly` is the sound alone: stereo AAC in the same stream, with a
+/// picture of 160 by 90 that the player never shows (see
+/// `RemoteConnection.hlsStreamURL`).
 public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
     case original
     case mbps20 = "20mbps"
@@ -21,6 +25,7 @@ public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
     case mbps3 = "3mbps"
     case mbps1_5 = "1.5mbps"
     case kbps720 = "720kbps"
+    case audioOnly = "audio"
 
     public var id: String { rawValue }
 
@@ -37,13 +42,18 @@ public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
         case .mbps3: "3 Mbps"
         case .mbps1_5: "1.5 Mbps"
         case .kbps720: "720 kbps"
+        case .audioOnly: "Audio Only"
         }
     }
 
     /// The largest picture, for a screen ("1080p").
     public var pictureLabel: String? {
-        conversion.map { "\($0.maxHeight)p" }
+        guard let conversion, !conversion.isAudioOnly else { return nil }
+        return "\(conversion.maxHeight)p"
     }
+
+    /// The sound alone, with no picture to show.
+    public var isAudioOnly: Bool { self == .audioOnly }
 
     /// What the server is asked to make. Nil for the original.
     public var conversion: Conversion? {
@@ -55,6 +65,7 @@ public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
         case .mbps3: Conversion(bitrate: 3_000_000, maxWidth: 1280, maxHeight: 720, audioBitrate: 160_000, audioChannels: 2)
         case .mbps1_5: Conversion(bitrate: 1_500_000, maxWidth: 854, maxHeight: 480, audioBitrate: 128_000, audioChannels: 2)
         case .kbps720: Conversion(bitrate: 720_000, maxWidth: 640, maxHeight: 360, audioBitrate: 96_000, audioChannels: 2)
+        case .audioOnly: Conversion.audioOnly
         }
     }
 
@@ -62,17 +73,23 @@ public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
     /// and average bitrate (bits a second): the original when it is no
     /// heavier than the level, in picture and in bitrate, since converting
     /// would only lose quality. A file whose size or bitrate the server
-    /// never gave is converted.
+    /// never gave is converted. Audio only is always converted: the file
+    /// as it is has its picture.
     public func resolved(width: Int?, height: Int?, bitrate: Int?) -> StreamLevel {
-        guard let conversion, let width, let height, let bitrate, width > 0, height > 0, bitrate > 0 else { return self }
+        guard let conversion, !conversion.isAudioOnly, let width, let height, let bitrate, width > 0, height > 0, bitrate > 0 else { return self }
         let fits = width <= conversion.maxWidth && height <= conversion.maxHeight && bitrate <= conversion.bitrate
         return fits ? .original : self
     }
 
     /// The level a launch request or a setting names: "original", "6mbps",
-    /// "1.5mbps", "720kbps", in any case, with or without spaces.
+    /// "1.5mbps", "720kbps", "audio" (or "audioonly"), in any case, with
+    /// or without spaces.
     public init?(name: String) {
         let folded = name.lowercased().replacingOccurrences(of: " ", with: "")
+        if folded == "audioonly" || folded == "audio-only" {
+            self = .audioOnly
+            return
+        }
         guard let level = StreamLevel(rawValue: folded) else { return nil }
         self = level
     }
@@ -85,6 +102,16 @@ public enum StreamLevel: String, Codable, Sendable, CaseIterable, Identifiable {
         public let maxHeight: Int
         public let audioBitrate: Int
         public let audioChannels: Int
+        /// The sound alone: the picture limits only make the picture the
+        /// stream must carry as small as it gets.
+        public var isAudioOnly = false
+
+        /// Audio only: stereo AAC at 160 kbps, with a picture of 160 by
+        /// 90 at 40 kbps at most (on the dev servers about 17 kbps: some
+        /// 187 kbps in all, against 1.5 Mbps for 480p).
+        public static let audioOnly = Conversion(
+            bitrate: 200_000, maxWidth: 160, maxHeight: 90, audioBitrate: 160_000, audioChannels: 2, isAudioOnly: true
+        )
 
         public var videoBitrate: Int { bitrate - audioBitrate }
 

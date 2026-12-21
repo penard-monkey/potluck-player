@@ -45,6 +45,59 @@ struct ConvertedStreamTests {
         await Self.stopConverting(session, token: token)
     }
 
+    /// Audio only, as the app asks for it: the conversion with the sound
+    /// track chosen and a picture of 160 by 90 the app never shows. It
+    /// plays and seeks far ahead quickly (the server's own sound-only
+    /// stream took 17 seconds to settle after a seek: AGENTS.md, "Quality").
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func audioOnlyPlaysAndSeeks(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Potluck Awkward - Large File", token: token)
+        let session = "playerkit-audio-\(engine)-\(UUID().uuidString.prefix(8))"
+        defer { Task { await Self.stopConverting(session, token: token) } }
+
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        player.play(Self.audioOnly(item: item, session: session, token: token), from: .seconds(30))
+        #expect(await positions.reach(.seconds(31), within: .seconds(30)), "\(engine) never played the stream")
+        let seeking = ContinuousClock.now
+        await player.seek(to: .seconds(3000))
+        #expect(await positions.reach(.seconds(3001), within: .seconds(10)), "\(engine) took too long after seeking")
+        print("\(engine) audio only: playing after a seek in \(ContinuousClock.now - seeking)")
+        #expect(player.position < .seconds(3060))
+        player.stop()
+        await Self.stopConverting(session, token: token)
+    }
+
+    @Test(arguments: [PlayerEngine.mpv, .vlc])
+    func audioOnlyCarriesTheSoundTrackAskedFor(_ engine: PlayerEngine) async throws {
+        VLCEngine.install()
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Potluck Awkward - Languages and Chapters", token: token)
+        let session = "playerkit-audio-track-\(engine)-\(UUID().uuidString.prefix(8))"
+        defer { Task { await Self.stopConverting(session, token: token) } }
+        let player = try #require(engine.makePlayer())
+        defer { player.stop() }
+        let positions = Positions(player)
+        player.play(Self.audioOnly(item: item, session: session, token: token, audioStreamIndex: 2), from: .seconds(10))
+        #expect(await positions.reach(.seconds(11), within: .seconds(30)), "\(engine) never played the stream")
+        await player.seek(to: .seconds(120))
+        #expect(await positions.reach(.seconds(121), within: .seconds(10)), "\(engine) never played after seeking")
+        player.stop()
+        await Self.stopConverting(session, token: token)
+    }
+
+    /// Audio only, as `RemoteConnection.hlsStreamURL` asks for it.
+    private static func audioOnly(item: String, session: String, token: String, audioStreamIndex: Int? = nil) -> URL {
+        var components = URLComponents(url: master(item: item, session: session, token: token), resolvingAgainstBaseURL: false)!
+        let tiny = ["MaxStreamingBitrate": "200000", "VideoBitrate": "40000", "AudioBitrate": "160000", "MaxWidth": "160", "MaxHeight": "90"]
+        components.queryItems = components.queryItems!.map { URLQueryItem(name: $0.name, value: tiny[$0.name] ?? $0.value) }
+            + (audioStreamIndex.map { [URLQueryItem(name: "AudioStreamIndex", value: String($0))] } ?? [])
+        return components.url!
+    }
+
     /// The player's change of quality: the same player stops the
     /// conversion and plays the file as it is from the same place, while
     /// the app tells the server to stop converting.

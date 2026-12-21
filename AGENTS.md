@@ -277,11 +277,12 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   languages setting goes in as launch arguments: `-preferredLanguages es,en
   -subtitleMode always` (`off`, `forcedOnly`, `foreignAudio`, `always`).
 - `POTLUCK_QUALITY=3mbps` (`original`, `20mbps`, `10mbps`, `6mbps`,
-  `3mbps`, `1.5mbps`, `720kbps`) plays at that quality whatever the
+  `3mbps`, `1.5mbps`, `720kbps`, `audio`) plays at that quality whatever the
   network, as if chosen in the player. The setting per network goes in as
   launch arguments: `-qualityAtHome 3mbps -qualityAway 720kbps`.
   `POTLUCK_QUALITY_AT=15:original` changes it 15 seconds after playback
-  starts, as the menu would.
+  starts, as the menu would; several go joined by `,`
+  (`15:3mbps,30:audio`).
   `POTLUCK_QUALITY_MENU=1` shows the Quality choices once a stream plays,
   for pictures: a SwiftUI menu cannot be opened from code, so on the Mac,
   iPad and iPhone they come in a popover beside the Quality button, with
@@ -962,6 +963,46 @@ which keeps its styling).
 - The log says the level and the network kind, never the playlist's or a
   segment's address.
 
+### Audio only
+
+The last level, `StreamLevel.audioOnly` (`audio` in settings and launch
+requests), is the sound alone: to listen away from home on a thin
+connection, or to keep a small download.
+
+- **What the server sends**: the same conversion as the others, with the
+  sound track `TrackPreferences` (or the person) chose, stereo AAC at 160
+  kbps, and a picture of 160 by 90 at 40 kbps at most that the app never
+  shows (`StreamLevel.Conversion.audioOnly`); about 187 kbps in all on the
+  dev servers. No subtitles are drawn into it. It is never resolved to the
+  original.
+- **Not `/Audio/<id>/…`.** Measured on dev server a (2026-12-20): its
+  master playlist and `universal` fail for a video item (500); its
+  `main.m3u8` plays, but takes no `AudioStreamIndex` (the converter gets no
+  `-map`, so ffmpeg's own pick plays), and once the server starts
+  converting again after a seek, its segments' times start from zero:
+  mpv and VLC took 17 to 19 seconds to settle after a seek, and a download
+  carried on partway would join wrongly. `/Videos/<id>/stream.m4a` cannot
+  seek. The tiny picture seeks in 2 to 3 seconds (`ConvertedStreamTests`).
+- **On screen**: the poster over a blurred copy of it, with the title, in
+  place of the picture (`AudioOnlyBackdrop`, shared with the TV); the
+  controls stay up. Subtitles are not offered: the engines draw them into
+  the picture, which is hidden, so the menu and the TV's tab leave them
+  out and the Quality menu says so.
+- **The background**: on the iPhone and iPad it plays on when the app goes
+  to the background or the device locks (`UIBackgroundModes` `audio`,
+  already there for Picture in Picture), with Now Playing and the remote
+  commands. There is no Picture in Picture window while it plays: the
+  system opened an armed one as the app left even with automatic opening
+  off, so the window is let go of and made again when the picture comes
+  back. The screen is allowed to sleep. Tried in the iPad simulator
+  (`home` with `scripts/touch`); **untried on a device**, where mpv's
+  picture layer in the background is the thing to watch.
+- **AirPlay** sends the device's own stream, picture and all, as before;
+  audio only is left while sending and comes back with the level when the
+  picture is handed back.
+- `POTLUCK_QUALITY=audio`, and `POTLUCK_QUALITY_AT=15:3mbps,30:audio` to
+  switch back and forth.
+
 ## Plain http
 
 Remotes are reached over `https` wherever the address says so, which needs
@@ -1291,8 +1332,8 @@ TV").
 
 Films and episodes can be downloaded to the iPhone, iPad and Mac (never the
 Apple TV): held on a poster or an episode, or the button on a film's page,
-at 1080p (the default), 720p, 480p or Original. Nothing is written to a
-server.
+at 1080p (the default), 720p, 480p, Original or Audio Only. Nothing is
+written to a server.
 
 - **The core does the work** (`Downloads` module, tested with `swift test`
   against a stand-in server, and with `POTLUCK_DEV_SERVERS=1` against server
@@ -1306,7 +1347,11 @@ server.
   was when the same copy is back at the same address.
 - **A smaller size is the player's HLS conversion, fetched segment by
   segment** (`SegmentDownloads.swift`): 480p is 1.5 Mbps, 720p 3 Mbps,
-  1080p 6 Mbps (`DownloadQuality.level`). Its segments are 30 seconds
+  1080p 6 Mbps, Audio Only the player's audio only (`DownloadQuality.level`;
+  "Audio only" under "Quality": about 90 MB an hour, one MP4 whose tiny
+  picture is never shown, its subtitles kept beside it as for the others;
+  played from the device, it shows the poster and plays on in the
+  background like the stream, `DownloadsModel.isAudioOnly`). Its segments are 30 seconds
   (`RemoteConnection.downloadSegmentLength`; the player's stay at 6), and
   in the front one is on its way at a time; each is kept in `<id>.parts/`
   as it arrives, with `parts.json` saying which copy, size and segment
@@ -1444,13 +1489,14 @@ server.
   show's state ("4 of 10 Downloaded"), with Cancel Downloads (unfinished)
   and Remove Downloads (all). The Downloads list groups episodes under
   their show and season (`DownloadGroup`).
-- `POTLUCK_DOWNLOAD='Tears of Steel@480p'` downloads at launch in a debug
+- `POTLUCK_DOWNLOAD='Tears of Steel@480p'` (or `@audio`) downloads at launch in a debug
   build (with `POTLUCK_EPISODE` for a show), and `POTLUCK_TAB=downloads`
   shows the list. `POTLUCK_DOWNLOAD_SEASON='<show>@s1'` (`@all`,
   `@unwatched`, then an optional `@720p`) opens the show's page with the
   confirmation up and queues nothing; `POTLUCK_DOWNLOAD_CONFIRM=1` queues
-  it at once. `POTLUCK_DOWNLOAD_MENU=season` (or `show`) shows that menu's
-  items in a popover, for pictures. Against the servers on the virtual
+  it at once. `POTLUCK_DOWNLOAD_MENU=season` (or `show`, or `film` on a
+  film's page from `POTLUCK_OPEN`) shows that menu's items in a popover,
+  for pictures. Against the servers on the virtual
   machine only without `POTLUCK_DOWNLOAD_CONFIRM`.
   `POTLUCK_DOWNLOAD` takes several titles joined by `;`, and
   `POTLUCK_DOWNLOAD_PAUSE_ALL=20` (and `POTLUCK_DOWNLOAD_RESUME_ALL=40`)

@@ -223,6 +223,12 @@ final class DownloadsModel {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// Whether the finished file of a film or an episode is the sound
+    /// alone (downloaded at Audio Only).
+    func isAudioOnly(_ ids: [MovieID]) -> Bool {
+        all.first(where: { $0.isDone && $0.covers(ids) })?.resolvedQuality == .audio
+    }
+
     /// The subtitles kept beside the finished file of a film or an
     /// episode, with where each one is.
     func subtitles(for ids: [MovieID]) -> [(url: URL, file: SubtitleFile)] {

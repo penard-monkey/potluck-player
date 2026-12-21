@@ -43,7 +43,7 @@ enum DownloadTarget {
     /// "720p, 3 Mbps, up to 1.2 GB": what a size gives for this title.
     func label(for quality: DownloadQuality) -> String {
         let nearest = nearest
-        let name = quality == .original ? "Original" : quality.rawValue
+        let name = quality.name
         let resolved = quality.resolved(for: nearest.video, sizeInBytes: nearest.bytes, runtime: nearest.runtime)
         var bytes: Int64?
         if let conversion = resolved.conversion, let runtime = nearest.runtime {
@@ -54,14 +54,25 @@ enum DownloadTarget {
         }
         var parts = [name]
         if quality != .original, resolved == .original { parts.append("the original") }
-        if resolved != .original { parts.append(resolved.level.label) }
+        if resolved != .original, resolved != .audio { parts.append(resolved.level.label) }
         if let bytes { parts.append((resolved == .original ? "" : "up to ") + bytes.formatted(.byteCount(style: .file))) }
         return parts.joined(separator: ", ")
     }
 }
 
 /// The sizes to download at, 1080p first as the usual one.
-private let offeredSizes: [DownloadQuality] = [.p1080, .p720, .p480, .original]
+private let offeredSizes: [DownloadQuality] = [.p1080, .p720, .p480, .original, .audio]
+
+extension DownloadQuality {
+    /// What a screen calls a size: "720p", "Original", "Audio Only".
+    var name: String {
+        switch self {
+        case .original: "Original"
+        case .audio: "Audio Only"
+        default: rawValue
+        }
+    }
+}
 
 /// "Download" in a menu: the sizes, or what can be done with the download
 /// there is.
@@ -97,6 +108,9 @@ struct DownloadMenuItems: View {
 struct DownloadButton: View {
     @Environment(AppModel.self) private var app
     let target: DownloadTarget
+    /// `POTLUCK_DOWNLOAD_MENU=film`: the menu's items in a popover, for
+    /// pictures, since a menu cannot be opened from code.
+    @State private var showsItems = false
 
     var body: some View {
         let download = target.download(in: app.downloads)
@@ -118,6 +132,24 @@ struct DownloadButton: View {
         .menuStyle(.button)
         .fixedSize()
         .help(download == nil ? "Download at 1080p; hold for other sizes" : DownloadState.text(download!))
+        #if DEBUG
+        .popover(isPresented: $showsItems) {
+            List {
+                Section("Download") {
+                    ForEach(offeredSizes) { quality in
+                        Button(target.label(for: quality)) { target.start(at: quality, in: app.downloads) }
+                    }
+                }
+            }
+            .frame(minWidth: 380, minHeight: 360)
+        }
+        .task {
+            // After the page has settled, so the popover has its place.
+            guard AppModel.downloadMenuPicture == "film" else { return }
+            try? await Task.sleep(for: .seconds(1))
+            showsItems = true
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -256,7 +288,7 @@ struct EpisodeDownloadItems: View {
 
     /// "1080p, 6 Mbps".
     static func sizeName(_ quality: DownloadQuality) -> String {
-        quality == .original ? "Original" : "\(quality.rawValue), \(quality.level.label)"
+        quality == .original || quality == .audio ? quality.name : "\(quality.rawValue), \(quality.level.label)"
     }
 
     /// Works out what the choice adds and asks the person to confirm.
@@ -310,7 +342,7 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
                 ? "Every episode is already downloaded or on its way."
                 : "There are no episodes to download."
         }
-        let size = batch.quality == .original ? "Original" : batch.quality.rawValue
+        let size = batch.quality.name
         let episodes = batch.count == 1 ? "1 episode" : "\(batch.count) episodes"
         var lines: [String] = []
         if batch.estimatedBytes > 0 {
@@ -415,7 +447,7 @@ enum DownloadState {
 
     static func quality(_ download: Download) -> String {
         let quality = download.resolvedQuality ?? download.quality
-        return quality == .original ? "Original" : quality.rawValue
+        return quality.name
     }
 }
 

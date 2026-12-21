@@ -457,6 +457,13 @@ public final class RemoteConnection: Sendable {
     /// `playSessionID` ties the conversion to the playback reports and is
     /// what `stopConverting` stops. It carries the token, so it must not
     /// be logged or shown.
+    ///
+    /// Audio only (`conversion.isAudioOnly`) is the same stream with a
+    /// picture of 160 by 90 the app never shows, and no subtitles drawn
+    /// into it. The server's own sound-only stream (`/Audio/<id>/main.m3u8`)
+    /// was tried and left: it takes no `AudioStreamIndex`, and once the
+    /// server starts converting again after a seek its segments' times
+    /// start from zero, which the engines took 17 seconds to get past.
     public func hlsStreamURL(
         itemID: String, mediaSourceID: String?, conversion: StreamLevel.Conversion, playSessionID: String,
         audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, segmentLength: Int = segmentLength
@@ -481,7 +488,7 @@ public final class RemoteConnection: Sendable {
             ("BreakOnNonKeyFrames", "false"),
         ]
         if let audioStreamIndex { query.append(("AudioStreamIndex", String(audioStreamIndex))) }
-        if let subtitleStreamIndex {
+        if let subtitleStreamIndex, !conversion.isAudioOnly {
             query.append(("SubtitleStreamIndex", String(subtitleStreamIndex)))
             query.append(("SubtitleMethod", "Encode"))
         }

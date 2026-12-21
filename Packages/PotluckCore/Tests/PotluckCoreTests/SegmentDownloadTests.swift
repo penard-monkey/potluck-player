@@ -143,7 +143,7 @@ final class HLSStub: @unchecked Sendable {
         #expect(StreamLevel(name: "Original") == .original)
         #expect(StreamLevel(name: "fast") == nil)
         #expect(StreamLevel.converted.first == .mbps20)
-        #expect(StreamLevel.converted.count == 6)
+        #expect(StreamLevel.converted.count == 7)
         // A 720p file at 2 Mbps is lighter than 3 Mbps at 720p.
         #expect(StreamLevel.mbps3.resolved(width: 1280, height: 720, bitrate: 2_000_000) == .original)
         // Heavier in bitrate, or in picture: converted.

@@ -125,3 +125,77 @@ struct PersonPicture: View {
         name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
     }
 }
+
+/// In place of the picture while the sound alone plays: the title's
+/// poster over a blurred copy of it, with its name. The player's own
+/// controls go over it as over the picture.
+struct AudioOnlyBackdrop: View {
+    @Environment(AppModel.self) private var app
+    let playback: PlaybackModel
+    @State private var image: PlatformImage?
+
+    var body: some View {
+        // The blurred copy fills what there is and never sizes the screen.
+        Color.black
+            .overlay {
+                if let image {
+                    Image(platformImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 50)
+                        .opacity(0.45)
+                }
+            }
+            .clipped()
+            .overlay {
+                // The poster above the player's buttons in the middle, the
+                // name below them.
+                VStack(spacing: 0) {
+                    VStack {
+                        Spacer(minLength: 0)
+                        PosterImage(title: playback.title, systemImage: systemImage, sources: sources)
+                            .containerRelativeFrame(.vertical) { height, _ in min(320, height * 0.3) }
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .shadow(radius: 24)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .padding(.bottom, 60)
+                    VStack(spacing: 4) {
+                        Text(playback.title)
+                            .font(.title3.weight(.semibold))
+                        if let detail = playback.detail {
+                            Text(detail)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        Label("Audio Only", systemImage: "waveform")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                        Spacer(minLength: 0)
+                    }
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 32)
+                    .frame(maxHeight: .infinity)
+                    .padding(.top, 60)
+                }
+                .foregroundStyle(.white)
+                .accessibilityElement(children: .combine)
+            }
+            .task(id: sources) {
+                if let loaded = await app.posters.poster(from: sources) { image = loaded }
+            }
+    }
+
+    private var systemImage: String {
+        if case .episode = playback.item { "tv" } else { "film" }
+    }
+
+    private var sources: [PosterLoader.Source] {
+        switch playback.item {
+        case let .film(entry): app.posterSources(for: entry)
+        case let .episode(_, show): app.posterSources(for: show)
+        }
+    }
+}
