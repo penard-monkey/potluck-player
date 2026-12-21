@@ -960,8 +960,10 @@ extension DownloadManager {
             guard !isShutDown, fillingIn == nil else { return }
             let now = clock()
             for download in await store.all where download.isDone && download.subtitlesCopyID == nil && subtitleWork[download.id] == nil {
+                // Only an attempt counts as tried (`fetchSubtitles`): at launch
+                // no server has answered yet, and the download must not then
+                // wait out the interval once one does.
                 if let tried = subtitlesTriedAt[download.id], now - tried < subtitleRetryInterval { continue }
-                subtitlesTriedAt[download.id] = now
                 let isOriginal = (download.resolvedQuality ?? download.quality) == .original
                 let copies = await sources.copies(of: download.item).filter(\.isAnswering)
                 let copy = copies.first { $0.id == download.copyID } ?? copies.first { copy in

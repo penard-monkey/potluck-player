@@ -67,12 +67,14 @@ SOURCES = {
 #   large       the film ten times over with DTS audio: two hours, about 4 GB
 #   languages   three minutes with sound in English, Spanish and French, full
 #               and forced subtitles, and six named chapters
+# "beside" puts subtitle files next to the film (BESIDE_SUBTITLES), named for
+# the server, so a picture tells which server's file is showing.
 LIBRARY = {
     "a": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 180p.mp4",
-         "make": "copy", "source": "bbb-180p"},
+         "make": "copy", "source": "bbb-180p", "beside": "a"},
         {"folder": "Tears of Steel (2012) [tmdbid-133701]", "file": "Tears of Steel (2012) - 720p DTS.mkv",
-         "make": "dts-mkv", "source": "tos-720p"},
+         "make": "dts-mkv", "source": "tos-720p", "beside": "a"},
         {"folder": "Potluck Awkward - HEVC HDR10 4K", "file": "Potluck Awkward - HEVC HDR10 4K.mkv",
          "make": "hevc-hdr10", "source": "tos-720p"},
         {"folder": "Potluck Awkward - Image Subtitles", "file": "Potluck Awkward - Image Subtitles.mkv",
@@ -90,7 +92,7 @@ LIBRARY = {
     ],
     "b": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 360p.m4v",
-         "make": "copy", "source": "bbb-360p"},
+         "make": "copy", "source": "bbb-360p", "beside": "b"},
         {"folder": "Elephants Dream (2006) [tmdbid-9761]", "file": "Elephants Dream (2006) - 480p.mov",
          "make": "copy", "source": "ed-480p"},
         {"folder": "Potluck Test Pattern", "file": "Potluck Test Pattern.mp4",
@@ -319,6 +321,52 @@ def write_chapters(path, length):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# Subtitle files kept beside a film, as Jellyfin finds them: the film's own
+# name, then the language. Each caption names its track, its server and its
+# time, for the first ten minutes.
+BESIDE_SUBTITLES = [
+    # (suffix, every, text)
+    ("es.srt", 6, "Español, archivo SRT, servidor {server} {time}"),
+    ("fr.ass", 6, "Français, fichier ASS, serveur {server} {time}"),
+]
+BESIDE_LENGTH = 600
+
+
+def write_ass(path, length, every, text):
+    def stamp(seconds):
+        return f"0:{seconds // 60:02d}:{seconds % 60:02d}.00"
+    lines = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 640", "PlayResY: 360", "",
+             "[V4+ Styles]",
+             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+             "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+             "MarginL, MarginR, MarginV, Encoding",
+             # Yellow and at the top, so it is plain that the styling survived.
+             "Style: Default,Arial,24,&H0000FFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,8,"
+             "10,10,20,1", "",
+             "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    for start in range(0, length, every):
+        shown = text.format(time=f"{start // 60}:{start % 60:02d}")
+        lines.append(f"Dialogue: 0,{stamp(start)},{stamp(min(start + 4, length))},Default,,0,0,0,,{shown}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_beside(server, film):
+    """Writes the film's subtitle files that are missing."""
+    if "beside" not in film:
+        return
+    folder = HOME / "media" / server / film["folder"]
+    stem = Path(film["file"]).stem
+    for suffix, every, text in BESIDE_SUBTITLES:
+        target = folder / f"{stem}.{suffix}"
+        if target.exists():
+            continue
+        say(f"writing {target.name}")
+        partial = folder / f".partial-{target.name}"
+        line = text.replace("{server}", film["beside"])
+        (write_ass if suffix.endswith(".ass") else write_srt)(partial, BESIDE_LENGTH, every, line)
+        partial.rename(target)
+
+
 def make_film(server, film):
     folder = HOME / "media" / server / film["folder"]
     target = folder / film["file"]
@@ -431,6 +479,7 @@ def cmd_media(_args):
     for server, films in LIBRARY.items():
         for film in films:
             make_film(server, film)
+            write_beside(server, film)
     say(f"films are ready in {HOME / 'media'}")
 
 
@@ -475,6 +524,29 @@ def sign_in(server, name):
 def movies(server, token):
     query = urllib.parse.urlencode({"IncludeItemTypes": "Movie", "Recursive": "true", "Fields": "ProviderIds,Path"})
     return api(server, "GET", f"/Items?{query}", token=token)["Items"]
+
+
+def external_subtitles(server, token):
+    """How many subtitle files beside its films the server lists."""
+    query = urllib.parse.urlencode({"IncludeItemTypes": "Movie", "Recursive": "true", "Fields": "MediaStreams"})
+    count = 0
+    for item in api(server, "GET", f"/Items?{query}", token=token)["Items"]:
+        count += sum(1 for stream in item.get("MediaStreams") or []
+                     if stream.get("Type") == "Subtitle" and stream.get("IsExternal"))
+    return count
+
+
+def find_beside(server):
+    """Has the server scan again until it lists every subtitle file beside a film."""
+    token = sign_in(server, ADMIN)
+    expected = sum(len(BESIDE_SUBTITLES) for film in LIBRARY[server] if "beside" in film)
+    for second in range(120):
+        if external_subtitles(server, token) >= expected:
+            return
+        if second % 20 == 0:
+            api(server, "POST", "/Library/Refresh", token=token)
+        time.sleep(1)
+    fail(f"server {server} has not listed the subtitle files beside its films; check the library scan")
 
 
 def set_up(server):
@@ -527,6 +599,7 @@ def cmd_up(args):
         subprocess.run(["docker", "unpause", container(server)], capture_output=True)
         wait_until_answering(server)
         set_up(server)
+        find_beside(server)
     cmd_status(args)
 
 

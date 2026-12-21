@@ -57,12 +57,15 @@ import Testing
         }
     }
 
-    private func manager(_ sources: StandInSources, folder: URL, log: @escaping @Sendable (String) -> Void = { _ in }) -> DownloadManager {
+    private func manager(
+        _ sources: StandInSources, folder: URL, subtitleRetryInterval: Duration = .zero,
+        log: @escaping @Sendable (String) -> Void = { _ in }
+    ) -> DownloadManager {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         return DownloadManager(
             store: DownloadStore(dataDirectory: folder), sources: sources, configuration: configuration,
-            retryDelay: .milliseconds(50), recheckInterval: .seconds(3600), subtitleRetryInterval: .zero, log: log
+            retryDelay: .milliseconds(50), recheckInterval: .seconds(3600), subtitleRetryInterval: subtitleRetryInterval, log: log
         )
     }
 
@@ -244,7 +247,9 @@ import Testing
 
         let server = server("subtitle-before")
         let sources = StandInSources([Fixtures.a: server])
-        let manager = manager(sources, folder: folder)
+        // As in the app: a failed attempt waits ten minutes. Finding no
+        // server online is no attempt, so it must not wait at all.
+        let manager = manager(sources, folder: folder, subtitleRetryInterval: .seconds(600))
         // No server online: nothing to fetch from yet.
         await manager.start()
         await manager.subtitlesSettled()

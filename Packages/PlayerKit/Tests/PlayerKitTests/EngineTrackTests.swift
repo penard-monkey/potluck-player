@@ -49,25 +49,37 @@ import Testing
         let folder = FileManager.default.temporaryDirectory.appending(path: "beside-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        // Named as downloads name them: by index, saying nothing of itself.
+        // Named as downloads name them: by index, saying nothing of themselves.
         let srt = folder.appending(path: "7.srt")
         try Data("1\n00:00:00,500 --> 00:00:03,500\nBonjour\n\n".utf8).write(to: srt)
+        let ass = folder.appending(path: "3.ass")
+        try Data("""
+        [Script Info]
+        ScriptType: v4.00+
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:00.50,0:00:03.50,Default,,0,0,0,,Hallo
+
+        """.utf8).write(to: ass)
 
         let player = try #require(engine.makePlayer())
         defer { player.stop() }
-        player.play(file, from: .zero, subtitles: [ExternalSubtitle(url: srt, language: "fre", isForced: true)])
+        player.play(file, from: .zero, subtitles: [
+            ExternalSubtitle(url: srt, language: "fre", isForced: true),
+            ExternalSubtitle(url: ass, title: "Beside", language: "ger"),
+        ])
         #expect(await opened(player), "\(engine) never reported its tracks")
 
-        // The file's own two, then the one beside it.
-        #expect(player.subtitleTracks.count == 3)
-        if engine == .mpv {
-            // What the server said of it comes with it.
-            let beside = try #require(player.subtitleTracks.last)
-            #expect(beside.language == "fr")
-            #expect(beside.isForced)
-            #expect(beside.name == "\(TrackLanguage.name(of: "fr")) (Forced)")
-        }
-        let beside = try #require(player.subtitleTracks.last)
+        // The file's own two, then the ones beside it, with what the
+        // server said of them.
+        let tracks = player.subtitleTracks
+        #expect(tracks.map(\.language) == ["en", "es", "fr", "de"])
+        #expect(tracks.map(\.isForced) == [false, engine == .mpv, true, false])
+        #expect(tracks[2].name == "\(TrackLanguage.name(of: "fr")) (Forced)")
+        #expect(tracks[3].name.hasSuffix("Beside") || tracks[3].name.hasPrefix("Beside"))
+
+        let beside = try #require(tracks.last)
         player.selectSubtitleTrack(beside.id)
         try await Task.sleep(for: .milliseconds(300))
         #expect(player.subtitleTracks.first(where: \.isSelected)?.id == beside.id)
