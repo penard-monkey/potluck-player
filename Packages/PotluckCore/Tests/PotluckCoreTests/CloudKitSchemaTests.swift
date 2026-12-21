@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
+import CatalogCache
 import CloudKit
 import Foundation
 import Merging
@@ -42,10 +43,39 @@ struct CloudKitSchemaTests {
         #expect(CloudKitFavouritesSync.favourite(from: record) == favourite)
     }
 
+    @Test func playlistRecordsMatchTheSchema() throws {
+        let playlist = Playlist(
+            id: PlaylistID(rawValue: "6f1c"),
+            name: "Night",
+            position: 2.5,
+            isDeleted: true,
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        let record = CloudKitPlaylistsSync.record(from: playlist, in: Self.zoneID)
+        try expectRecord(record, matches: CloudKitPlaylistsSync.playlistType)
+        #expect(CloudKitPlaylistsSync.playlist(from: record) == playlist)
+        #expect(CloudKitPlaylistsSync.item(from: record) == nil)
+
+        let item = PlaylistItem(
+            playlist: playlist.id,
+            item: .episode(EpisodeNumber(season: 1, episode: 3), of: ShowID(rawValue: "tmdb:1399")),
+            position: 1.25,
+            isRemoved: true,
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_001)
+        )
+        let itemRecord = CloudKitPlaylistsSync.record(from: item, in: Self.zoneID)
+        try expectRecord(itemRecord, matches: CloudKitPlaylistsSync.itemType)
+        #expect(CloudKitPlaylistsSync.item(from: itemRecord) == item)
+        #expect(CloudKitPlaylistsSync.playlist(from: itemRecord) == nil)
+    }
+
     /// Every record type the code writes is in the file, and the file has no
     /// record type of the app's that the code does not write.
     @Test func schemaHasNoOtherRecordTypes() throws {
-        let written = [CloudKitWatchHistorySync.recordType, CloudKitFavouritesSync.recordType]
+        let written = [
+            CloudKitWatchHistorySync.recordType, CloudKitFavouritesSync.recordType,
+            CloudKitPlaylistsSync.playlistType, CloudKitPlaylistsSync.itemType,
+        ]
         // `Users` is CloudKit's own, in every container.
         #expect(Set(try Self.schema().keys) == Set(written + ["Users"]))
     }

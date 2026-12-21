@@ -7,7 +7,8 @@
 // The iCloud schema of the container iCloud.com.penard.potluckplayer, in
 // CloudKit's schema language (what `xcrun cktool export-schema` writes).
 // This file is the source of truth: the code that writes records
-// (CloudKitWatchHistorySync, CloudKitFavouritesSync) must match it, which
+// (CloudKitWatchHistorySync, CloudKitFavouritesSync,
+// CloudKitPlaylistsSync) must match it, which
 // CloudKitSchemaTests checks, and scripts/cloudkit-schema compares it with
 // the live container. Comments are removed before it is compared or
 // imported. See "iCloud schema" in AGENTS.md.
@@ -26,6 +27,39 @@ DEFINE SCHEMA
         "___modifiedBy" REFERENCE,
         "___recordID"   REFERENCE,
         isFavourite     INT64,
+        updatedAt       TIMESTAMP,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Playlist (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        isDeleted       INT64,
+        name            STRING,
+        position        DOUBLE,
+        updatedAt       TIMESTAMP,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE PlaylistItem (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        isRemoved       INT64,
+        item            STRING,
+        playlist        STRING,
+        position        DOUBLE,
         updatedAt       TIMESTAMP,
         GRANT WRITE TO "_creator",
         GRANT CREATE TO "_icloud",
