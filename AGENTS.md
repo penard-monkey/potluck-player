@@ -276,6 +276,9 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   set the speed, the sleep timer and a chapter once playback starts. The
   languages setting goes in as launch arguments: `-preferredLanguages es,en
   -subtitleMode always` (`off`, `forcedOnly`, `foreignAudio`, `always`).
+- `POTLUCK_SERVER_ENCODING=videotoolbox` pretends every server's
+  Transcoding settings, for the colour warnings of HDR films (see "HDR and
+  Dolby Vision").
 - `POTLUCK_QUALITY=3mbps` (`original`, `20mbps`, `10mbps`, `6mbps`,
   `3mbps`, `1.5mbps`, `720kbps`, `audio`) plays at that quality whatever the
   network, as if chosen in the player. The setting per network goes in as
@@ -1055,6 +1058,48 @@ connection, or to keep a small download.
 - `POTLUCK_QUALITY=audio`, and `POTLUCK_QUALITY_AT=15:3mbps,30:audio` to
   switch back and forth.
 
+### HDR and Dolby Vision
+
+- **A conversion is always SDR H.264.** Jellyfin (12.4) tone-maps an HDR
+  or Dolby Vision source to SDR whenever it converts; it never keeps HDR
+  in a conversion, and its HEVC encoding is off by default. No request
+  parameter changes either, so the levels ask for the same H.264 as for
+  SDR. Original (the file as it is) is the only way to see HDR.
+- **Whether the tone mapping happens is the server's setting.** With no
+  hardware acceleration, Jellyfin's software filter (`tonemapx`) always
+  does it, Dolby Vision 5 included (it reads the RPU): right colours, as
+  on the dev servers. With hardware acceleration only the tone mapping
+  switched on in Dashboard → Playback → Transcoding runs. On a Mac
+  (VideoToolbox) "VideoToolbox tone mapping" leaves out Dolby Vision 5 and
+  only "Enable tone mapping" (Metal) covers it. Without one, the picture
+  goes through as it is, labelled SDR: HDR10, HLG and Dolby Vision 8.1
+  look faded, and Dolby Vision 5 (IPT, no HDR10 base) turns purple and
+  green, as a person saw it on an iPad.
+- **The app says so, and changes nothing on the server.** Any account can
+  read `/System/Configuration/encoding` (`RemoteConnection.encoding`,
+  `ServerEncoding`). `VideoInfo.converted(by:)` (in `CatalogCache`,
+  `ConvertedPictureTests`) mirrors Jellyfin's `EncodingHelper` and gives
+  `.sdr`, `.toneMapped`, `.faded` or `.wrongColours`. The app reads it once
+  a launch per server, only for an HDR title (`AppModel.convertedPicture`,
+  `App/Model/ConvertedColours.swift`). When the colours would be off, the
+  Quality menu's footer says so; for Dolby Vision 5, starting a conversion
+  also shows a notice once a sitting; the TV's Quality tab marks the
+  smaller sizes; a film's or episode's download sizes say "wrong colours"
+  or "faded colours". A download made smaller keeps what the conversion
+  gave it. Audio only is never marked. A season's downloads are not marked. A server that does not
+  answer the question gets no warning.
+- **Mirror Jellyfin when it changes.** After a Jellyfin update, check its
+  `IsSwTonemapAvailable`, `IsHwTonemapAvailable`,
+  `IsVideoToolboxTonemapAvailable` and `IsIntelVppTonemapAvailable`
+  against `converted(by:)`.
+- **Test films**: "Potluck Awkward - Dolby Vision 5" and "- Dolby Vision
+  8.1" on server a (dev/README.md). At Original mpv shows both right.
+  VLC 3 does not read Dolby Vision and shows profile 5 green and purple
+  even at Original. VLC is in debug builds only, so this has no fix here.
+  The dev servers convert them right, so the warning is shown with `POTLUCK_SERVER_ENCODING=videotoolbox` in a debug
+  build (`+tonemap`, `+vttonemap` for the switches). It pretends the
+  settings; the conversion is still the server's.
+
 ## Plain http
 
 Remotes are reached over `https` wherever the address says so, which needs
@@ -1411,6 +1456,8 @@ written to a server.
   segments, starts again from nothing). A drop, a relaunch or another
   server carries on from the segments already there: another copy whose conversion starts with the same bytes
   (the same file on another server) keeps them, any other starts again.
+  Like the player's, it is SDR H.264, so an HDR film comes out as the
+  server's tone mapping makes it (see "HDR and Dolby Vision").
   It keeps one sound track and no subtitles of its own (they come as
   files beside it: "Subtitles" under "Chapters, speed, quality, sleep
   timer and languages"), and its size is an estimate until it ends. A size not smaller than the file

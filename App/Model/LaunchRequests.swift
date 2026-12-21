@@ -72,6 +72,11 @@ import UIKit
 ///   the device is chosen 15 seconds after playback starts, which shows the
 ///   hand-over, and let go of at 40, which shows the hand-back; `=15` only
 ///   chooses it. Not on the Apple TV.
+/// - `POTLUCK_SERVER_ENCODING=videotoolbox`: pretend every server converts
+///   with these Transcoding settings, for the colour warnings of HDR and
+///   Dolby Vision films (`ConvertedColours.swift`): the hardware
+///   acceleration, then `+tonemap` (Enable tone mapping) or `+vttonemap`
+///   (VideoToolbox tone mapping). The conversion itself is the server's.
 /// - `POTLUCK_SECTION=shows`: show the grid of shows (`=films` for films).
 /// - `POTLUCK_TAB=search`: open this tab (`AppTab`: home, films, shows,
 ///   genres, collections, search, downloads). On the Apple TV its own tabs
@@ -174,6 +179,19 @@ extension AppModel {
         }
         Log.playback("POTLUCK_QUALITY: playing at \(level.logName)")
         return level
+    }()
+
+    /// `POTLUCK_SERVER_ENCODING`: the Transcoding settings to pretend every
+    /// server has. Nil when not asked for.
+    static let pretendedEncoding: ServerEncoding? = {
+        guard let text = ProcessInfo.processInfo.environment["POTLUCK_SERVER_ENCODING"] else { return nil }
+        let parts = text.lowercased().split(separator: "+").map(String.init)
+        let encoding = ServerEncoding(
+            hardwareAcceleration: parts.first ?? "none", toneMapping: parts.contains("tonemap"),
+            videoToolboxToneMapping: parts.contains("vttonemap"), hardwareDecodingCodecs: ["h264", "hevc"]
+        )
+        Log.playback("POTLUCK_SERVER_ENCODING: pretending every server converts with \(encoding.hardwareAcceleration)")
+        return encoding
     }()
 
     /// `POTLUCK_QUALITY_MENU=1`: the player shows the Quality choices once
