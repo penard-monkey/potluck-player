@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import PlayerKit
+import Remotes
 import SwiftUI
 
 /// About & Licences: the app's version and licence, and every library built
@@ -13,7 +14,9 @@ import SwiftUI
 /// It goes inside a `NavigationStack`: the servers screen pushes it, and on
 /// the Mac the app menu opens it in a sheet of its own (`AboutSheet`).
 struct AboutScreen: View {
+    @Environment(AppModel.self) private var app
     private let list = LicenceList.bundled
+    @State private var versions: [RemoteID: JellyfinVersion] = [:]
 
     var body: some View {
         Form {
@@ -33,6 +36,42 @@ struct AboutScreen: View {
                 Text("Potluck Player is free software. You may use, change and share it under the terms of the Mozilla Public License 2.0.")
             }
 
+            Section {
+                LabeledContent("Playback engine", value: EngineInUse.text)
+                ForEach(app.remotes) { remote in
+                    LabeledContent(
+                        app.serverName(remote.id),
+                        value: versions[remote.id].text(health: app.health(of: remote.id))
+                    )
+                }
+            } header: {
+                Text("In Use")
+            } footer: {
+                Text("What plays your films, and the version of Jellyfin each of your servers runs.")
+            }
+
+            Section {
+                ForEach(Acknowledgements.bundled) { project in
+                    Link(destination: project.url) {
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(project.name)
+                                Text(project.line)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .multilineTextAlignment(.leading)
+                            Spacer()
+                            Image(systemName: "arrow.up.right.square")
+                        }
+                    }
+                }
+            } header: {
+                Text("Thanks")
+            } footer: {
+                Text("Potluck Player is built on the work of these projects and the people who give their time to them.")
+            }
+
             if let list {
                 section("Libraries", list.libraries(ofEngine: nil), footer: "Used to talk to your Jellyfin servers and to send feedback.")
                 ForEach(Engine.available) { engine in
@@ -50,6 +89,10 @@ struct AboutScreen: View {
             }
         }
         .formStyle(.grouped)
+        // Asked again whenever a server comes online or goes.
+        .task(id: app.remotes.filter { app.health(of: $0.id).isOnline }.map(\.id)) {
+            versions = await app.jellyfinVersions()
+        }
         .navigationTitle("About & Licences")
         #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)

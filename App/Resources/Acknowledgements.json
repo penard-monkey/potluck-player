@@ -1,0 +1,62 @@
+{
+  "comment": "The thanks About & Licences shows, on every platform. Each project names the libraries of App/Resources/Licences/licences.json it covers, and notThanked names the rest; scripts/update-licences --check fails when a library is in neither or an ID here is not in the list.",
+  "projects": [
+    {
+      "name": "Jellyfin",
+      "line": "The free media server that holds your films and shows. Potluck Player is nothing without it.",
+      "url": "https://jellyfin.org",
+      "libraries": []
+    },
+    {
+      "name": "Jellyfin SDK for Swift",
+      "line": "How the app talks to every server, kindly kept by the Jellyfin team.",
+      "url": "https://github.com/jellyfin/jellyfin-sdk-swift",
+      "libraries": ["jellyfin-sdk-swift"]
+    },
+    {
+      "name": "Swiftfin",
+      "line": "Jellyfin's own app for Apple devices, which this app learned a great deal from.",
+      "url": "https://github.com/jellyfin/Swiftfin",
+      "libraries": []
+    },
+    {
+      "name": "mpv",
+      "line": "The player behind almost every film you watch here, and MPVKit, which builds it for Apple devices.",
+      "url": "https://mpv.io",
+      "libraries": ["mpv-libmpv", "mpvkit"]
+    },
+    {
+      "name": "FFmpeg",
+      "line": "Reads and decodes nearly every file there is, inside the app and on your servers.",
+      "url": "https://ffmpeg.org",
+      "libraries": ["mpv-ffmpeg"]
+    },
+    {
+      "name": "VideoLAN",
+      "line": "VLC, VLCKit, dav1d and libbluray, and years of work for free video.",
+      "url": "https://www.videolan.org",
+      "libraries": ["vlckit-spm", "mpv-libdav1d", "mpv-libbluray", "mpv-libplacebo"]
+    },
+    {
+      "name": "Noto fonts",
+      "line": "The font Chinese subtitles are drawn with.",
+      "url": "https://notofonts.github.io",
+      "libraries": ["noto-sans-sc"]
+    }
+  ],
+  "notThanked": [
+    {
+      "why": "Libraries that come with the ones above, listed under Libraries with their licences.",
+      "libraries": [
+        "get", "swift-atomics", "swift-collections", "swift-nio", "swift-nio-transport-services", "swift-system",
+        "mpv-libass", "mpv-libfreetype", "mpv-gmp", "mpv-libfribidi", "mpv-gnutls", "mpv-libharfbuzz",
+        "mpv-libdovi", "mpv-libunibreak", "mpv-lcms2", "mpv-libluajit", "mpv-moltenvk", "mpv-nettle",
+        "mpv-openssl", "mpv-libshaderc_combined", "mpv-libuavs3d", "mpv-libuchardet"
+      ]
+    },
+    {
+      "why": "The app's own Send Feedback form, a copy of a package of its developers.",
+      "libraries": ["orfiskit"]
+    }
+  ]
+}
