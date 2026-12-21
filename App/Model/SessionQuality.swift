@@ -39,6 +39,9 @@ struct PlayableFile {
     let width: Int?
     let height: Int?
     let bitrate: Int?
+    /// Its picture, for whether the server's conversion keeps an HDR
+    /// film's colours (`AppModel.convertedPicture`).
+    let video: VideoInfo?
 
     init(_ copy: MovieCopy) {
         let source = copy.sources.first
@@ -62,6 +65,7 @@ struct PlayableFile {
 
     private init(remoteID: RemoteID, video: VideoInfo?, size: Int64?, runtime: TimeInterval?) {
         self.remoteID = remoteID
+        self.video = video
         width = video?.width
         height = video?.height
         bitrate = Self.bitrate(size: size, runtime: runtime)

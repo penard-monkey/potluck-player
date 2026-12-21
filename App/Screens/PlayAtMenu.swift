@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
+import CatalogCache
 import Remotes
 import SwiftUI
 
@@ -26,7 +27,17 @@ struct PlayAtItems: View {
             }
         } header: {
             Text("Play At")
+        } footer: {
+            // The 0.8.1 warning, whole, where a footer shows (the popover
+            // for pictures); each size also says it in a few words.
+            if let note = picture?.note { Text(note) }
         }
+    }
+
+    /// What the file's server makes of its picture when it converts it.
+    private var picture: ConvertedPicture? {
+        guard let file else { return nil }
+        return app.convertedPicture(of: file.video, on: file.remoteID)
     }
 
     private func item(_ choice: QualityChoice) -> some View {
@@ -57,12 +68,18 @@ struct PlayAtItems: View {
     private func detail(_ choice: QualityChoice, isChosen: Bool) -> String? {
         guard let level = choice.level else {
             guard let file else { return "The setting for the network" }
-            return "\(app.qualitySetting(on: file.remoteID).label) on this network"
+            let setting = app.qualitySetting(on: file.remoteID)
+            let converts = setting.conversion != nil && !setting.isAudioOnly
+                && !setting.playsAsItIs(width: file.width, height: file.height, bitrate: file.bitrate)
+            let note = converts ? picture?.shortNote.map { " · \($0)" } ?? "" : ""
+            return "\(setting.label) on this network\(note)"
         }
         var parts: [String] = []
         if isChosen { parts.append("Until you quit") }
         if let file, level.playsAsItIs(width: file.width, height: file.height, bitrate: file.bitrate) {
             parts.append("The file is lighter: plays as it is")
+        } else if level.conversion != nil, !level.isAudioOnly, let note = picture?.shortNote {
+            parts.append(note)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

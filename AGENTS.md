@@ -281,11 +281,14 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   Dolby Vision").
 - `POTLUCK_QUALITY=3mbps` (`original`, `20mbps`, `10mbps`, `6mbps`,
   `3mbps`, `1.5mbps`, `720kbps`, `audio`) plays at that quality whatever the
-  network, as if chosen in the player. The setting per network goes in as
+  network, as if chosen from a Play button or the player: every playback
+  until the app quits. The setting per network goes in as
   launch arguments: `-qualityAtHome 3mbps -qualityAway 720kbps`.
   `POTLUCK_QUALITY_AT=15:original` changes it 15 seconds after playback
-  starts, as the menu would; several go joined by `,`
-  (`15:3mbps,30:audio`).
+  starts, as the menu would (`automatic` too); several go joined by `,`
+  (`15:3mbps,30:audio`). `POTLUCK_PLAY_MENU=1` shows a film's Play
+  button's "Play At" choices in a popover, for pictures; on the TV, hold
+  Select on Play (`hold:select`), and with `scripts/touch`, `press=Play`.
   `POTLUCK_QUALITY_MENU=1` shows the Quality choices once a stream plays,
   for pictures: a SwiftUI menu cannot be opened from code, so on the Mac,
   iPad and iPhone they come in a popover beside the Quality button, with
@@ -1001,9 +1004,27 @@ which keeps its styling).
   languages (`PlaybackSettings.quality(for:)`, from `RemoteAddress.network`
   of the address in use): at home Original, away (Tailscale or the
   internet) 6 Mbps, until changed.
-- **Chosen in the player, it lasts the sitting** (`Carryover.quality`):
-  the next episode and another copy after a server stops. A change plays
-  on from the same place.
+- **Chosen, it lasts until the app quits** (`AppModel.sessionQuality`, a
+  `QualityChoice` in the core, kept in memory only): from the player's
+  Quality menu, or from a Play button held ("Play At": right-click on the
+  Mac, a long press on the iPad and iPhone, Select held on the TV) on a
+  film's page, a show's next episode, an episode, Continue Watching, a
+  playlist's Play and Shuffle, and any poster (Favourites, grids: a film,
+  or a show's next episode). Every later playback asks for it: another
+  title, the next episode or entry, another copy after a server stops,
+  the picture handed back from AirPlay or Picture in Picture. Going to the
+  background keeps it; quitting the app, or the system ending it, goes
+  back to the setting. **Automatic**, first in both menus, clears it. A
+  change in the player plays on from the same place. Downloads choose
+  their own size, and playing one is the file.
+- **The Play At menu** says what Automatic is on the file's network, marks
+  the choice in force "Until you quit", the sizes the file is lighter than
+  ("plays as it is", `StreamLevel.playsAsItIs`) and, for an HDR film, the
+  sizes whose colours the server's conversion gets wrong (see "HDR and
+  Dolby Vision"). While a size is chosen, the page says so under Play
+  (`SessionQualityNote`). The log says "Quality chosen for the session"
+  with the level, and a playback that asked for a size its file is
+  lighter than says so.
 - **A converted stream carries one sound track and draws subtitles into
   the picture.** The menus then list the file's own streams (from
   `/Items/<id>/PlaybackInfo`, `SourceStream`), chosen by
@@ -1217,8 +1238,8 @@ server.**
   so; when nothing after it can be played, the player says that and stops.
 - **One `PlaybackModel` plays it** (`PlaylistSitting`, its `playlist`):
   the end countdown goes to the next entry, Next (⌘→, the TV's panel) skips
-  to it, and `Carryover` keeps the languages, speed, quality and sleep
-  timer through it as through a show. History is kept as for any playback.
+  to it, and `Carryover` keeps the languages, speed and sleep timer
+  through it (the quality lasts longer, until the app quits) as through a show. History is kept as for any playback.
 - In the app: Playlists in the sidebar (Mac, iPad; from Home on the
   iPhone), a Playlists row on Home, a page per playlist with Play and
   Shuffle, rows greyed with the reason, drag to reorder, swipe to take
