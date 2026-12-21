@@ -7,6 +7,7 @@
 import CatalogCache
 import Downloads
 import Merging
+import PlayerKit
 import SwiftUI
 
 /// A film or an episode, as something to download.
@@ -21,10 +22,18 @@ enum DownloadTarget {
         }
     }
 
-    @MainActor func start(at quality: DownloadQuality, in downloads: DownloadsModel) {
+    @MainActor func start(at quality: DownloadQuality, sound: DownloadSound = .myLanguages, in downloads: DownloadsModel) {
         switch self {
-        case let .film(entry): downloads.download(entry, at: quality)
-        case let .episode(episode, show): downloads.download(episode, of: show, at: quality)
+        case let .film(entry): downloads.download(entry, at: quality, sound: sound)
+        case let .episode(episode, show): downloads.download(episode, of: show, at: quality, sound: sound)
+        }
+    }
+
+    /// The copy a download would come from now.
+    var copy: DownloadCopy? {
+        switch self {
+        case let .film(entry): (entry.nearestCopy ?? entry.movie.copies.first).map(DownloadCopy.init)
+        case let .episode(episode, _): (episode.nearestCopy ?? episode.episode.copies.first).map(DownloadCopy.init)
         }
     }
 
@@ -74,6 +83,33 @@ extension DownloadQuality {
     }
 }
 
+/// A size to download at: a button, or, when the file has sound in several
+/// languages and the size is a conversion (which keeps one), a menu of
+/// them: "My Languages" first, as the player would choose, then each.
+/// The original keeps every track, so it asks nothing.
+struct DownloadSizeItem: View {
+    let title: String
+    let quality: DownloadQuality
+    /// The file's sound languages, as tags, when it has several.
+    let languages: [String]
+    let start: (DownloadSound) -> Void
+
+    var body: some View {
+        if languages.isEmpty || quality == .original {
+            Button(title) { start(.myLanguages) }
+        } else {
+            Menu(title) {
+                Section("Sound") {
+                    Button("My Languages") { start(.myLanguages) }
+                    ForEach(languages, id: \.self) { tag in
+                        Button(TrackLanguage.name(of: tag)) { start(.language(tag)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// "Download" in a menu: the sizes, or what can be done with the download
 /// there is.
 struct DownloadMenuItems: View {
@@ -94,9 +130,12 @@ struct DownloadMenuItems: View {
                 Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(download) }
             }
         } else {
+            let languages = target.copy.flatMap { downloads.soundLanguages[$0.id] } ?? []
             Menu("Download", systemImage: "arrow.down.circle") {
                 ForEach(offeredSizes) { quality in
-                    Button(target.label(for: quality)) { target.start(at: quality, in: downloads) }
+                    DownloadSizeItem(title: target.label(for: quality), quality: quality, languages: languages) { sound in
+                        target.start(at: quality, sound: sound, in: downloads)
+                    }
                 }
             }
         }
@@ -132,12 +171,25 @@ struct DownloadButton: View {
         .menuStyle(.button)
         .fixedSize()
         .help(download == nil ? "Download at 1080p; hold for other sizes" : DownloadState.text(download!))
+        // The sound languages the menu offers, once per copy.
+        .task(id: target.copy?.id) { await app.downloads.loadSoundLanguages(of: target.copy) }
         #if DEBUG
         .popover(isPresented: $showsItems) {
+            let languages = target.copy.flatMap { app.downloads.soundLanguages[$0.id] } ?? []
             List {
                 Section("Download") {
                     ForEach(offeredSizes) { quality in
                         Button(target.label(for: quality)) { target.start(at: quality, in: app.downloads) }
+                    }
+                }
+                if !languages.isEmpty {
+                    Section("Sound") {
+                        Button("My Languages") { target.start(at: .standard, in: app.downloads) }
+                        ForEach(languages, id: \.self) { tag in
+                            Button(TrackLanguage.name(of: tag)) {
+                                target.start(at: .standard, sound: .language(tag), in: app.downloads)
+                            }
+                        }
                     }
                 }
             }
@@ -182,6 +234,8 @@ struct DownloadButton: View {
 struct EpisodeDownloadRequest: Identifiable {
     let id = UUID()
     let batch: EpisodeBatch
+    /// The sound the converted episodes keep.
+    var sound: DownloadSound = .myLanguages
     /// What was asked for, for the question: "Season 1", "All Episodes".
     let name: String
 }
@@ -206,12 +260,19 @@ struct EpisodeDownloadMenu: View {
     let noun: String
     @Binding var request: EpisodeDownloadRequest?
 
+    /// The copy of the first episode that has one, whose sound languages
+    /// the menu offers for all of them.
+    private var sampleCopy: DownloadCopy? {
+        episodes.lazy.compactMap { $0.nearestCopy ?? $0.episode.copies.first }.first.map(DownloadCopy.init)
+    }
+
     var body: some View {
         let state = app.downloads.state(of: episodes)
+        let languages = sampleCopy.flatMap { app.downloads.soundLanguages[$0.id] } ?? []
         Group {
             if choices.count == 1, !state.isComplete {
                 Menu {
-                    EpisodeDownloadItems(show: show, state: state, choices: choices, request: $request)
+                    EpisodeDownloadItems(show: show, state: state, choices: choices, languages: languages, request: $request)
                 } label: {
                     label(state)
                 } primaryAction: {
@@ -219,7 +280,7 @@ struct EpisodeDownloadMenu: View {
                 }
             } else {
                 Menu {
-                    EpisodeDownloadItems(show: show, state: state, choices: choices, request: $request)
+                    EpisodeDownloadItems(show: show, state: state, choices: choices, languages: languages, request: $request)
                 } label: {
                     label(state)
                 }
@@ -228,6 +289,7 @@ struct EpisodeDownloadMenu: View {
         .menuStyle(.button)
         .buttonStyle(.borderless)
         .fixedSize()
+        .task(id: sampleCopy?.id) { await app.downloads.loadSoundLanguages(of: sampleCopy) }
         .help(choices.count == 1 ? "Download the \(noun.lowercased()) at 1080p; hold for other sizes" : "Download episodes of the show")
     }
 
@@ -257,6 +319,8 @@ struct EpisodeDownloadItems: View {
     let show: ShowEntry
     let state: EpisodeDownloadState
     let choices: [EpisodeDownloadChoice]
+    /// The episodes' sound languages, when they have several.
+    var languages: [String] = []
     @Binding var request: EpisodeDownloadRequest?
 
     var body: some View {
@@ -280,8 +344,8 @@ struct EpisodeDownloadItems: View {
 
     private func sizes(for choice: EpisodeDownloadChoice) -> some View {
         ForEach(offeredSizes) { quality in
-            Button(Self.sizeName(quality)) {
-                Self.ask(choice, at: quality, show: show, app: app, request: $request)
+            DownloadSizeItem(title: Self.sizeName(quality), quality: quality, languages: languages) { sound in
+                Self.ask(choice, at: quality, sound: sound, show: show, app: app, request: $request)
             }
         }
     }
@@ -293,8 +357,13 @@ struct EpisodeDownloadItems: View {
 
     /// Works out what the choice adds and asks the person to confirm.
     @MainActor
-    static func ask(_ choice: EpisodeDownloadChoice, at quality: DownloadQuality, show: ShowEntry, app: AppModel, request: Binding<EpisodeDownloadRequest?>) {
-        request.wrappedValue = EpisodeDownloadRequest(batch: app.downloadPlan(choice.selection, of: show, at: quality), name: choice.name)
+    static func ask(
+        _ choice: EpisodeDownloadChoice, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, show: ShowEntry,
+        app: AppModel, request: Binding<EpisodeDownloadRequest?>
+    ) {
+        request.wrappedValue = EpisodeDownloadRequest(
+            batch: app.downloadPlan(choice.selection, of: show, at: quality), sound: sound, name: choice.name
+        )
     }
 }
 
@@ -322,7 +391,7 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
                 Button("OK") {}
             } else {
                 Button(asked.batch.count == 1 ? "Download 1 Episode" : "Download \(asked.batch.count) Episodes") {
-                    app.downloads.queue(asked.batch)
+                    app.downloads.queue(asked.batch, sound: asked.sound)
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -351,6 +420,9 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
             lines.append("\(episodes) at \(size), \(bytes).")
         } else {
             lines.append("\(episodes) at \(size).")
+        }
+        if case let .language(tag) = asked.sound, batch.quality != .original {
+            lines.append("Sound in \(TrackLanguage.name(of: tag)) where an episode has it.")
         }
         if batch.alreadyThere > 0 {
             lines.append(batch.alreadyThere == 1
@@ -448,6 +520,15 @@ enum DownloadState {
     static func quality(_ download: Download) -> String {
         let quality = download.resolvedQuality ?? download.quality
         return quality.name
+    }
+
+    /// "Spanish sound": the sound a converted download kept, when its file
+    /// had sound in more than one language.
+    static func sound(_ download: Download) -> String? {
+        guard (download.resolvedQuality ?? download.quality) != .original, let code = download.soundLanguage,
+              let tag = TrackLanguage.tag(code)
+        else { return nil }
+        return "\(TrackLanguage.name(of: tag)) sound"
     }
 }
 
@@ -754,7 +835,7 @@ private struct DownloadRow: View {
                         Text(showsTitle ? download.title : download.detail ?? download.title)
                             .font(.body.weight(.medium))
                             .lineLimit(1)
-                        Text([showsTitle ? download.detail : nil, DownloadState.quality(download)].compactMap { $0 }.joined(separator: " · "))
+                        Text([showsTitle ? download.detail : nil, DownloadState.quality(download), DownloadState.sound(download)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if !download.isDone {

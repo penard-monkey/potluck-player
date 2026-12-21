@@ -65,6 +65,11 @@ struct SegmentParts: Codable, Equatable {
     var copyID: CopyID
     var quality: DownloadQuality
     var durations: [TimeInterval]
+    /// The sound stream asked for (`SoundChoice`): its index in the copy,
+    /// and its language, which another copy's must match. Nil when the
+    /// server chose, and in folders of builds before 0.8.0.
+    var audioIndex: Int?
+    var audioLanguage: String?
     /// Made anew each time the folder starts again from nothing, so that
     /// a segment the system finished after a relaunch is kept only in the
     /// parts it was asked for. None in folders of builds before 0.7.2.
@@ -83,9 +88,42 @@ struct SegmentParts: Codable, Equatable {
     }
 }
 
+/// The sound stream a converted download asks the server for.
+struct SoundChoice: Equatable {
+    var index: Int
+    /// As the server gives it ("spa"), when it does.
+    var language: String?
+    /// The file's default: what the server took when none was asked for.
+    var isDefault: Bool
+}
+
 extension DownloadManager.Runner {
     /// Error statuses in a row from one copy before it is left for another.
     static let refusalsBeforeAnotherCopy = 3
+
+    /// The sound stream of `copy` to keep, from the app's chooser, and the
+    /// language noted on the download when the file has more than one.
+    /// Nil leaves it to the server: no chooser, one sound track or none,
+    /// or the copy's streams could not be listed.
+    func chooseSound(for download: Download, copy: DownloadCopy, connection: RemoteConnection) async -> SoundChoice? {
+        guard let chooseSound else { return nil }
+        let streams: [SourceStream]
+        do {
+            streams = try await connection.sourceStreams(itemID: copy.id.itemID, mediaSourceID: copy.mediaSourceID, timeout: .seconds(20))
+        } catch {
+            log("Download \(Self.label(download.id)): sound tracks could not be listed; the server chooses")
+            return nil
+        }
+        let audio = streams.filter { $0.kind == .audio }
+        guard audio.count > 1, let index = chooseSound(streams, download.sound ?? .myLanguages),
+              let stream = audio.first(where: { $0.index == index })
+        else {
+            await store.update(download.id) { $0.soundLanguage = nil }
+            return nil
+        }
+        await store.update(download.id) { $0.soundLanguage = stream.language }
+        return SoundChoice(index: index, language: stream.language, isDefault: stream.isDefault)
+    }
 
     /// Starts, or carries on, a converted download: reads the conversion's
     /// playlist, keeps the segments already on disk that belong to it, takes
@@ -94,7 +132,10 @@ extension DownloadManager.Runner {
     func beginSegments(_ download: Download, copy: DownloadCopy, connection: RemoteConnection, quality: DownloadQuality) async {
         let id = download.id
         let playSessionID = UUID().uuidString
-        guard let url = copy.convertedRequest(at: quality, from: connection, playSessionID: playSessionID) else {
+        let sound = await chooseSound(for: download, copy: copy, connection: connection)
+        guard let url = copy.convertedRequest(
+            at: quality, from: connection, playSessionID: playSessionID, audioStreamIndex: sound?.index
+        ) else {
             await retryLater(id)
             return
         }
@@ -104,7 +145,9 @@ extension DownloadManager.Runner {
         let generation: UUID
         do {
             playlist = try await connection.hlsSegments(at: url, timeout: .seconds(60))
-            (kept, generation) = try await prepare(parts, copy: copy.id, quality: quality, playlist: playlist, connection: connection)
+            (kept, generation) = try await prepare(
+                parts, copy: copy.id, quality: quality, sound: sound, playlist: playlist, connection: connection
+            )
         } catch {
             Task { try? await connection.stopConverting(playSessionID: playSessionID) }
             await segmentsFailed(id, copy: copy.id, reason: Self.reason(error))
@@ -159,14 +202,15 @@ extension DownloadManager.Runner {
     /// older build's 6-second ones) are not kept: the download starts
     /// again. Also gives the folder's generation, new when it starts again.
     private func prepare(
-        _ parts: URL, copy: CopyID, quality: DownloadQuality, playlist: HLSMediaPlaylist, connection: RemoteConnection
+        _ parts: URL, copy: CopyID, quality: DownloadQuality, sound: SoundChoice?, playlist: HLSMediaPlaylist,
+        connection: RemoteConnection
     ) async throws -> (Set<Int>, UUID) {
         let manager = FileManager.default
         let initFile = SegmentJob.initFile(in: parts)
         var keeps = false
         let saved = SegmentParts.read(in: parts)
         if let saved, saved.quality == quality, saved.durations == playlist.durations,
-           manager.fileExists(atPath: initFile.path)
+           manager.fileExists(atPath: initFile.path), Self.sameSound(saved, sound, copy: copy)
         {
             if saved.copyID == copy {
                 keeps = true
@@ -185,13 +229,30 @@ extension DownloadManager.Runner {
             FileProtection.apply(to: parts)
         }
         let generation = keeps ? saved?.generation ?? UUID() : UUID()
-        try SegmentParts(copyID: copy, quality: quality, durations: playlist.durations, generation: generation).write(in: parts)
+        try SegmentParts(
+            copyID: copy, quality: quality, durations: playlist.durations, audioIndex: sound?.index,
+            audioLanguage: sound?.language, generation: generation
+        ).write(in: parts)
         let names = (try? manager.contentsOfDirectory(atPath: parts.path)) ?? []
         let indexes = names.compactMap { name -> Int? in
             guard name.hasSuffix(".m4s") else { return nil }
             return Int(name.dropLast(4))
         }
         return (Set(indexes.filter { (0 ..< playlist.segments.count).contains($0) }), generation)
+    }
+
+    /// Whether segments cut with the sound of `saved` carry on with
+    /// `sound`. The same copy: the same stream, or none asked for before
+    /// (the server took the default) and the default now. Another copy:
+    /// the same language, since its streams are numbered its own way. The
+    /// initialisation segment cannot tell: two AAC tracks start alike.
+    static func sameSound(_ saved: SegmentParts, _ sound: SoundChoice?, copy: CopyID) -> Bool {
+        if saved.copyID == copy {
+            guard let index = saved.audioIndex else { return sound == nil || sound?.isDefault == true }
+            return index == sound?.index
+        }
+        guard saved.audioIndex != nil || sound != nil else { return true }
+        return saved.audioIndex != nil && sound != nil && saved.audioLanguage == sound?.language
     }
 
     /// Starts or stops queuing ahead; starting hands every running

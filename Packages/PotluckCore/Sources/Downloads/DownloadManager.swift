@@ -37,6 +37,10 @@ import Synchronization
 /// Nothing it logs names a title, a file or an address: a download is
 /// named by the start of its own ID.
 public final class DownloadManager: NSObject, @unchecked Sendable {
+    /// Picks the index of the sound stream to keep from a copy's streams
+    /// and the download's wish; nil for the server's own choice.
+    public typealias SoundChooser = @Sendable (_ streams: [SourceStream], _ sound: DownloadSound) -> Int?
+
     public let store: DownloadStore
     private let runner: Runner
     private var session: URLSession!
@@ -56,7 +60,10 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     /// background). `subtitleRetryInterval` is how long a finished download
     /// whose subtitles could not be fetched waits before they are tried
     /// again. `clock` gives the time the speeds are measured by; tests set
-    /// it instead of waiting.
+    /// it instead of waiting. `chooseSound` picks the sound stream a
+    /// converted download keeps from the copy's streams (the app's
+    /// `TrackPreferences`); nil, or none chosen, leaves it to the server,
+    /// which takes the file's default.
     public init(
         store: DownloadStore,
         sources: any DownloadSources,
@@ -69,6 +76,7 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
         queuesAhead: Bool = false,
         subtitleRetryInterval: Duration = .seconds(600),
         clock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        chooseSound: SoundChooser? = nil,
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.store = store
@@ -76,7 +84,7 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
             store: store, sources: sources, retryDelay: retryDelay, maxRetryDelay: maxRetryDelay,
             recheckInterval: recheckInterval, segmentWindow: max(1, segmentWindow),
             queueAheadLimit: max(1, queueAheadLimit), queuesAhead: queuesAhead,
-            subtitleRetryInterval: subtitleRetryInterval, clock: clock, log: log
+            subtitleRetryInterval: subtitleRetryInterval, clock: clock, chooseSound: chooseSound, log: log
         )
         super.init()
         let queue = OperationQueue()
@@ -108,8 +116,11 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     /// Adds a download and starts it when its turn comes. An item already
     /// downloaded or on its way is returned as it is.
     @discardableResult
-    public func download(_ item: DownloadItem, title: String, detail: String? = nil, quality: DownloadQuality, runtime: TimeInterval? = nil) async -> Download {
-        let added = await store.add(Download(item: item, title: title, detail: detail, quality: quality, runtime: runtime))
+    public func download(
+        _ item: DownloadItem, title: String, detail: String? = nil, quality: DownloadQuality, sound: DownloadSound? = nil,
+        runtime: TimeInterval? = nil
+    ) async -> Download {
+        let added = await store.add(Download(item: item, title: title, detail: detail, quality: quality, sound: sound, runtime: runtime))
         await runner.pump()
         return added
     }
@@ -347,6 +358,7 @@ extension DownloadManager {
         var queuesAhead: Bool
         let subtitleRetryInterval: Duration
         let clock: @Sendable () -> ContinuousClock.Instant
+        let chooseSound: SoundChooser?
         let log: @Sendable (String) -> Void
         nonisolated(unsafe) var session: URLSession!
 
@@ -395,8 +407,10 @@ extension DownloadManager {
             store: DownloadStore, sources: any DownloadSources, retryDelay: Duration, maxRetryDelay: Duration,
             recheckInterval: Duration, segmentWindow: Int, queueAheadLimit: Int, queuesAhead: Bool,
             subtitleRetryInterval: Duration,
-            clock: @escaping @Sendable () -> ContinuousClock.Instant, log: @escaping @Sendable (String) -> Void
+            clock: @escaping @Sendable () -> ContinuousClock.Instant, chooseSound: SoundChooser?,
+            log: @escaping @Sendable (String) -> Void
         ) {
+            self.chooseSound = chooseSound
             self.store = store
             self.sources = sources
             self.retryDelay = retryDelay

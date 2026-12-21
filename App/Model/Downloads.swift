@@ -5,11 +5,13 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 #if !os(tvOS)
+import CatalogCache
 import Downloads
 import Foundation
 import HealthChecks
 import Merging
 import Observation
+import PlayerKit
 import Remotes
 #if os(iOS)
 import UIKit
@@ -29,6 +31,7 @@ final class DownloadsModel {
 
     @ObservationIgnored let manager: DownloadManager
     @ObservationIgnored private let library: MergedLibrary
+    @ObservationIgnored private let remotes: RemoteStore
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
     /// The one the app made, for the system's call when it wakes the app
@@ -61,6 +64,7 @@ final class DownloadsModel {
 
     init(dataDirectory: URL, library: MergedLibrary, store: RemoteStore, health: HealthMonitor) {
         self.library = library
+        remotes = store
         #if os(iOS)
         // Carries on while the app is in the background or suspended, and
         // the system wakes the app when it ends.
@@ -94,6 +98,7 @@ final class DownloadsModel {
             sources: LibrarySources(library: library, store: store, health: health),
             configuration: configuration,
             queuesAhead: queuesAhead,
+            chooseSound: { streams, sound in Self.chooseSound(in: streams, sound) },
             log: { Log.app($0) }
         )
         Self.current = self
@@ -255,21 +260,63 @@ final class DownloadsModel {
         return !speeds.isEmpty && speeds.allSatisfy(\.isStalled)
     }
 
+    // MARK: Sound
+
+    /// The languages a copy has sound in, as tags in the file's order, by
+    /// copy: fetched when a title's page opens (`loadSoundLanguages`), so
+    /// that its download menus can offer them. A copy with sound in one
+    /// language or none has an empty list.
+    private(set) var soundLanguages: [CopyID: [String]] = [:]
+
+    /// Asks the copy's server which sound tracks it has, once per copy.
+    func loadSoundLanguages(of copy: DownloadCopy?) async {
+        guard let copy, soundLanguages[copy.id] == nil,
+              let connection = try? await remotes.connection(for: copy.id.remoteID),
+              let streams = try? await connection.sourceStreams(
+                  itemID: copy.id.itemID, mediaSourceID: copy.mediaSourceID, timeout: .seconds(8)
+              )
+        else { return }
+        soundLanguages[copy.id] = Self.languagesWithSound(in: streams)
+    }
+
+    /// The languages to offer: each sound track's, once, when there are
+    /// two or more.
+    nonisolated static func languagesWithSound(in streams: [SourceStream]) -> [String] {
+        let tags = TrackLanguage.tags(streams.filter { $0.kind == .audio }.compactMap(\.language))
+        return tags.count > 1 ? tags : []
+    }
+
+    /// The sound stream a converted download keeps: in the language asked
+    /// for, else as the player would choose it from the person's languages.
+    nonisolated static func chooseSound(in streams: [SourceStream], _ sound: DownloadSound) -> Int? {
+        let audio = streams.filter { $0.kind == .audio }.map { stream in
+            PlayerTrack(
+                id: stream.index, title: stream.title, languageCode: stream.language, isForced: false,
+                isDefault: stream.isDefault, isSelected: false, fallbackName: ""
+            )
+        }
+        var preferences = PlaybackSettings.trackPreferences
+        if case let .language(tag) = sound { preferences.languages = TrackLanguage.tags([tag] + preferences.languages) }
+        return preferences.choose(audio: audio, subtitles: []).audio
+    }
+
     // MARK: Changing
 
-    func download(_ entry: LibraryEntry, at quality: DownloadQuality = .standard) {
+    func download(_ entry: LibraryEntry, at quality: DownloadQuality = .standard, sound: DownloadSound = .myLanguages) {
         let item = DownloadItem.film(entry.id)
         Log.app("Download asked for \(Log.labels.film(entry.id)) at \(quality.rawValue)")
         Task {
-            await manager.download(item, title: entry.movie.title, quality: quality, runtime: entry.movie.runtime)
+            await manager.download(item, title: entry.movie.title, quality: quality, sound: sound, runtime: entry.movie.runtime)
             continueInBackground()
         }
     }
 
-    func download(_ episode: EpisodeEntry, of show: ShowEntry, at quality: DownloadQuality = .standard) {
+    func download(
+        _ episode: EpisodeEntry, of show: ShowEntry, at quality: DownloadQuality = .standard, sound: DownloadSound = .myLanguages
+    ) {
         var download = Download(
             item: .episode(episode.id, show: show.id), title: show.show.title, detail: episode.episode.label,
-            quality: quality, runtime: episode.nearestCopy?.runtime ?? episode.episode.runtime
+            quality: quality, sound: sound, runtime: episode.nearestCopy?.runtime ?? episode.episode.runtime
         )
         // A file holding several episodes brings the others too.
         if let copy = episode.nearestCopy ?? episode.episode.copies.first { download.cover(DownloadCopy(copy)) }
@@ -280,12 +327,18 @@ final class DownloadsModel {
         }
     }
 
-    /// Queues every download of a season or a show, in order.
-    func queue(_ batch: EpisodeBatch) {
+    /// Queues every download of a season or a show, in order, each
+    /// keeping `sound` when converted.
+    func queue(_ batch: EpisodeBatch, sound: DownloadSound = .myLanguages) {
         guard !batch.isEmpty else { return }
         Log.app("Downloads asked for \(batch.count) episodes of \(Log.labels.show(batch.show)) at \(batch.quality.rawValue)")
+        let downloads = batch.downloads.map { download in
+            var download = download
+            download.sound = sound == .myLanguages ? nil : sound
+            return download
+        }
         Task {
-            await manager.download(batch.downloads)
+            await manager.download(downloads)
             continueInBackground()
         }
     }
