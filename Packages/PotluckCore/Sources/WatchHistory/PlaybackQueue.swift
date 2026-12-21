@@ -152,11 +152,16 @@ public struct PlaylistCatalog: Sendable {
     }
 }
 
-/// What a playlist plays in one sitting, in order or shuffled, and how it
-/// goes on from one entry to the next.
-public struct PlaylistQueue: Sendable, Equatable {
+/// What one sitting in the player goes through, in order, and how it goes
+/// on from one entry to the next and back: a playlist (in order or
+/// shuffled), a show's episodes, or a collection's films.
+public struct PlaybackQueue: Sendable, Equatable {
     /// Every film and episode, each once, in the order they play.
     public let entries: [PlaylistEntry]
+
+    /// How far into an entry Previous goes back to its start rather than
+    /// to the entry before it.
+    public static let previousRestartsAfter: Duration = .seconds(5)
 
     /// The playlist's rows flattened in their order. A film or episode
     /// that comes twice (a show and one of its episodes) plays the first
@@ -170,11 +175,29 @@ public struct PlaylistQueue: Sendable, Equatable {
     /// order on every device and every run.
     public init(rows: [PlaylistRow], shuffledWith seed: UInt64) {
         var generator = SeededGenerator(seed: seed)
-        entries = PlaylistQueue(rows: rows).entries.shuffled(using: &generator)
+        entries = PlaybackQueue(rows: rows).entries.shuffled(using: &generator)
     }
 
     public init(entries: [PlaylistEntry]) {
         self.entries = entries
+    }
+
+    /// A show's episodes in order, as the next-episode rules have them:
+    /// every numbered episode outside the specials, across seasons.
+    public init(show: ShowEntry) {
+        entries = show.regularEpisodes.map { .episode($0, of: show) }
+    }
+
+    /// A collection's films, in the collection's order.
+    public init(collection: LibraryIndex.Collection) {
+        var seen: Set<MovieID> = []
+        entries = collection.movies.map(PlaylistEntry.film).filter { seen.insert($0.id).inserted }
+    }
+
+    /// Where `entry` is, looked up under any of its IDs.
+    public func index(of entry: PlaylistEntry) -> Int? {
+        let ids = Set(entry.allIDs)
+        return entries.firstIndex { $0.id == entry.id } ?? entries.firstIndex { $0.allIDs.contains(where: ids.contains) }
     }
 
     /// Where to go on to after the entry at `index` (nil to start).
@@ -208,6 +231,63 @@ public struct PlaylistQueue: Sendable, Equatable {
             skipped.append(current(entry) ?? entry)
         }
         return Step(next: nil, entry: nil, skipped: skipped)
+    }
+}
+
+extension PlaybackQueue {
+    /// True when anything comes after the entry at `index`, playable now
+    /// or not, leaving out what `covered` has played already.
+    public func hasEntry(after index: Int, covered: Set<MovieID> = []) -> Bool {
+        entries.indices.contains { $0 > index && !entries[$0].allIDs.contains(where: covered.contains) }
+    }
+
+    /// True when anything comes before the entry at `index`, leaving out
+    /// what is in the file playing now (`playing`).
+    public func hasEntry(before index: Int, playing: Set<MovieID> = []) -> Bool {
+        entries.indices.contains { $0 < index && !entries[$0].allIDs.contains(where: playing.contains) }
+    }
+
+    /// The nearest entry before `index` that can be played now. `playing`
+    /// holds the history IDs of the file playing now, whose other episodes
+    /// are passed over. `skipped` lists what was stepped over, nearest
+    /// first; with no `next`, everything before.
+    public func step(
+        before index: Int, playing: Set<MovieID> = [], current: (PlaylistEntry) -> PlaylistEntry? = { $0 }
+    ) -> Step {
+        var skipped: [PlaylistEntry] = []
+        for position in entries.indices.reversed() where position < index {
+            let entry = entries[position]
+            if entry.allIDs.contains(where: playing.contains) { continue }
+            if let fresh = current(entry), fresh.isPlayable {
+                return Step(next: position, entry: fresh, skipped: skipped)
+            }
+            skipped.append(current(entry) ?? entry)
+        }
+        return Step(next: nil, entry: nil, skipped: skipped)
+    }
+
+    /// What Previous does, `position` into the entry at `index`.
+    public enum Back: Sendable, Equatable {
+        /// Back to the start of the entry playing.
+        case restart
+        /// To the entry at `index`.
+        case entry(Int, PlaylistEntry)
+        /// Nothing before it can be played now; `skipped` is what there is,
+        /// nearest first. Empty at the first entry.
+        case none(skipped: [PlaylistEntry])
+    }
+
+    /// The usual rule of a media player: more than
+    /// `previousRestartsAfter` into the entry, back to its start; else the
+    /// entry before.
+    public func back(
+        from index: Int, at position: Duration, playing: Set<MovieID> = [],
+        current: (PlaylistEntry) -> PlaylistEntry? = { $0 }
+    ) -> Back {
+        if position > Self.previousRestartsAfter { return .restart }
+        let step = step(before: index, playing: playing, current: current)
+        if let next = step.next, let entry = step.entry { return .entry(next, entry) }
+        return .none(skipped: step.skipped)
     }
 }
 
