@@ -90,6 +90,13 @@ playback engines make this a condition of giving the app to anyone.
   binary the table does not know or takes one from a different build; look
   up what the new build is made from (the build repository's own
   `main.swift` names the version) and update the entry.
+- **Thanks**, in the same screen, come from `App/Resources/Acknowledgements.json`
+  (edited by hand, read by both targets): each project names the libraries
+  of `licences.json` it covers, and `notThanked` the rest. `--check` fails
+  when a library is in neither, so a new library means a line there too.
+  The screen's In Use section gives the engine's version from
+  `licences.json` and each server's Jellyfin version
+  (`RemoteStore.jellyfinVersion`, `/System/Info/Public` with no token).
 - The screen leaves out the libraries of an engine that is not built in.
   For VLC it lists VLCKit only, not the libraries inside it: see
   docs/release.md before putting VLC in a build that goes to other people.
