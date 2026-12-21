@@ -74,13 +74,12 @@ final class PlaybackModel: Identifiable {
     }
 
     /// What a sitting keeps from one episode to the next: the speed, the
-    /// tracks and the quality chosen by hand, and the sleep timer.
+    /// tracks chosen by hand, and the sleep timer. The quality chosen lasts
+    /// longer, until the app quits (`AppModel.sessionQuality`).
     struct Carryover {
         var rate = 1.0
         var tracks = TrackOverride()
         var sleepTimer: SleepTimer?
-        /// Nil follows the setting for the network the server is reached on.
-        var quality: StreamLevel?
     }
 
     let item: Item
@@ -146,10 +145,17 @@ final class PlaybackModel: Identifiable {
     /// The app is closing the window to show the picture here again.
     @ObservationIgnored private var bringingBack = false
     #endif
-    /// The quality asked for: the person's choice in this sitting, else the
-    /// setting for the network the server is reached on. Nil when there is
+    /// The quality asked for: the person's choice until the app quits
+    /// (`AppModel.sessionQuality`), else the setting for the network the
+    /// server is reached on. Nil when there is
     /// no choice to make: a download, or AirPlay.
     private(set) var quality: StreamLevel?
+    /// What Automatic plays on the network the server is reached on (the
+    /// setting); nil when there is no choice to make.
+    var automaticQuality: StreamLevel? {
+        guard quality != nil, let network else { return nil }
+        return PlaybackSettings.quality(for: network)
+    }
     /// Said under the Quality menu when the file plays as it is although a
     /// conversion was asked for: it is lighter than the level.
     private(set) var qualityNote: String?
@@ -200,8 +206,9 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     /// The tracks the person chose by hand during this sitting.
     @ObservationIgnored private var trackOverride: TrackOverride
-    /// The quality chosen by hand in this sitting, by the menu.
-    @ObservationIgnored private var chosenQuality: StreamLevel?
+    /// The kind of network the stream's server is reached on, for the
+    /// setting a change back to automatic goes to.
+    @ObservationIgnored private var network: RemoteAddress.Network?
     /// The server's conversion in use, to stop once it is left.
     @ObservationIgnored private var conversion: (connection: RemoteConnection, playSessionID: String)?
     /// The sound and subtitle streams of the copy, for a converted stream,
@@ -233,11 +240,6 @@ final class PlaybackModel: Identifiable {
         self.playlist = playlist
         rate = carryover.rate
         trackOverride = carryover.tracks
-        #if DEBUG
-        chosenQuality = carryover.quality ?? AppModel.launchQuality
-        #else
-        chosenQuality = carryover.quality
-        #endif
         switch item {
         case let .film(entry):
             title = entry.movie.title
@@ -264,7 +266,7 @@ final class PlaybackModel: Identifiable {
     /// What the next episode keeps from this one.
     var carryover: Carryover {
         Carryover(
-            rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer, quality: chosenQuality
+            rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer
         )
     }
 
@@ -380,7 +382,10 @@ final class PlaybackModel: Identifiable {
         self.session = session
         phase = .loading
         lastMovement = .now
-        let how = stream.level.map { " at \($0.logName)" } ?? ""
+        var how = stream.level.map { " at \($0.logName)" } ?? ""
+        if let quality, let level = stream.level, quality != level {
+            how += " (\(quality.logName) asked, the file is lighter)"
+        }
         Log.playback("Playing \(logItem) from \(logName)\(how), \(connection.address.network.phrase), at \(position.formattedAsTime)")
         streamSubtitles = stream.subtitles
         player.play(stream.url, from: position, subtitles: stream.subtitles)
@@ -538,12 +543,15 @@ final class PlaybackModel: Identifiable {
         Log.playback("Speed \(rate.formattedAsRate)")
     }
 
-    /// Plays on at another quality from the same position. It lasts for
-    /// the rest of the sitting: the next episode, and another copy.
-    func setQuality(_ level: StreamLevel) {
+    /// Plays on at another quality from the same position. It lasts until
+    /// the app quits: this sitting, and every playback after it
+    /// (`AppModel.chooseQuality`). Automatic goes back to the setting for
+    /// the network.
+    func setQuality(_ choice: QualityChoice) {
         guard quality != nil else { return }
-        chosenQuality = level
-        // The default for the network is already playing: it stays.
+        app.chooseQuality(choice)
+        let level = choice.wanted(setting: PlaybackSettings.quality(for: network ?? .local))
+        // What is asked for is already playing: it stays.
         guard level != quality else { return }
         Log.playback("Quality \(level.logName)")
         restartStream()
@@ -846,8 +854,8 @@ final class PlaybackModel: Identifiable {
 
     /// The stream for the player in use: for an AirPlay device, the
     /// server's converted version for TVs; otherwise the quality asked for
-    /// (`chosenQuality`, else the setting for the network the server is
-    /// reached on): the file as it is, or the server's conversion at that
+    /// (the one chosen until the app quits, else the setting for the
+    /// network the server is reached on): the file as it is, or the server's conversion at that
     /// level, with the sound and subtitles the person's languages ask for.
     private func stream(of copy: Copy, from connection: RemoteConnection, playSessionID: String) async -> Stream? {
         #if os(iOS)
@@ -864,9 +872,14 @@ final class PlaybackModel: Identifiable {
                 .map { Stream(url: $0, isConverted: false, level: nil) }
         }
         #endif
-        let wanted = chosenQuality ?? PlaybackSettings.quality(for: connection.address.network)
+        network = connection.address.network
+        let decision = app.sessionQuality.decide(
+            setting: PlaybackSettings.quality(for: connection.address.network),
+            width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate
+        )
+        let wanted = decision.wanted
         quality = wanted
-        let level = wanted.resolved(width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate)
+        let level = decision.played
         guard let conversion = level.conversion else {
             // Not worth waiting for to start the file as it is.
             convertedPicture = app.convertedPicture(of: copy.video, on: copy.remoteID)
@@ -1226,8 +1239,7 @@ extension PlaybackModel {
             case let .film(copy): (copy.sources.first?.sizeInBytes, copy.runtime)
             case let .episode(copy): (copy.sources.first?.sizeInBytes, copy.runtime)
             }
-            guard let size, let runtime, runtime > 0, size > 0 else { return nil }
-            return Int(Double(size) * 8 / runtime)
+            return PlayableFile.bitrate(size: size, runtime: runtime)
         }
     }
 }
@@ -1646,7 +1658,7 @@ extension PlaybackModel {
 
     /// The stream AVPlayer is given for the window.
     private func pictureInPictureStream(of copy: Copy, from connection: RemoteConnection, playSessionID: String) async -> Stream? {
-        let wanted = chosenQuality ?? quality ?? PlaybackSettings.quality(for: connection.address.network)
+        let wanted = app.sessionQuality.level ?? quality ?? PlaybackSettings.quality(for: connection.address.network)
         let level = wanted.resolved(width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate)
         if level.conversion == nil, Self.avPlayerOpens(copy.container) {
             return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)

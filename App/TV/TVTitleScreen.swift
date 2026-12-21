@@ -86,6 +86,8 @@ struct TVTitleScreen: View {
                             systemImage: "play.fill"
                         )
                     }
+                    // Select held: the sizes to play at until the app quits.
+                    .contextMenu { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
                     if resume > 0 {
                         Button("From the Beginning") { app.play(entry, fromBeginning: true) }
                     }
@@ -103,6 +105,7 @@ struct TVTitleScreen: View {
             }
             .fixedSize()
             .focusSection()
+            SessionQualityNote()
 
             if let overview = movie.overview, !overview.isEmpty {
                 Text(overview)

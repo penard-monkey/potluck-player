@@ -97,11 +97,14 @@ struct TVPlaylistScreen: View {
                         } label: {
                             Label("Play", systemImage: "play.fill")
                         }
+                        // Select held: the sizes to play at until the app quits.
+                        .contextMenu { PlayAtItems(file: nil) { app.playPlaylist(id) } }
                         Button {
                             app.playPlaylist(id, shuffled: true)
                         } label: {
                             Label("Shuffle", systemImage: "shuffle")
                         }
+                        .contextMenu { PlayAtItems(file: nil) { app.playPlaylist(id, shuffled: true) } }
                     }
                     .disabled(!canPlay)
                     .frame(maxWidth: .infinity, alignment: .leading)

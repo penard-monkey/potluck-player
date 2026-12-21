@@ -19,8 +19,10 @@
 #                          <folder>/dragging.png taken during it
 #     value                the time bar's value, printed in the output
 #     button=Pause         a tap on the button of that name
+#     press=Resume         a long press on the first button whose name starts so
 #     home                 the home gesture: the app goes to the background
 #     activate             back to the app, as its icon does
+#     relaunch             the app quits for good and starts again
 #     wait=3               three seconds
 #     shot=name            a picture, <folder>/name.png
 # NAME=value pairs are the app's launch requests (AGENTS.md), such as

@@ -98,6 +98,8 @@ struct TVShowScreen: View {
                             systemImage: "play.fill"
                         )
                     }
+                    // Select held: the sizes to play at until the app quits.
+                    .contextMenu { PlayAtItems(file: PlayableFile(next.episode)) { app.play(next.episode, of: entry) } }
                 }
                 Button {
                     app.setPlayed(!isWatched, for: entry.episodes)
@@ -112,6 +114,7 @@ struct TVShowScreen: View {
             }
             .fixedSize()
             .focusSection()
+            SessionQualityNote()
 
             if reason == nil, let next, let why = next.episode.unavailableReason(serverName: app.serverName) {
                 Label("\(next.episode.episode.shortLabel) cannot be played now: \(why)", systemImage: "wifi.slash")
@@ -343,6 +346,9 @@ private struct TVEpisodeCard: View {
         .contextMenu {
             if reason == nil {
                 Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
+                Menu("Play At") {
+                    PlayAtItems(file: PlayableFile(episode)) { app.play(episode, of: show) }
+                }
             }
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
                 app.setPlayed(!isPlayed, for: [episode])
