@@ -63,6 +63,9 @@
   "vendored": {
     "orfiskit": {
       "revision": "ecd5c2048be06cc5c27fbd7497d7580da554aa20"
+    },
+    "noto-sans-sc": {
+      "revision": "f8d157532fbfaeda587e826d4cd5b21a49186f7c"
     }
   },
   "app": {
@@ -606,6 +609,21 @@
       "platforms": [
         "macOS",
         "iOS"
+      ]
+    },
+    {
+      "id": "noto-sans-sc",
+      "name": "Noto Sans SC",
+      "version": "f8d157532fbf",
+      "licence": "OFL-1.1",
+      "homepage": "https://github.com/notofonts/noto-cjk",
+      "source": "https://github.com/penard-monkey/potluck-player/tree/main/App/Resources/SubtitleFonts",
+      "note": "The font Chinese subtitles are drawn with. A copy is kept in Potluck Player's own source code, where its version is recorded.",
+      "texts": [
+        {
+          "title": "SIL Open Font License 1.1",
+          "file": "OFL-1.1-6a73f954.txt"
+        }
       ]
     }
   ]

@@ -48,11 +48,17 @@ targetTemplates:
       - path: App
         excludes:
           - Resources/Licences
+          - Resources/SubtitleFonts
           # The Apple TV's own screens: the PotluckPlayerTV target below.
           - TV
       # The licences shown in About & Licences, written by
       # scripts/update-licences. Copied into the app as one folder.
       - path: App/Resources/Licences
+        type: folder
+        buildPhase: resources
+      # The font Chinese subtitles are drawn with (`SubtitleFonts` in
+      # PlayerKit), as one folder, its licence with it.
+      - path: App/Resources/SubtitleFonts
         type: folder
         buildPhase: resources
     # Written to App/Info.plist by `xcodegen generate` (not committed) and
@@ -173,6 +179,7 @@ targets:
       - path: App
         excludes:
           - Resources/Licences
+          - Resources/SubtitleFonts
           # The other platforms' entry point, window and screens.
           - PotluckPlayerApp.swift
           - ContentView.swift
@@ -204,6 +211,9 @@ targets:
           # The other app's generated Info.plist.
           - Info.plist
       - path: App/Resources/Licences
+        type: folder
+        buildPhase: resources
+      - path: App/Resources/SubtitleFonts
         type: folder
         buildPhase: resources
     # Written to App/TV/Info.plist by `xcodegen generate` (not committed).

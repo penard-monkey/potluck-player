@@ -23,6 +23,17 @@ public enum DownloadItem: Codable, Sendable, Hashable {
     }
 }
 
+/// Which sound track a download at a smaller size keeps: a conversion
+/// carries one. The original keeps every track the file has.
+public enum DownloadSound: Codable, Sendable, Hashable {
+    /// The first of the person's languages the copy has sound in, as the
+    /// player would choose it.
+    case myLanguages
+    /// Sound in this language (a tag, "es", "pt-BR"), whichever copy it
+    /// comes from.
+    case language(String)
+}
+
 /// One film or episode kept on the device, or on its way there.
 ///
 /// Kept in the data folder with the others (`downloads.json`), never in
@@ -63,6 +74,14 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     /// The size being downloaded: the one asked for, or the original when
     /// the file is not larger than it. Set once a copy is chosen.
     public var resolvedQuality: DownloadQuality?
+    /// The sound a converted download keeps. Nil means
+    /// `DownloadSound.myLanguages`, and is what lists saved before it read
+    /// as.
+    public var sound: DownloadSound?
+    /// The language of the sound track a converted download keeps, as the
+    /// server gives it, when the file had sound in more than one: what the
+    /// list says. Nil for the original and for a file with one.
+    public var soundLanguage: String?
     /// The copy it comes, or came, from.
     public var copyID: CopyID?
     /// For an episode in a file holding several: the history IDs of the
@@ -101,12 +120,16 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     public let addedAt: Date
     public var finishedAt: Date?
 
-    public init(item: DownloadItem, title: String, detail: String? = nil, quality: DownloadQuality, runtime: TimeInterval? = nil, id: UUID = UUID(), addedAt: Date = .now) {
+    public init(
+        item: DownloadItem, title: String, detail: String? = nil, quality: DownloadQuality, sound: DownloadSound? = nil,
+        runtime: TimeInterval? = nil, id: UUID = UUID(), addedAt: Date = .now
+    ) {
         self.id = id
         self.item = item
         self.title = title
         self.detail = detail
         self.quality = quality
+        self.sound = sound == .myLanguages ? nil : sound
         self.runtime = runtime
         self.state = .queued
         self.bytesWritten = 0

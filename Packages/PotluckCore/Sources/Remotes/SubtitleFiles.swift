@@ -19,15 +19,37 @@ public struct SubtitleFile: Codable, Sendable, Equatable {
     public let title: String?
     public let isForced: Bool
     public let isDefault: Bool
+    /// For the hard of hearing (SDH, CC). Not saved before 0.8.0, so a
+    /// download from before reads it as false.
+    public let isHearingImpaired: Bool
     public let fileName: String
 
-    public init(index: Int, language: String?, title: String?, isForced: Bool, isDefault: Bool, fileName: String) {
+    public init(
+        index: Int, language: String?, title: String?, isForced: Bool, isDefault: Bool, isHearingImpaired: Bool = false,
+        fileName: String
+    ) {
         self.index = index
         self.language = language
         self.title = title
         self.isForced = isForced
         self.isDefault = isDefault
+        self.isHearingImpaired = isHearingImpaired
         self.fileName = fileName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case index, language, title, isForced, isDefault, isHearingImpaired, fileName
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        index = try values.decode(Int.self, forKey: .index)
+        language = try values.decodeIfPresent(String.self, forKey: .language)
+        title = try values.decodeIfPresent(String.self, forKey: .title)
+        isForced = try values.decode(Bool.self, forKey: .isForced)
+        isDefault = try values.decode(Bool.self, forKey: .isDefault)
+        isHearingImpaired = try values.decodeIfPresent(Bool.self, forKey: .isHearingImpaired) ?? false
+        fileName = try values.decode(String.self, forKey: .fileName)
     }
 }
 
@@ -93,7 +115,8 @@ extension RemoteConnection {
                 try data.write(to: folder.appending(path: name), options: .atomic)
                 files.append(SubtitleFile(
                     index: stream.index, language: stream.language, title: stream.title,
-                    isForced: stream.isForced, isDefault: stream.isDefault, fileName: name
+                    isForced: stream.isForced, isDefault: stream.isDefault, isHearingImpaired: stream.isHearingImpaired,
+                    fileName: name
                 ))
             } catch is CancellationError {
                 throw CancellationError()

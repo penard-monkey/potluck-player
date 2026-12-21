@@ -10,11 +10,12 @@ import Testing
 
 @Suite struct TrackPreferencesTests {
     private func track(
-        _ id: Int, _ language: String?, forced: Bool = false, isDefault: Bool = false, title: String? = nil
+        _ id: Int, _ language: String?, forced: Bool = false, isDefault: Bool = false, title: String? = nil,
+        sdh: Bool = false
     ) -> PlayerTrack {
         PlayerTrack(
             id: id, title: title, languageCode: language, isForced: forced, isDefault: isDefault,
-            isSelected: false, fallbackName: "Track \(id)"
+            isSelected: false, isHearingImpaired: sdh, fallbackName: "Track \(id)"
         )
     }
 
@@ -127,11 +128,110 @@ import Testing
         #expect(forced.isForced && forced.name.hasSuffix("(Forced)"))
         // A title saying "Forced" is enough, and is not said twice.
         let titled = track(2, "spa", title: "Forced")
-        #expect(titled.isForced && !titled.name.hasSuffix("(Forced)"))
+        #expect(titled.isForced && titled.name.components(separatedBy: "Forced").count == 2)
         #expect(track(3, nil).name == "Track 3")
         #expect(track(4, nil, title: "Commentary").name == "Commentary")
         let twins = [track(5, "eng"), track(6, "eng")].numberingDuplicates()
         #expect(twins[0].name != twins[1].name)
+    }
+
+    // Subtitles as Jellyfin lists the files beside a film: three-letter
+    // codes, lower-case regions and scripts, and a name for one.
+    @Test func tagsKeepTheRegionAndScript() {
+        #expect(TrackLanguage.tag("pt-br") == "pt-BR")
+        #expect(TrackLanguage.tag("zh-hant") == "zh-Hant")
+        #expect(TrackLanguage.tag("zh_Hant_TW") == "zh-Hant-TW")
+        #expect(TrackLanguage.tag("es-419") == "es-419")
+        #expect(TrackLanguage.tag("por") == "pt")
+        #expect(TrackLanguage.tag("fre") == "fr")
+        #expect(TrackLanguage.tag("und") == nil)
+        #expect(TrackLanguage.code("zh-hans") == "zh")
+        #expect(TrackLanguage.code("Greek, Modern (1453-)") == "el")
+        #expect(TrackLanguage.tags(["en-US", "pt-BR", "en-US", "zh-Hant-TW"]) == ["en-US", "pt-BR", "zh-Hant-TW"])
+        #expect(track(1, "pt-br").language == "pt")
+        #expect(track(1, "pt-br").languageTag == "pt-BR")
+    }
+
+    @Test func closenessOfVariants() {
+        #expect(TrackLanguage.closeness(of: "pt-BR", to: "pt") == 0)
+        #expect(TrackLanguage.closeness(of: "pt-PT", to: "pt") == 0)
+        #expect(TrackLanguage.closeness(of: "pt-BR", to: "pt-BR") == 0)
+        #expect(TrackLanguage.closeness(of: "pt", to: "pt-BR") == 2)
+        #expect(TrackLanguage.closeness(of: "pt-PT", to: "pt-BR") == 3)
+        #expect(TrackLanguage.closeness(of: "zh-Hant", to: "zh-Hant-TW") == 1)
+        // A region stands for its script.
+        #expect(TrackLanguage.closeness(of: "zh-TW", to: "zh-Hant") == 0)
+        #expect(TrackLanguage.closeness(of: "zh-Hans", to: "zh-Hant") == 4)
+        #expect(TrackLanguage.closeness(of: "es", to: "pt") == nil)
+        // Latin American Spanish for a person in Colombia, before Spain's.
+        #expect(TrackLanguage.closeness(of: "es-419", to: "es-CO") == 1)
+        #expect(TrackLanguage.closeness(of: "es-ES", to: "es-CO") == 3)
+    }
+
+    @Test func regionsAndScriptsInThePersonsLanguages() {
+        let subtitles = [track(1, "pt-pt"), track(2, "zh-hans"), track(3, "pt-br"), track(4, "zho"), track(5, "zh-hant")]
+        func pick(_ languages: [String]) -> PlayerTrack.ID? {
+            TrackPreferences(languages: languages, subtitles: .always).choose(audio: [], subtitles: subtitles).subtitle
+        }
+        // Portuguese with no region takes either; the first listed.
+        #expect(pick(["pt"]) == 1)
+        #expect(pick(["pt-BR"]) == 3)
+        #expect(pick(["pt-PT"]) == 1)
+        // Traditional Chinese, as a device in Taiwan says it.
+        #expect(pick(["zh-Hant-TW"]) == 5)
+        #expect(pick(["zh-Hans"]) == 2)
+        // Plain Chinese takes the first; with only Simplified and plain
+        // ones, a Traditional reader gets the plain one first.
+        #expect(pick(["zh"]) == 2)
+        let fewer = [track(2, "zh-hans"), track(4, "zho")]
+        #expect(TrackPreferences(languages: ["zh-Hant"], subtitles: .always).choose(audio: [], subtitles: fewer).subtitle == 4)
+        // The language list comes first, the variant only within it.
+        #expect(pick(["de", "pt-BR", "zh"]) == 3)
+    }
+
+    @Test func hearingImpairedSubtitles() {
+        let subtitles = [track(1, "eng", sdh: true), track(2, "eng"), track(3, "eng", title: "SDH")]
+        #expect(subtitles[0].isHearingImpaired && !subtitles[1].isHearingImpaired && subtitles[2].isHearingImpaired)
+        let preferences = TrackPreferences(languages: ["en"], subtitles: .always)
+        // Plain subtitles before those for the hard of hearing...
+        #expect(preferences.choose(audio: [], subtitles: subtitles).subtitle == 2)
+        // ...unless that is what the person picked.
+        let picked = TrackOverride(subtitle: .track(language: "en", isForced: false, isHearingImpaired: true))
+        #expect(preferences.choose(audio: [], subtitles: subtitles, keeping: picked).subtitle == 1)
+        // Only SDH: it does.
+        #expect(preferences.choose(audio: [], subtitles: [subtitles[0]]).subtitle == 1)
+    }
+
+    @Test func subtitlesWithNoLanguage() {
+        let subtitles = [track(1, nil), track(2, "fra")]
+        // Full subtitles wanted and none in the person's languages: the
+        // file that says no language.
+        #expect(TrackPreferences(languages: ["en"], subtitles: .always).choose(audio: [], subtitles: subtitles).subtitle == 1)
+        #expect(TrackPreferences(languages: ["fr", "en"], subtitles: .always).choose(audio: [], subtitles: subtitles).subtitle == 2)
+        // Never as forced subtitles.
+        #expect(TrackPreferences(languages: ["en"], subtitles: .forcedOnly).choose(audio: [], subtitles: subtitles).subtitle == nil)
+        let english = [track(9, "eng", isDefault: true)]
+        #expect(TrackPreferences(languages: ["en"], subtitles: .foreignAudio)
+            .choose(audio: english, subtitles: subtitles).subtitle == nil)
+        // Picked by hand, it is picked again.
+        let picked = TrackOverride(subtitle: .track(language: nil, isForced: false))
+        #expect(TrackPreferences(languages: ["fr"], subtitles: .always)
+            .choose(audio: [], subtitles: subtitles, keeping: picked).subtitle == 1)
+    }
+
+    @Test func namesOfVariantsAndFlags() {
+        let english = Locale(identifier: "en")
+        #expect(TrackLanguage.name(of: "pt-BR", in: english) == "Portuguese (Brazil)")
+        #expect(TrackLanguage.name(of: "zh-Hant", in: english).contains("Traditional"))
+        #expect(TrackLanguage.name(of: "es-419", in: english) == "Spanish (Latin America)")
+        #expect(TrackLanguage.trackName(title: nil, language: "en", isForced: false, isHearingImpaired: true)
+            == "\(TrackLanguage.name(of: "en")) SDH")
+        #expect(TrackLanguage.trackName(title: "SDH", language: "en", isForced: false, isHearingImpaired: true)
+            == "\(TrackLanguage.name(of: "en")) SDH")
+        #expect(TrackLanguage.trackName(title: "KOI8-R", language: "ru", isForced: false)
+            == "\(TrackLanguage.name(of: "ru")) – KOI8-R")
+        #expect(TrackLanguage.trackName(title: "Emoji", language: nil, isForced: false) == "Emoji")
+        #expect(TrackLanguage.trackName(title: nil, language: nil, isForced: true) == "Forced")
     }
 
     @Test func chapterAtAPosition() {

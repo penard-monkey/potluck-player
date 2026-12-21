@@ -99,6 +99,10 @@ public struct SourceStream: Decodable, Sendable, Equatable {
     public let title: String?
     public let isForced: Bool
     public let isDefault: Bool
+    /// For the hard of hearing (SDH, CC): Jellyfin's `IsHearingImpaired`,
+    /// from the file's flag or a ".sdh", ".cc" or ".hi" in the name of a
+    /// file beside the video.
+    public let isHearingImpaired: Bool
     /// The server's name for the stream's format ("subrip", "ass",
     /// "pgssub"), when it says.
     public let codec: String?
@@ -111,7 +115,7 @@ public struct SourceStream: Decodable, Sendable, Equatable {
 
     public init(
         index: Int, kind: Kind, language: String?, displayTitle: String?, title: String? = nil, isForced: Bool, isDefault: Bool,
-        codec: String? = nil, isExternal: Bool = false, isTextSubtitle: Bool? = nil
+        codec: String? = nil, isExternal: Bool = false, isTextSubtitle: Bool? = nil, isHearingImpaired: Bool = false
     ) {
         self.index = index
         self.kind = kind
@@ -120,13 +124,15 @@ public struct SourceStream: Decodable, Sendable, Equatable {
         self.title = title
         self.isForced = isForced
         self.isDefault = isDefault
+        self.isHearingImpaired = isHearingImpaired
         self.codec = codec
         self.isExternal = isExternal
         self.isTextSubtitle = kind == .subtitle && (isTextSubtitle ?? Self.isText(codec: codec))
     }
 
     private enum CodingKeys: String, CodingKey {
-        case Index, `Type`, Language, DisplayTitle, Title, IsForced, IsDefault, Codec, IsExternal, IsTextSubtitleStream
+        case Index, `Type`, Language, DisplayTitle, Title, IsForced, IsDefault, IsHearingImpaired, Codec, IsExternal
+        case IsTextSubtitleStream
     }
 
     /// Subtitle formats made of pictures, which can only be shown from the
@@ -156,6 +162,7 @@ public struct SourceStream: Decodable, Sendable, Equatable {
         title = try values.decodeIfPresent(String.self, forKey: .Title)
         isForced = try values.decodeIfPresent(Bool.self, forKey: .IsForced) ?? false
         isDefault = try values.decodeIfPresent(Bool.self, forKey: .IsDefault) ?? false
+        isHearingImpaired = try values.decodeIfPresent(Bool.self, forKey: .IsHearingImpaired) ?? false
         codec = try values.decodeIfPresent(String.self, forKey: .Codec)
         isExternal = try values.decodeIfPresent(Bool.self, forKey: .IsExternal) ?? false
         let saysText = try values.decodeIfPresent(Bool.self, forKey: .IsTextSubtitleStream)

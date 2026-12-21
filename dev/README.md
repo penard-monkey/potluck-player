@@ -30,7 +30,7 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 | Server | Address | Films |
 | --- | --- | --- |
-| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the seven "Potluck Awkward" films below |
+| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the ten "Potluck Awkward" films below |
 | b | `http://127.0.0.1:8296` | Big Buck Bunny (360p M4V), Elephants Dream (480p MOV), Potluck Test Pattern (MP4) |
 
 - **Big Buck Bunny is on both**, as two different files, so merging and
@@ -52,7 +52,7 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 ### The awkward films
 
-Server a also has seven films that a playback engine finds hard, for comparing
+Server a also has ten films that a playback engine finds hard, for comparing
 engines (docs/player-engines.md). They are made from Tears of Steel with
 ffmpeg and carry no TMDB or IMDb ID, so they never merge with another film.
 
@@ -64,7 +64,15 @@ ffmpeg and carry no TMDB or IMDb ID, so they never merge with another film.
 | Potluck Awkward - Xvid AVI | MPEG-4 ASP (Xvid) and MP3 in AVI. Three minutes. |
 | Potluck Awkward - VP9 WebM | VP9 and Opus in WebM. Three minutes. |
 | Potluck Awkward - Large File | The film ten times over with DTS audio: two hours, 4.6 GB. |
+| Potluck Awkward - Subtitle Scripts | Subtitle files beside the video in Chinese (Simplified and Traditional), Japanese (ASS), Korean (WebVTT), Arabic and Hebrew (right to left), Russian, Greek (SSA), Thai, Hindi and emoji (a file with no language, titled "Emoji"), all UTF-8. Three minutes in MP4. |
+| Potluck Awkward - Subtitle Encodings | Subtitle files in older encodings: French in Windows-1252, German in UTF-8 with a BOM, Spanish in UTF-16, Russian in Windows-1251 and in KOI8-R (titled "KOI8-R"), Ukrainian in KOI8-U, Chinese in Big5 and GBK, Japanese in Shift_JIS. Jellyfin hands every one over as UTF-8 except KOI8-U, which it reads as KOI8-R (і, ї, є and ґ come out wrong). Three minutes in MP4. |
+| Potluck Awkward - Subtitle Names | The ways a file's name gives its language: `.pt-BR`, `.pt-PT`, `.por`, `.zh`, `.spa`, `.fre`, `.en`, `.en.forced`, `.en.sdh`, `.en.cc`, `.en.hi` (the last three for the hard of hearing), `.it.default`, and a file with no language at all. Three minutes in MP4. |
 | Potluck Awkward - Languages and Chapters | Sound in English (default), Spanish ("Doblaje", with a low hum) and French (sounding like a telephone); text subtitles in English, English forced (a caption every 30 seconds), Spanish and French SDH; six named chapters of 30 seconds. Every caption names its track and its time. Three minutes. |
+
+Every caption of the subtitle films names its language, its script, encoding
+or file name, and its time; those in older encodings add a sentence of real
+text, since Jellyfin guesses an encoding from the text and one short line
+said over and over is too little to guess from.
 
 The PGS track is written by `dev/servers` itself, because ffmpeg cannot turn
 text into image subtitles. The HDR10 film is the ordinary picture converted to

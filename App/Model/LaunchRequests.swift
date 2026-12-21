@@ -59,6 +59,12 @@ import UIKit
 ///   `POTLUCK_START` gives the second to start from, in place of the saved
 ///   position. `POTLUCK_SEEK=15:500` then seeks to second 500 after 15
 ///   seconds, to reach past what the engine has buffered.
+/// - `POTLUCK_FRAME_SHOT='/path/frame.png'`: once playing, have the engine
+///   save the frame on screen with its subtitles, at the seconds after
+///   launch in `POTLUCK_FRAME_SHOT_DELAY` (`10,15`; later ones `-2`, `-3`).
+///   The Mac's own picture (`POTLUCK_SNAPSHOT`) leaves the video out; this
+///   is how to see subtitles there. VLC only (`-playerEngine vlc`): this
+///   build of mpv cannot save a picture.
 /// - `POTLUCK_AIRPLAY='Living Room TV'`: pretend an AirPlay device of that
 ///   name is chosen, so a film starts on the AirPlay engine (AVPlayer, the
 ///   server's converted version) and the player shows "Playing on" with the
@@ -128,7 +134,9 @@ import UIKit
 ///   `original`, `audio`; 1080p when left out). When no film matches, the first
 ///   show that does, with the episode `POTLUCK_EPISODE` names (else its
 ///   first). Several titles go in one, joined by `;`, queued in that
-///   order. Not on the Apple TV.
+///   order. Not on the Apple TV. `POTLUCK_DOWNLOAD_SOUND=es` gives a
+///   converted download's sound language, as the menu's Sound choice
+///   would; left out, the person's languages choose.
 /// - `POTLUCK_DOWNLOAD_PAUSE_ALL=20`: 20 seconds after launch, pause every
 ///   download, as Pause All on the Downloads page does;
 ///   `POTLUCK_DOWNLOAD_RESUME_ALL=40` resumes them at 40. Not on the
@@ -385,15 +393,17 @@ extension AppModel {
             }
             quality = asked
         }
+        let sound = ProcessInfo.processInfo.environment["POTLUCK_DOWNLOAD_SOUND"]
+            .map { DownloadSound.language(TrackLanguage.tag($0) ?? $0) } ?? .myLanguages
         for _ in 0 ..< 120 {
             if let entry = entries.first(where: { $0.movie.title.localizedCaseInsensitiveContains(wanted) }) {
-                downloads.download(entry, at: quality)
+                downloads.download(entry, at: quality, sound: sound)
                 return
             }
             if let show = showEntries.first(where: { $0.show.title.localizedCaseInsensitiveContains(wanted) }) {
                 let number = episode.flatMap(EpisodeNumber.init)
                 guard let chosen = number.flatMap({ show.episode($0) }) ?? show.regularEpisodes.first else { break }
-                downloads.download(chosen, of: show, at: quality)
+                downloads.download(chosen, of: show, at: quality, sound: sound)
                 return
             }
             try? await Task.sleep(for: .milliseconds(250))
@@ -689,6 +699,24 @@ extension AppModel {
 
     private func applyPlayerRequests(_ environment: [String: String]) async {
         guard let playback else { return }
+        if let path = environment["POTLUCK_FRAME_SHOT"] {
+            let delays = (environment["POTLUCK_FRAME_SHOT_DELAY"] ?? "10").split(separator: ",").compactMap { Double($0) }
+            Task {
+                var waited = 0.0
+                for (index, delay) in delays.enumerated() {
+                    try? await Task.sleep(for: .seconds(max(0, delay - waited)))
+                    waited = max(waited, delay)
+                    var url = URL(fileURLWithPath: path)
+                    if index > 0 {
+                        url = url.deletingLastPathComponent()
+                            .appending(path: url.deletingPathExtension().lastPathComponent + "-\(index + 1)")
+                            .appendingPathExtension("png")
+                    }
+                    let saved = await (playback.player as? FrameSavingPlayer)?.saveFrame(to: url) ?? false
+                    Log.playback("POTLUCK_FRAME_SHOT: \(saved ? "saved" : "not saved")")
+                }
+            }
+        }
         if let rate = environment["POTLUCK_RATE"].flatMap(Double.init) { playback.setRate(rate) }
         if let sleep = environment["POTLUCK_SLEEP"] {
             if sleep == "end" {

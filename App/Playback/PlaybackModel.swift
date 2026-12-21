@@ -411,7 +411,7 @@ final class PlaybackModel: Identifiable {
         streamSubtitles = isAudioOnly ? [] : app.downloads.subtitles(for: historyIDs).map { kept in
             ExternalSubtitle(
                 url: kept.url, title: kept.file.title, language: kept.file.language,
-                isForced: kept.file.isForced, isDefault: kept.file.isDefault
+                isForced: kept.file.isForced, isDefault: kept.file.isDefault, isHearingImpaired: kept.file.isHearingImpaired
             )
         }
         #endif
@@ -490,7 +490,9 @@ final class PlaybackModel: Identifiable {
             // The server draws them into the picture: the stream is asked
             // for again with them.
             let track = subtitleTracks.first { $0.id == id }
-            trackOverride.subtitle = track.map { .track(language: $0.language, isForced: $0.isForced) } ?? .off
+            trackOverride.subtitle = track.map {
+                .track(language: $0.languageTag, isForced: $0.isForced, isHearingImpaired: $0.isHearingImpaired)
+            } ?? .off
             pickedTracks = (copy.id, pickedTracks?.copy == copy.id ? pickedTracks?.audio : nil, .some(id))
             Log.playback("Subtitles changed on a converted stream; asking for it again")
             restartStream()
@@ -500,14 +502,16 @@ final class PlaybackModel: Identifiable {
         subtitleTracks = player.subtitleTracks
         // Kept for another copy and the next episode, by language.
         let track = subtitleTracks.first { $0.id == id }
-        trackOverride.subtitle = track.map { .track(language: $0.language, isForced: $0.isForced) } ?? .off
+        trackOverride.subtitle = track.map {
+                .track(language: $0.languageTag, isForced: $0.isForced, isHearingImpaired: $0.isHearingImpaired)
+            } ?? .off
     }
 
     func selectAudio(_ id: PlayerTrack.ID) {
         if isConverted, let copy {
             // A converted stream carries one sound track: it is asked for
             // again with this one.
-            if let language = audioTracks.first(where: { $0.id == id })?.language { trackOverride.audioLanguage = language }
+            if let language = audioTracks.first(where: { $0.id == id })?.languageTag { trackOverride.audioLanguage = language }
             pickedTracks = (copy.id, id, pickedTracks?.copy == copy.id ? pickedTracks?.subtitle : nil)
             Log.playback("Sound changed on a converted stream; asking for it again")
             restartStream()
@@ -515,7 +519,7 @@ final class PlaybackModel: Identifiable {
         }
         player.selectAudioTrack(id)
         audioTracks = player.audioTracks
-        if let language = audioTracks.first(where: { $0.id == id })?.language {
+        if let language = audioTracks.first(where: { $0.id == id })?.languageTag {
             trackOverride.audioLanguage = language
         }
     }
@@ -895,7 +899,7 @@ final class PlaybackModel: Identifiable {
         let files = fetched.files.map { file in
             ExternalSubtitle(
                 url: folder.appending(path: file.fileName), title: file.title, language: file.language,
-                isForced: file.isForced, isDefault: file.isDefault
+                isForced: file.isForced, isDefault: file.isDefault, isHearingImpaired: file.isHearingImpaired
             )
         }
         // Kept for the copy unless some did not come: those are asked for
@@ -931,7 +935,8 @@ final class PlaybackModel: Identifiable {
         func track(_ stream: SourceStream) -> PlayerTrack {
             PlayerTrack(
                 id: stream.index, title: stream.title, languageCode: stream.language, isForced: stream.isForced,
-                isDefault: stream.isDefault, isSelected: stream.isDefault, fallbackName: stream.displayTitle ?? "Track \(stream.index)"
+                isDefault: stream.isDefault, isSelected: stream.isDefault, isHearingImpaired: stream.isHearingImpaired,
+                fallbackName: stream.displayTitle ?? "Track \(stream.index)"
             )
         }
         let audio = streams.filter { $0.kind == .audio }.map(track)

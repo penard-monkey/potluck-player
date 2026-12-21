@@ -24,13 +24,16 @@ final class HLSStub: @unchecked Sendable {
     /// How many times the conversion was stopped (`DELETE /Videos/ActiveEncodings`).
     var stopCount: Int { stops.withLock { $0 } }
     private let answer: @Sendable (_ index: Int, _ attempt: Int) -> StubServer.Answer?
+    /// The copy's streams as `/PlaybackInfo` gives them, when it answers.
+    private let playbackInfo: String?
     private(set) var server: StubServer!
 
     /// `answer` returns nil for the segment's ordinary bytes.
     init(
-        _ name: String, count: Int = 12, initBytes: Data = Data("INIT-A".utf8),
+        _ name: String, count: Int = 12, initBytes: Data = Data("INIT-A".utf8), playbackInfo: String? = nil,
         answer: @escaping @Sendable (_ index: Int, _ attempt: Int) -> StubServer.Answer? = { _, _ in nil }
     ) {
+        self.playbackInfo = playbackInfo
         self.count = count
         self.initBytes = initBytes
         self.answer = answer
@@ -54,6 +57,7 @@ final class HLSStub: @unchecked Sendable {
     private func respond(_ request: StubServer.Recorded) -> StubServer.Answer {
         let path = request.url.path()
         let query = request.url.query() ?? ""
+        if path.hasSuffix("/PlaybackInfo"), let playbackInfo { return .ok(playbackInfo) }
         if path.hasSuffix("/master.m3u8") {
             return .bytes(200, Data("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000\nmain.m3u8?\(query)\n".utf8))
         }
@@ -93,14 +97,14 @@ final class HLSStub: @unchecked Sendable {
 
     private func manager(
         _ sources: StandInSources, folder: URL, window: Int = 3, aheadLimit: Int = 400,
-        log: @escaping @Sendable (String) -> Void = { _ in }
+        chooseSound: DownloadManager.SoundChooser? = nil, log: @escaping @Sendable (String) -> Void = { _ in }
     ) -> DownloadManager {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         return DownloadManager(
             store: DownloadStore(dataDirectory: folder), sources: sources, configuration: configuration,
             retryDelay: .milliseconds(20), maxRetryDelay: .milliseconds(80), recheckInterval: .seconds(3600),
-            segmentWindow: window, queueAheadLimit: aheadLimit, log: log
+            segmentWindow: window, queueAheadLimit: aheadLimit, chooseSound: chooseSound, log: log
         )
     }
 
@@ -245,6 +249,97 @@ final class HLSStub: @unchecked Sendable {
         var other = Data("not boxes at all".utf8)
         MP4Fragments.renumber(&other, from: &number)
         #expect(other == Data("not boxes at all".utf8))
+    }
+
+    // MARK: Sound
+
+    /// English (the default), Spanish and French, as the languages film.
+    private static let threeLanguages = #"""
+    {"MediaSources":[{"Id":"source","MediaStreams":[
+      {"Index":0,"Type":"Video","Codec":"h264"},
+      {"Index":1,"Type":"Audio","Language":"eng","Codec":"aac","IsDefault":true},
+      {"Index":2,"Type":"Audio","Language":"spa","Codec":"aac"},
+      {"Index":3,"Type":"Audio","Language":"fre","Codec":"aac"}
+    ]}]}
+    """#
+
+    @Test func aConvertedDownloadKeepsTheChosenSound() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hls = HLSStub("segments-sound", count: 3, playbackInfo: Self.threeLanguages)
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let asked = Mutex<[DownloadSound]>([])
+        let manager = manager(sources, folder: folder, chooseSound: { streams, sound in
+            asked.withLock { $0.append(sound) }
+            let wanted = if case let .language(code) = sound { code } else { "spa" }
+            return streams.first { $0.kind == .audio && $0.language?.hasPrefix(wanted) == true }?.index
+        })
+        await manager.start()
+        await manager.download(Self.film, title: "Film", quality: .p720)
+
+        let done = try #require(await wait(in: manager.store) { $0.state == .done })
+        #expect(done.soundLanguage == "spa")
+        #expect(done.sound == nil)
+        #expect(asked.withLock { $0 } == [.myLanguages])
+        let master = try #require(hls.server.recorded.first { $0.url.path().hasSuffix("/master.m3u8") })
+        #expect(query(master.url)["AudioStreamIndex"] == "2")
+    }
+
+    @Test func oneSoundTrackLeavesItToTheServer() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let one = #"""
+        {"MediaSources":[{"Id":"source","MediaStreams":[
+          {"Index":0,"Type":"Video","Codec":"h264"},
+          {"Index":1,"Type":"Audio","Language":"eng","Codec":"aac","IsDefault":true}
+        ]}]}
+        """#
+        let hls = HLSStub("segments-one-sound", count: 2, playbackInfo: one)
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let manager = manager(sources, folder: folder, chooseSound: { streams, _ in
+            streams.first { $0.kind == .audio }?.index
+        })
+        await manager.start()
+        await manager.download(Self.film, title: "Film", quality: .p720, sound: .language("fr"))
+        let done = try #require(await wait(in: manager.store) { $0.state == .done })
+        #expect(done.soundLanguage == nil)
+        #expect(done.sound == .language("fr"))
+        let master = try #require(hls.server.recorded.first { $0.url.path().hasSuffix("/master.m3u8") })
+        #expect(query(master.url)["AudioStreamIndex"] == nil)
+    }
+
+    @Test func segmentsCarryOnOnlyWithTheSameSound() {
+        let a = CopyID(remoteID: Fixtures.a, itemID: "a")
+        let b = CopyID(remoteID: Fixtures.a, itemID: "b")
+        func parts(_ copy: CopyID, _ index: Int?, _ language: String?) -> SegmentParts {
+            SegmentParts(copyID: copy, quality: .p720, durations: [6], audioIndex: index, audioLanguage: language)
+        }
+        let spanish = SoundChoice(index: 2, language: "spa", isDefault: false)
+        let english = SoundChoice(index: 1, language: "eng", isDefault: true)
+        typealias Runner = DownloadManager.Runner
+        #expect(Runner.sameSound(parts(a, 2, "spa"), spanish, copy: a))
+        #expect(!Runner.sameSound(parts(a, 1, "eng"), spanish, copy: a))
+        // From before 0.8.0: the server took the default.
+        #expect(Runner.sameSound(parts(a, nil, nil), english, copy: a))
+        #expect(!Runner.sameSound(parts(a, nil, nil), spanish, copy: a))
+        #expect(Runner.sameSound(parts(a, nil, nil), nil, copy: a))
+        // Another copy numbers its streams its own way: the language counts.
+        #expect(Runner.sameSound(parts(b, 5, "spa"), spanish, copy: a))
+        #expect(!Runner.sameSound(parts(b, 2, "eng"), spanish, copy: a))
+        #expect(!Runner.sameSound(parts(b, nil, nil), spanish, copy: a))
+    }
+
+    @Test func aListFromBeforeReadsWithNoSound() throws {
+        let download = Download(item: Self.film, title: "Film", quality: .p720)
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(download)) as! [String: Any]
+        json.removeValue(forKey: "sound")
+        json.removeValue(forKey: "soundLanguage")
+        let read = try JSONDecoder().decode(Download.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(read.sound == nil && read.soundLanguage == nil)
+        // "My languages" is saved as nothing, as before.
+        #expect(Download(item: Self.film, title: "Film", quality: .p720, sound: .myLanguages).sound == nil)
     }
 
     // MARK: Downloading segments
@@ -514,11 +609,13 @@ final class HLSStub: @unchecked Sendable {
         #expect(await first.store.all.map(\.state) == [.paused, .paused])
         await first.runnerWake()
         #expect(await first.store.all.map(\.state) == [.paused, .paused])
-        let asked = hls.requests
         // The segments on disk stay.
         let parts = first.store.partsFolder(of: converting.id)
         #expect((0 ..< 4).allSatisfy { FileManager.default.fileExists(atPath: SegmentJob.file(of: $0, in: parts).path) })
         await first.shutDown()
+        // Counted once the first is gone: a segment already on its way when
+        // everything was paused can reach the server a moment later.
+        let asked = hls.requests
 
         // Another launch, and the background session waking the app: still
         // nothing starts.

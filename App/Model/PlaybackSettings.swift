@@ -12,7 +12,7 @@ import Remotes
 /// Kept on this device (`UserDefaults`), and applied by `PlaybackModel` when
 /// a film or an episode starts.
 enum PlaybackSettings {
-    /// The languages as two-letter codes joined by commas ("en,es"). Empty
+    /// The languages as tags joined by commas ("en,pt-BR,zh-Hant"). Empty
     /// means the device's own languages, which is the default.
     static let languagesKey = "preferredLanguages"
     static let subtitlesKey = "subtitleMode"
@@ -31,7 +31,7 @@ enum PlaybackSettings {
 
     /// The languages a stored value stands for.
     static func languages(stored: String) -> [String] {
-        let chosen = TrackLanguage.codes(stored.split(separator: ",").map(String.init))
+        let chosen = TrackLanguage.tags(stored.split(separator: ",").map(String.init))
         return chosen.isEmpty ? TrackPreferences.deviceLanguages() : chosen
     }
 
@@ -39,14 +39,22 @@ enum PlaybackSettings {
         languages.joined(separator: ",")
     }
 
+    /// "pt-BR" and "pt-PT" are dubbed and subtitled apart, as are Chinese
+    /// in its two scripts, Spanish for Spain and for Latin America, and
+    /// French for France and Canada.
+    static let variants = [
+        "pt-BR", "pt-PT", "zh-Hans", "zh-Hant", "es-ES", "es-419", "fr-FR", "fr-CA", "en-US", "en-GB",
+    ]
+
     static func subtitles(stored: String) -> TrackPreferences.Subtitles {
         TrackPreferences.Subtitles(rawValue: stored) ?? defaultSubtitles
     }
 
-    /// Languages to offer when adding one: every language with a two-letter
-    /// code, by name.
+    /// Languages to offer when adding one, by name: every language with a
+    /// two-letter code, and the variants subtitles and dubs are most often
+    /// made apart in, which sort beside their language.
     static var addableLanguages: [String] {
-        let codes = Locale.LanguageCode.isoLanguageCodes.compactMap { $0.identifier(.alpha2) }
+        let codes = Locale.LanguageCode.isoLanguageCodes.compactMap { $0.identifier(.alpha2) } + variants
         return Array(Set(codes)).sorted {
             TrackLanguage.name(of: $0).localizedStandardCompare(TrackLanguage.name(of: $1)) == .orderedAscending
         }

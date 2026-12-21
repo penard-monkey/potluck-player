@@ -61,11 +61,15 @@ public struct DownloadCopy: Sendable, Equatable {
 
     /// The address of the server's conversion of this copy at a size, as
     /// HLS. It carries the token and must not be logged.
-    public func convertedRequest(at quality: DownloadQuality, from connection: RemoteConnection, playSessionID: String) -> URL? {
+    /// `audioStreamIndex` is the sound stream to keep; nil leaves it to
+    /// the server, which takes the file's default.
+    public func convertedRequest(
+        at quality: DownloadQuality, from connection: RemoteConnection, playSessionID: String, audioStreamIndex: Int? = nil
+    ) -> URL? {
         guard let conversion = quality.conversion else { return nil }
         return connection.hlsStreamURL(
             itemID: id.itemID, mediaSourceID: mediaSourceID ?? id.itemID, conversion: conversion, playSessionID: playSessionID,
-            segmentLength: RemoteConnection.downloadSegmentLength
+            audioStreamIndex: audioStreamIndex, segmentLength: RemoteConnection.downloadSegmentLength
         )
     }
 

@@ -113,6 +113,11 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     }
 
     func selectSubtitleTrack(_ id: PlayerTrack.ID?) {
+        // A Chinese track is drawn with the font the app carries: libass
+        // finds the system's Chinese font (PingFang) but cannot open it.
+        // Every other language keeps mpv's own choice.
+        let track = subtitleTracks.first { $0.id == id }
+        core?.set("sub-font", SubtitleFonts.family(for: track?.languageTag) ?? SubtitleFonts.mpvDefault)
         core?.set("sid", id.map(String.init) ?? "no")
         subtitleTracks = subtitleTracks.map { $0.selected($0.id == id) }
     }
