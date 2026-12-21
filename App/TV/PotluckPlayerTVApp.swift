@@ -50,9 +50,14 @@ struct TVRootView: View {
                         TVTitleListScreen(route: route)
                     case .downloads:
                         TVUnavailableRoute()
+                    case .playlists:
+                        TVPlaylistsScreen()
+                    case let .playlist(id):
+                        TVPlaylistScreen(id: id)
                     }
                 }
         }
+        .newPlaylistPrompt()
         // A cover, so that the remote's focus is the player's alone.
         .fullScreenCover(isPresented: Binding(
             get: { app.playback != nil },

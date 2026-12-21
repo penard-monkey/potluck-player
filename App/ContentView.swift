@@ -41,6 +41,9 @@ struct ContentView: View {
                     Tab("Collections", systemImage: "square.stack", value: AppTab.collections) {
                         root(.collections) { CollectionsScreen() }
                     }
+                    Tab("Playlists", systemImage: "music.note.list", value: AppTab.playlists) {
+                        root(.playlists) { PlaylistsScreen() }
+                    }
                     Tab("Downloads", systemImage: "arrow.down.circle", value: AppTab.downloads) {
                         root(.downloads) { DownloadsScreen() }
                     }
@@ -51,8 +54,9 @@ struct ContentView: View {
             }
             .tabViewStyle(.sidebarAdaptable)
             .onChange(of: hasSidebar) { _, hasSidebar in
-                if !hasSidebar, [.genres, .collections, .downloads].contains(app.tab) { app.tab = .home }
+                if !hasSidebar, [.genres, .collections, .playlists, .downloads].contains(app.tab) { app.tab = .home }
             }
+            .newPlaylistPrompt()
             .sheet(isPresented: $app.showsServers) { ServersScreen() }
             #if os(macOS)
             .sheet(isPresented: $app.showsAbout) { AboutSheet() }
@@ -112,6 +116,8 @@ private struct RouteScreen: View {
         case .collections: CollectionsScreen()
         case .recentlyAdded, .newEpisodes: TitleListScreen(route: route)
         case .downloads: DownloadsScreen()
+        case .playlists: PlaylistsScreen()
+        case let .playlist(id): PlaylistScreen(id: id)
         }
     }
 }

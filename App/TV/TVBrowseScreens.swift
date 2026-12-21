@@ -55,6 +55,7 @@ struct TVBrowseHome: View {
                     TVContinueWatchingRow(items: app.continueWatching)
                 }
                 TVFavouritesRow()
+                TVPlaylistsRow()
                 if !browse.recentlyAddedFilms.isEmpty {
                     TVRow(
                         title: "Recently Added Films",

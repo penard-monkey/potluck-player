@@ -36,6 +36,9 @@ enum Route: Hashable {
     case newEpisodes
     /// Everything downloaded to this device. Not on the Apple TV.
     case downloads
+    /// Every playlist.
+    case playlists
+    case playlist(PlaylistID)
 }
 
 /// The two halves of the catalog, as the grid's switch names them.
@@ -74,6 +77,8 @@ final class AppModel {
     let history: WatchHistoryStore
     /// The person's favourite films and shows, synced like history.
     let favourites: FavouritesStore
+    /// The person's playlists, synced like favourites.
+    let playlistsStore: PlaylistsStore
     /// Brings in what was watched on the servers before or outside the app.
     let importer: WatchHistoryImporter
     let posters: PosterLoader
@@ -124,6 +129,13 @@ final class AppModel {
     private(set) var watchEntries: [MovieID: WatchEntry] = [:]
     /// Every favourite and removal of one, by the name it is kept under.
     private(set) var favouriteEntries: [FavouriteID: Favourite] = [:]
+    /// Every playlist and what it holds.
+    private(set) var playlists = PlaylistsSnapshot()
+    /// "New Playlist…" asked for, with the title to put in it, if any:
+    /// the window's prompt for a name takes it.
+    var newPlaylistRequest: NewPlaylistRequest?
+    /// The catalog as playlists look titles up in it.
+    private(set) var playlistCatalog = PlaylistCatalog(films: [], shows: [])
     /// What to carry on with, most recently watched first.
     var continueWatching: [ContinueItem] = []
     private(set) var syncState: SyncState
@@ -189,6 +201,10 @@ final class AppModel {
             file: data.appending(path: "favourites.json"),
             sync: usesCloudKit ? CloudKitFavouritesSync(tokenFile: data.appending(path: "cloud-token-favourites")) : nil
         )
+        playlistsStore = PlaylistsStore(
+            file: data.appending(path: "playlists.json"),
+            sync: usesCloudKit ? CloudKitPlaylistsSync(tokenFile: data.appending(path: "cloud-token-playlists")) : nil
+        )
         importer = WatchHistoryImporter(store: store, history: history)
         posters = PosterLoader(
             directory: URL.cachesDirectory.appending(path: "PotluckPlayer/Posters", directoryHint: .isDirectory)
@@ -214,12 +230,13 @@ final class AppModel {
                 // Films, shows and collections merged in one go, and made
                 // ready for search away from the main thread.
                 for await index in library.indexUpdates() {
-                    let (catalog, browse) = await Task.detached(priority: .userInitiated) {
+                    let (catalog, browse, playlistCatalog) = await Task.detached(priority: .userInitiated) {
                         let catalog = SearchCatalog(index)
-                        return (catalog, BrowseSnapshot(catalog))
+                        return (catalog, BrowseSnapshot(catalog), PlaylistCatalog(films: index.movies, shows: index.shows))
                     }.value
                     entries = index.movies
                     showEntries = index.shows
+                    self.playlistCatalog = playlistCatalog
                     searchCatalog = catalog
                     self.browse = browse
                     hasLoadedLibrary = true
@@ -275,6 +292,11 @@ final class AppModel {
             Task { [self] in
                 for await all in await favourites.updates() {
                     favouriteEntries = Dictionary(all.map { ($0.id, $0) }) { first, _ in first }
+                }
+            },
+            Task { [self] in
+                for await snapshot in await playlistsStore.updates() where snapshot != playlists {
+                    playlists = snapshot
                 }
             },
             Task { [self] in
@@ -475,6 +497,7 @@ final class AppModel {
             try await favourites.synchronize()
             syncState = .synced(Date())
             Log.sync("Synced; \(await history.entries.count) entries and \(await favourites.favourites.count) favourites here")
+            await syncPlaylists()
         } catch {
             Log.sync("Sync failed: \(error)")
             syncState = .failed(Self.describe(error))
@@ -545,19 +568,39 @@ final class AppModel {
         begin(.episode(episode, of: show), at: resumePosition(for: episode.episode), carrying: model.carryover)
     }
 
-    private func begin(
+    /// Ends the playback of one entry of a playlist and starts another in
+    /// the same player screen.
+    func playOn(from model: PlaybackModel, with entry: PlaylistEntry, in sitting: PlaylistSitting) async {
+        guard playback === model, entry.isPlayable else { return }
+        await model.finish()
+        guard playback === model else { return }
+        playback = nil
+        begin(entry, at: startPosition(for: entry), carrying: model.carryover, playlist: sitting)
+    }
+
+    func begin(
         _ item: PlaybackModel.Item, at position: TimeInterval,
-        carrying carryover: PlaybackModel.Carryover = PlaybackModel.Carryover()
+        carrying carryover: PlaybackModel.Carryover = PlaybackModel.Carryover(),
+        playlist: PlaylistSitting? = nil
     ) {
         guard let player = Engine.makePlayer() else {
             Log.playback("No playback engine was built into this copy of the app")
             return
         }
         let model = PlaybackModel(
-            item: item, startAt: .seconds(position), player: player, app: self, carrying: carryover
+            item: item, startAt: .seconds(position), player: player, app: self, carrying: carryover, playlist: playlist
         )
         playback = model
         model.begin()
+        #if DEBUG
+        if playlist != nil, let seconds = Self.playlistSkip {
+            Task { [weak model] in
+                try? await Task.sleep(for: .seconds(seconds))
+                Log.app("POTLUCK_PLAYLIST_SKIP: pressing Next")
+                model?.skipToNext()
+            }
+        }
+        #endif
     }
 
     func closePlayback() {

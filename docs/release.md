@@ -12,7 +12,7 @@ advice.
 
 | Thing | Where | Notes |
 | --- | --- | --- |
-| Version and build number | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` | 0.7.4. Shown in About & Licences. |
+| Version and build number | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` | 0.8.0. Shown in About & Licences. |
 | App icon | `App/Assets.xcassets/AppIcon.appiconset` | The pot, drawn by `scripts/make-app-icon`, with dark and tinted versions for iOS 18 and later. |
 | Export compliance | `ITSAppUsesNonExemptEncryption: false` in `project.yml` | See [Export compliance](#export-compliance). |
 | Privacy manifest | `App/PrivacyInfo.xcprivacy` | Collected only when a person sends feedback: their message, diagnostics, an optional email. No tracking, four reasons for system calls. |
@@ -98,7 +98,13 @@ Watch history and favourites.
 The schema is `cloudkit/schema.ckdb`, in the repository (see "iCloud
 schema" in AGENTS.md). It has the record types `WatchEntry` (`position`
 and `duration` Double, `isPlayed` Int(64), `updatedAt` Date/Time, `origin`
-String) and `Favourite` (`isFavourite` Int(64), `updatedAt` Date/Time).
+String), `Favourite` (`isFavourite` Int(64), `updatedAt` Date/Time),
+`Playlist` (`name` String, `position` Double, `isDeleted` Int(64),
+`updatedAt` Date/Time) and `PlaylistItem` (`playlist` and `item` String,
+`position` Double, `isRemoved` Int(64), `updatedAt` Date/Time). Until
+`Playlist` and `PlaylistItem` are deployed, playlists stay on each device:
+their sync fails quietly, in the log only, and the servers screen shows
+nothing for it.
 
 1. Once, save a CloudKit management token: CloudKit Console → Settings →
    Tokens & Keys → add a Management Token, then
@@ -108,10 +114,12 @@ String) and `Favourite` (`isFavourite` Int(64), `updatedAt` Date/Time).
    development. If development differs, `scripts/cloudkit-schema import`
    shows the difference, asks, and imports the file into development.
    (Without a token: start the team-signed build, play a film for a few
-   seconds, add a film to Favourites and remove it, press Sync Now; then
+   seconds, add a film to Favourites and remove it, make a playlist with a
+   film in it and take the film out, press Sync Now; then
    check the fields in the console, Schema → Record Types, in Development.)
 3. Try a team-signed build against development: play a film, favourite one,
-   Sync Now, and the servers screen shows no "Failed".
+   add one to a playlist, Sync Now, and the servers screen shows no
+   "Failed"; the log says how many playlists were synced.
 4. Open the [CloudKit Console](https://icloud.developer.apple.com) → the
    container `iCloud.com.penard.potluckplayer` → **Deploy Schema
    Changes…**, and confirm. Nothing else can deploy to production: `cktool`
@@ -128,7 +136,8 @@ Things to know:
   Queryable index on `recordName`: `"___recordID" REFERENCE QUERYABLE` in
   the file. Add it there and import it, so the file stays the same as the
   container.)
-- The zones `WatchHistory` and `Favourites` are not part of the schema.
+- The zones `WatchHistory`, `Favourites` and `Playlists` are not part of
+  the schema.
   The app creates each in the person's own database the first time it saves
   to it.
 - Development and production hold different data. History made with builds
@@ -356,8 +365,8 @@ Things to know:
 
    ```sh
    git switch main && git pull
-   git tag v0.7.4        # the version, or v0.7.4-2 for another build of it
-   git push origin v0.7.4
+   git tag v0.8.0        # the version, or v0.8.0-2 for another build of it
+   git push origin v0.8.0
    ```
 
 3. Xcode Cloud archives both platforms and gives them to the internal

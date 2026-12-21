@@ -148,6 +148,7 @@ struct TVFilmLink: View {
         .buttonStyle(.card)
         .contextMenu {
             FavouriteMenuItem(movie: entry.movie)
+            AddToPlaylistMenu(ids: entry.movie.playlistItemIDs)
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
                 app.setPlayed(!isPlayed, for: entry.movie)
             }
@@ -169,6 +170,7 @@ struct TVShowLink: View {
         .buttonStyle(.card)
         .contextMenu {
             FavouriteMenuItem(show: entry.show)
+            AddToPlaylistMenu(ids: entry.show.playlistItemIDs)
             Button(isWatched ? "Mark Show as Unwatched" : "Mark Show as Watched") {
                 app.setPlayed(!isWatched, for: entry.episodes)
             }

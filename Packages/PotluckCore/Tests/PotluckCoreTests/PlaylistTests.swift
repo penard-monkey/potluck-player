@@ -1,0 +1,356 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2026 Potluck Player contributors
+
+import CatalogCache
+import Foundation
+import HealthChecks
+import Merging
+import Remotes
+import Testing
+@testable import WatchHistory
+
+/// A stand-in for iCloud's playlists zone: one shared set of records that
+/// several stores sync with, as several devices would.
+actor FakePlaylistsCloud: PlaylistsSync {
+    private(set) var playlists: [PlaylistID: Playlist] = [:]
+    private(set) var items: [PlaylistItem.Key: PlaylistItem] = [:]
+    private var failing = false
+
+    struct Unavailable: Error {}
+
+    func setFailing(_ failing: Bool) { self.failing = failing }
+
+    func fetchChanges() async throws -> PlaylistChanges {
+        if failing { throw Unavailable() }
+        return PlaylistChanges(playlists: Array(playlists.values), items: Array(items.values))
+    }
+
+    func upload(_ changes: PlaylistChanges) async throws {
+        if failing { throw Unavailable() }
+        for playlist in changes.playlists { playlists[playlist.id] = playlist }
+        for item in changes.items { items[item.id] = item }
+    }
+}
+
+/// A clock tests move by hand.
+final class PlaylistClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+
+    init(_ date: Date) { self.date = date }
+
+    var now: Date { lock.withLock { date } }
+    func advance(_ seconds: TimeInterval = 1) { lock.withLock { date += seconds } }
+}
+
+@Suite struct PlaylistStoreTests {
+    typealias F = Fixtures
+    let film = PlaylistItemID.film(.tmdb("10378"))
+    let other = PlaylistItemID.film(.tmdb("45745"))
+    let third = PlaylistItemID.film(.tmdb("10379"))
+
+    private func store(_ clock: PlaylistClock, file: URL? = nil, sync: (any PlaylistsSync)? = nil) -> PlaylistsStore {
+        PlaylistsStore(file: file, sync: sync, now: { clock.now })
+    }
+
+    // MARK: Names
+
+    @Test func itemNamesSayTheirKindAndReadBack() {
+        let show = ShowID.tmdb("1399")
+        let number = EpisodeNumber(season: 2, episode: 3)
+        #expect(PlaylistItemID.film(.tmdb("1399")) != PlaylistItemID.show(show))
+        #expect(PlaylistItemID.film(.tmdb("1399")).kind == .film(.tmdb("1399")))
+        #expect(PlaylistItemID.show(show).kind == .show(show))
+        #expect(PlaylistItemID.season(2, of: show).rawValue == "season/tmdb:1399/s2")
+        #expect(PlaylistItemID.season(2, of: show).kind == .season(2, of: show))
+        #expect(PlaylistItemID.episode(number, of: show).rawValue == "episode/tmdb:1399/s2e3")
+        #expect(PlaylistItemID.episode(number, of: show).kind == .episode(number, of: show))
+        #expect(PlaylistItemID.episode(number, of: show).showID == show)
+        #expect(PlaylistItemID(rawValue: "album/x").kind == nil)
+        #expect(PlaylistItemID(rawValue: "season/tmdb:1399/x").kind == nil)
+    }
+
+    // MARK: Making and changing
+
+    @Test func playlistsAreMadeRenamedReorderedAndDeleted() async {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let store = store(clock)
+        let night = await store.create(named: "Night")
+        let day = await store.create(named: "Day")
+        #expect(await store.snapshot.playlists.map(\.name) == ["Night", "Day"])
+
+        await store.rename(day, to: "Morning")
+        await store.reorderPlaylists([day, night])
+        #expect(await store.snapshot.playlists.map(\.name) == ["Morning", "Night"])
+
+        await store.delete(day)
+        #expect(await store.snapshot.playlists.map(\.id) == [night])
+        // The deletion is kept, so it syncs.
+        #expect(await store.allPlaylists.first { $0.id == day }?.isDeleted == true)
+    }
+
+    @Test func aTitleIsInAPlaylistOnceUnderAnyOfItsNames() async {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let store = store(clock)
+        let night = await store.create(named: "Night")
+        let byIMDb = PlaylistItemID.film(.imdb("tt1254207"))
+        await store.add([film, byIMDb], to: night)
+        await store.add([byIMDb, film], to: night)
+        #expect(await store.snapshot.items(in: night) == [film])
+
+        await store.add([other], to: night)
+        await store.remove([byIMDb, film], from: night)
+        #expect(await store.snapshot.items(in: night) == [other])
+        // Taken out, it can come back, at the end.
+        clock.advance()
+        await store.add([film], to: night)
+        #expect(await store.snapshot.items(in: night) == [other, film])
+    }
+
+    @Test func movingAnItemChangesOnlyThatItem() async {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let store = store(clock)
+        let night = await store.create(named: "Night")
+        await store.add([film], to: night)
+        await store.add([other], to: night)
+        await store.add([third], to: night)
+        let before = await store.allItems
+        clock.advance()
+
+        await store.reorder([third, film, other], in: night)
+        #expect(await store.snapshot.items(in: night) == [third, film, other])
+        let changed = Set(await store.allItems).subtracting(before)
+        #expect(changed.map(\.item) == [third])
+    }
+
+    @Test func positionsKeepTheLongestRunAndRenumberWhenThereIsNoRoom() {
+        #expect(PlaylistsStore.positions(for: ["c", "a", "b"], current: ["a": 1, "b": 2, "c": 3]) == [0, 1, 2])
+        #expect(PlaylistsStore.positions(for: ["a", "c", "b"], current: ["a": 1, "b": 2, "c": 3]) == [1, 3, 4])
+        #expect(PlaylistsStore.positions(for: ["b", "c", "a"], current: ["a": 1, "b": 2, "c": 3]) == [2, 3, 4])
+        #expect(PlaylistsStore.positions(for: ["a", "d", "b", "c"], current: ["a": 1, "b": 2, "c": 3, "d": 4]) == [1, 1.5, 2, 3])
+        let tight = PlaylistsStore.positions(for: ["a", "d", "b", "c"], current: ["a": 1, "b": 1 + 1e-12, "c": 2, "d": 3])
+        #expect(tight == [1, 2, 3, 4])
+    }
+
+    @Test func playlistsAreKeptOnTheDevice() async throws {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let file = F.temporaryDirectory().appending(path: "playlists.json")
+        let first = store(clock, file: file)
+        let night = await first.create(named: "Night")
+        await first.add([film], to: night)
+
+        let again = store(clock, file: file)
+        #expect(await again.snapshot == first.snapshot)
+    }
+
+    @Test func aFileWithFieldsAddedLaterStillReads() async throws {
+        let file = F.temporaryDirectory().appending(path: "playlists.json")
+        let json = """
+        {"version":1,"playlists":[{"id":"p1","name":"Night","position":1,"isDeleted":false,"updatedAt":0,"colour":"red"}],
+         "items":[{"playlist":"p1","item":"film/tmdb:1","position":1,"isRemoved":false,"updatedAt":0,"note":"x"}],
+         "pendingPlaylists":[],"pendingItems":[],"later":true}
+        """
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: file)
+        let store = PlaylistsStore(file: file)
+        #expect(await store.snapshot.playlists.map(\.name) == ["Night"])
+        #expect(await store.snapshot.items(in: PlaylistID(rawValue: "p1")) == [.film(.tmdb("1"))])
+    }
+
+    // MARK: Syncing
+
+    @Test func twoDevicesAddingToOnePlaylistBothKeepWhatTheyAdded() async throws {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let cloud = FakePlaylistsCloud()
+        let mac = store(clock, sync: cloud)
+        let ipad = store(clock, sync: cloud)
+        let night = await mac.create(named: "Night")
+        await mac.add([film], to: night)
+        try await mac.synchronize()
+        try await ipad.synchronize()
+
+        clock.advance()
+        await mac.add([other], to: night)
+        clock.advance()
+        await ipad.add([third], to: night)
+        try await mac.synchronize()
+        try await ipad.synchronize()
+        try await mac.synchronize()
+
+        #expect(Set(await mac.snapshot.items(in: night)) == [film, other, third])
+        #expect(await mac.snapshot == ipad.snapshot)
+    }
+
+    @Test func renamesRemovalsMovesAndDeletionsSyncAndTheLatestChangeWins() async throws {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let cloud = FakePlaylistsCloud()
+        let mac = store(clock, sync: cloud)
+        let ipad = store(clock, sync: cloud)
+        let night = await mac.create(named: "Night")
+        let day = await mac.create(named: "Day")
+        await mac.add([film], to: night)
+        await mac.add([other], to: night)
+        try await mac.synchronize()
+        try await ipad.synchronize()
+
+        clock.advance()
+        await ipad.rename(night, to: "Late")
+        await ipad.reorder([other, film], in: night)
+        await ipad.delete(day)
+        clock.advance()
+        await mac.rename(night, to: "Later")
+        await mac.remove([film], from: night)
+        try await ipad.synchronize()
+        try await mac.synchronize()
+        try await ipad.synchronize()
+
+        for device in [mac, ipad] {
+            let snapshot = await device.snapshot
+            #expect(snapshot.playlists.map(\.name) == ["Later"])
+            #expect(snapshot.items(in: night) == [other])
+        }
+    }
+
+    @Test func aFailedSyncKeepsChangesForTheNextOne() async throws {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let cloud = FakePlaylistsCloud()
+        let mac = store(clock, sync: cloud)
+        await cloud.setFailing(true)
+        let night = await mac.create(named: "Night")
+        await mac.add([film], to: night)
+        await #expect(throws: FakePlaylistsCloud.Unavailable.self) { try await mac.synchronize() }
+        #expect(await cloud.items.isEmpty)
+
+        await cloud.setFailing(false)
+        try await mac.synchronize()
+        #expect(await cloud.playlists[night]?.name == "Night")
+        #expect(await cloud.items.values.map(\.item) == [film])
+    }
+
+    @Test func anOlderVersionArrivingDoesNotUndoAChange() async {
+        let clock = PlaylistClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let store = store(clock)
+        let night = await store.create(named: "Night")
+        await store.add([film], to: night)
+        let old = await store.allItems[0]
+        clock.advance()
+        await store.remove([film], from: night)
+        await store.merge(PlaylistChanges(items: [old]))
+        #expect(await store.snapshot.items(in: night).isEmpty)
+    }
+}
+
+@Suite struct PlaylistQueueTests {
+    typealias F = Fixtures
+    let seen = Date(timeIntervalSince1970: 1000)
+
+    let films = MovieMerger.merge([
+        F.catalog(F.a, [F.copy(F.a, "a1", "Big Buck Bunny", tmdb: "10378"), F.copy(F.a, "a2", "Sintel", tmdb: "45745")]),
+        F.catalog(F.b, [F.copy(F.b, "b1", "Elephants Dream", tmdb: "9761")]),
+    ])
+
+    /// A show on a with season 1 (1, 2, 3, the last two in one file) and
+    /// specials, and season 2 (1, 2) on b.
+    var show: MergedShow {
+        ShowMerger.merge([
+            F.catalog(F.a, shows: [F.show(F.a, "s", tmdb: "1001", episodes: [1], [
+                F.episode(F.a, "s-s1e2", 1, 2, last: 3),
+                F.episode(F.a, "s-s0e1", 0, 1),
+            ])]),
+            F.catalog(F.b, shows: [F.show(F.b, "t", tmdb: "1001", season: 2, episodes: [1, 2])]),
+        ])[0]
+    }
+
+    func catalog(bOnline: Bool = true) -> PlaylistCatalog {
+        let health: HealthSnapshot = [F.a: F.online(10), F.b: bOnline ? F.online(20) : .offline(lastSeen: seen)]
+        return PlaylistCatalog(
+            films: films.map { LibraryEntry(movie: $0, health: health) },
+            shows: [ShowEntry(show: show, health: health)]
+        )
+    }
+
+    func ids(_ entries: [PlaylistEntry]) -> [String] { entries.map(\.id.rawValue) }
+
+    @Test func rowsAreLookedUpUnderAnyIDAndEachTitleIsShownOnce() {
+        let rows = catalog().rows(for: [
+            .film(.tmdb("10378")), .film(.tmdb("10378")), .film(.tmdb("1")),
+            .season(2, of: .tmdb("1001")), .episode(EpisodeNumber(season: 1, episode: 2), of: .tmdb("1001")),
+        ])
+        #expect(rows.count == 4)
+        #expect(rows[1] == .missing(.film(.tmdb("1"))))
+        #expect(!rows[1].isPlayable)
+        guard case let .season(season, _, _) = rows[2] else { Issue.record("not a season"); return }
+        #expect(season.number == 2)
+    }
+
+    @Test func aShowPlaysItsEpisodesInOrderWithoutSpecialsThenTheNextItem() {
+        let catalog = catalog()
+        let queue = PlaylistQueue(rows: catalog.rows(for: [
+            .show(.tmdb("1001")), .film(.tmdb("10378")), .episode(EpisodeNumber(season: 2, episode: 1), of: .tmdb("1001")),
+        ]))
+        // The episode already in the show plays once.
+        #expect(ids(queue.entries) == [
+            "tmdb:1001/s1e1", "tmdb:1001/s1e2", "tmdb:1001/s1e3", "tmdb:1001/s2e1", "tmdb:1001/s2e2", "tmdb:10378",
+        ])
+    }
+
+    @Test func aSeasonOfSpecialsPlaysItsSpecials() {
+        let queue = PlaylistQueue(rows: catalog().rows(for: [.season(0, of: .tmdb("1001"))]))
+        #expect(ids(queue.entries) == ["tmdb:1001/s0e1"])
+    }
+
+    @Test func anEpisodeInAFilePlayedAlreadyIsPassedOver() {
+        let queue = PlaylistQueue(rows: catalog().rows(for: [.season(1, of: .tmdb("1001"))]))
+        // s1e2's file holds s1e3 too.
+        let covered = Set(["tmdb:1001/s1e2", "tmdb:1001/s1e3"].map(MovieID.init(rawValue:)))
+        let step = queue.step(after: 1, covered: covered)
+        #expect(step.next == nil)
+        #expect(step.skipped.isEmpty)
+    }
+
+    @Test func entriesWithNothingOnlineAreSteppedOver() {
+        let online = catalog()
+        let queue = PlaylistQueue(rows: online.rows(for: [
+            .film(.tmdb("10378")), .film(.tmdb("9761")), .season(2, of: .tmdb("1001")), .film(.tmdb("45745")),
+        ]))
+        let offline = catalog(bOnline: false)
+        let step = queue.step(after: 0, current: offline.current)
+        #expect(step.next == 4)
+        #expect(ids(step.skipped) == ["tmdb:9761", "tmdb:1001/s2e1", "tmdb:1001/s2e2"])
+        #expect(step.entry?.id == MovieID.tmdb("45745"))
+
+        let end = queue.step(after: 4, current: offline.current)
+        #expect(end.next == nil && end.skipped.isEmpty)
+
+        let first = queue.step(after: nil, current: offline.current)
+        #expect(first.next == 0)
+    }
+
+    @Test func whenNothingThatFollowsCanBePlayedTheStepSaysSo() {
+        let queue = PlaylistQueue(rows: catalog().rows(for: [.film(.tmdb("10378")), .film(.tmdb("9761"))]))
+        let step = queue.step(after: 0, current: catalog(bOnline: false).current)
+        #expect(step.next == nil)
+        #expect(ids(step.skipped) == ["tmdb:9761"])
+    }
+
+    @Test func shuffleIsStableForASeedAndKeepsEveryEntryOnce() {
+        let rows = catalog().rows(for: [.show(.tmdb("1001")), .film(.tmdb("10378")), .film(.tmdb("45745")), .film(.tmdb("9761"))])
+        let inOrder = PlaylistQueue(rows: rows)
+        let one = PlaylistQueue(rows: rows, shuffledWith: 42)
+        let again = PlaylistQueue(rows: rows, shuffledWith: 42)
+        let other = PlaylistQueue(rows: rows, shuffledWith: 7)
+        #expect(one == again)
+        #expect(Set(ids(one.entries)) == Set(ids(inOrder.entries)))
+        #expect(one.entries.count == inOrder.entries.count)
+        #expect(ids(one.entries) != ids(inOrder.entries) || ids(other.entries) != ids(inOrder.entries))
+        #expect(ids(one.entries) != ids(other.entries))
+    }
+
+    @Test func theSeededGeneratorIsTheSameEverywhere() {
+        var generator = SeededGenerator(seed: 1)
+        #expect(generator.next() == 0x910A_2DEC_8902_5CC1)
+    }
+}

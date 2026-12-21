@@ -59,6 +59,7 @@ struct HomeScreen: View {
                 }
                 DownloadsRow()
                 FavouritesRow()
+                PlaylistsRow()
                 if !browse.recentlyAddedFilms.isEmpty {
                     BrowseRow(
                         title: "Recently Added Films",
