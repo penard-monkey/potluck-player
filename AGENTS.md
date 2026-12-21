@@ -105,7 +105,8 @@ playback engines make this a condition of giving the app to anyone.
   `App/PotluckPlayer.entitlements`.
   - `App/Model/`: `AppModel` wires the core together and holds what the
     screens show (`Shows.swift` has its part for shows and the "Continue
-    Watching" row, `Favourites.swift` its part for favourites);
+    Watching" row, `Favourites.swift` its part for favourites,
+    `Playlists.swift` its part for playlists);
     `Feedback.swift` configures Send Feedback and is the only place with
     Orfis's keys and addresses; `LoginStorage` picks the
     Keychain or, in a debug build without entitlements, a file;
@@ -1043,16 +1044,72 @@ favourites and nothing is ever written to a server.**
   `POTLUCK_FAVOURITE='Big Buck;Elephants'` makes titles favourites at launch
   in a debug build.
 
+## Playlists
+
+A person's own lists of films, shows, seasons and episodes, played in
+order or shuffled. Like favourites they belong to the app: **nothing is
+imported from a server's playlists and nothing is ever written to a
+server.**
+
+- `PlaylistsStore` (in the `WatchHistory` module) keeps them on the device
+  (`playlists.json` in the data folder) and syncs them through iCloud with
+  `CloudKitPlaylistsSync`: record types `Playlist` and `PlaylistItem` in
+  their own zone, `Playlists`, in the same container. Until the schema is
+  deployed (see "iCloud schema") sync fails, and the app says so in the
+  log only: playlists work on each device on their own.
+- An item is keyed by a `PlaylistItemID`, the title's ID with its kind
+  first (`film/tmdb:10378`, `show/tmdb:1399`, `season/tmdb:1399/s2`,
+  `episode/tmdb:1399/s1e3`), and looked up under every ID of the merged
+  title (`MergedMovie.playlistItemIDs` and the like). A title is in a
+  playlist once; an episode with no number cannot be added.
+- **Deleting a playlist or taking out an item keeps its record**
+  (`isDeleted`, `isRemoved`), so the change syncs. Two versions of one
+  record: the most recent change wins (`Playlist.winner`,
+  `PlaylistItem.winner`). Order is a `position` per record, and a move
+  changes only the records that moved (`PlaylistsStore.positions`), so
+  moves on two devices mostly both survive. An item no server has now
+  (or of a kind from a later build) is kept and listed as on no server.
+- **What plays** (`PlaylistQueue`, in the core): the items in order, a
+  show as every numbered episode outside the specials and a season as its
+  episodes, from the first, not from the next unwatched; each film or
+  episode resumes from its saved place. An entry met twice plays once,
+  and a file of several episodes covers the others. Shuffle shuffles the
+  entries once, from a seed (`SeededGenerator`). An entry nothing online
+  holds and not downloaded is stepped over, and the countdown card says
+  so; when nothing after it can be played, the player says that and stops.
+- **One `PlaybackModel` plays it** (`PlaylistSitting`, its `playlist`):
+  the end countdown goes to the next entry, Next (⌘→, the TV's panel) skips
+  to it, and `Carryover` keeps the languages, speed, quality and sleep
+  timer through it as through a show. History is kept as for any playback.
+- In the app: Playlists in the sidebar (Mac, iPad; from Home on the
+  iPhone), a Playlists row on Home, a page per playlist with Play and
+  Shuffle, rows greyed with the reason, drag to reorder, swipe to take
+  out; "Add to Playlist" (a list of playlists and "New Playlist…") on a
+  film's and a show's page, a season, an episode's menu and posters'
+  menus. On the TV: a Home row, the list and the page, Play and Shuffle,
+  and "Add to Playlist" on a held poster; making and arranging is for the
+  other devices.
+- The log says how many entries and which number plays, never a title or
+  a playlist's name.
+- `POTLUCK_PLAYLIST='Night;Big Buck;Elephants;<show>@s2;<show>@s1e3'`
+  makes a playlist at launch in a debug build (the first part is its
+  name), `POTLUCK_OPEN_PLAYLIST=Night` opens its page, and with
+  `POTLUCK_AUTOPLAY=1` plays it (`POTLUCK_SHUFFLE=1`,
+  `POTLUCK_SHUFFLE_SEED=7`). `POTLUCK_START=-20` applies to every entry,
+  which reaches each countdown; `POTLUCK_PLAYLIST_SKIP=8` presses Next
+  eight seconds into each; `POTLUCK_PLAYLIST_MENU=1` shows the Add to
+  Playlist choices in a popover on a title's page, for pictures.
+
 ## iCloud schema
 
-The container `iCloud.com.penard.potluckplayer` has two record types of the
-app's, `WatchEntry` and `Favourite`. **`cloudkit/schema.ckdb` is their
+The container `iCloud.com.penard.potluckplayer` has four record types of the
+app's, `WatchEntry`, `Favourite`, `Playlist` and `PlaylistItem`. **`cloudkit/schema.ckdb` is their
 source of truth**, in CloudKit's schema language (what `xcrun cktool
 export-schema` writes); the console's schema follows it, not the other way
 round.
 
-- `CloudKitSchemaTests` builds the records `CloudKitWatchHistorySync` and
-  `CloudKitFavouritesSync` write and fails when their fields or types differ
+- `CloudKitSchemaTests` builds the records `CloudKitWatchHistorySync`,
+  `CloudKitFavouritesSync` and `CloudKitPlaylistsSync` write and fails when their fields or types differ
   from the file. It needs no iCloud, so it runs in CI.
 - **To change a record**: the code and the file in one pull request. A field
   deployed to production can never be removed or change its type, so a
