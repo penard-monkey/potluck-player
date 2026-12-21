@@ -873,9 +873,12 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
   `TrackPreferences` or the person picks one. mpv adds them with
   `sub-add` when the stream opens, before it lists the tracks, and gives
   each the language, title and forced flag the server said
-  (`EngineTrackTests`); VLC adds them as playback slaves and lists them
-  without a language; AVPlayer (AirPlay, Picture in Picture) leaves them
-  out. See "Subtitles".
+  (`EngineTrackTests`). VLC adds them as playback slaves, which VLC 3
+  lists after the stream's own tracks, in the order added, saying nothing
+  of them: `VLCPlayer` gives those last tracks what the server said.
+  AVPlayer (AirPlay, Picture in Picture) leaves them out. See
+  "Subtitles". The dev servers have an `.es.srt` and a `.fr.ass` beside
+  Big Buck Bunny (a and b) and Tears of Steel (a): dev/README.md.
 - The dev film "Potluck Awkward - Languages and Chapters" (server a) has
   three sound tracks, full and forced subtitles and six chapters, each
   caption naming its track and its time.
