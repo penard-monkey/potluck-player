@@ -83,7 +83,17 @@ enum PlaybackSettings {
     static let rates: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 
     /// The sleep timer's choices, in minutes.
-    static let sleepMinutes = [15, 30, 45, 60]
+    static let sleepMinutes = [30, 60, 120, 180, 240, 300]
+
+    /// A sleep timer choice: "30 minutes", "60 minutes", "2 hours"; short,
+    /// for the TV's cards: "30 min", "2 hr".
+    static func sleepTitle(minutes: Int, short: Bool = false) -> String {
+        if minutes > 60, minutes % 60 == 0 {
+            let hours = minutes / 60
+            return short ? "\(hours) hr" : "\(hours) hours"
+        }
+        return short ? "\(minutes) min" : "\(minutes) minutes"
+    }
 }
 
 extension StreamLevel {
@@ -122,9 +132,13 @@ extension Double {
 }
 
 extension Duration {
-    /// Time left, rounded up to the second: `14:59`.
+    /// Time left, rounded up to the second: `14:59`, `60:00`. Past an
+    /// hour, in hours and minutes rounded up: `1 hr 52 min`, `5 hr`.
     var formattedAsCountdown: String {
-        let (seconds, attoseconds) = components
-        return Duration.seconds(seconds + (attoseconds > 0 ? 1 : 0)).formattedAsTime
+        let (wholeSeconds, attoseconds) = components
+        let seconds = max(0, Int(wholeSeconds) + (attoseconds > 0 ? 1 : 0))
+        guard seconds > 3600 else { return String(format: "%d:%02d", seconds / 60, seconds % 60) }
+        let minutes = (seconds + 59) / 60
+        return minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
     }
 }

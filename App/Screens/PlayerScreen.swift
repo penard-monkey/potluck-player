@@ -471,7 +471,7 @@ struct PlayerScreen: View {
         Section("Sleep Timer") {
             checked("Off", playback.sleepTimer == nil) { playback.setSleepTimer(nil) }
             ForEach(PlaybackSettings.sleepMinutes, id: \.self) { minutes in
-                Button("\(minutes) minutes") { playback.setSleepTimer(minutes: minutes) }
+                Button(PlaybackSettings.sleepTitle(minutes: minutes)) { playback.setSleepTimer(minutes: minutes) }
             }
             checked(endOfItemTitle, playback.sleepTimer == .endOfItem) { playback.setSleepTimer(.endOfItem) }
         }
