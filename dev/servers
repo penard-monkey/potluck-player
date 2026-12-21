@@ -65,6 +65,7 @@ SOURCES = {
 #   xvid-avi    MPEG-4 ASP (Xvid) and MP3 in AVI, three minutes
 #   vp9-webm    VP9 and Opus in WebM, three minutes
 #   large       the film ten times over with DTS audio: two hours, about 4 GB
+#   clip        three minutes in MP4 (H.264 and AAC), for the subtitle films
 #   languages   three minutes with sound in English, Spanish and French, full
 #               and forced subtitles, and six named chapters
 # "beside" puts subtitle files next to the film (BESIDE_SUBTITLES), named for
@@ -89,6 +90,12 @@ LIBRARY = {
          "make": "large", "source": "tos-720p"},
         {"folder": "Potluck Awkward - Languages and Chapters", "file": "Potluck Awkward - Languages and Chapters.mkv",
          "make": "languages", "source": "tos-720p"},
+        {"folder": "Potluck Awkward - Subtitle Scripts", "file": "Potluck Awkward - Subtitle Scripts.mp4",
+         "make": "clip", "source": "tos-720p", "subtitles": "scripts"},
+        {"folder": "Potluck Awkward - Subtitle Encodings", "file": "Potluck Awkward - Subtitle Encodings.mp4",
+         "make": "clip", "source": "tos-720p", "subtitles": "encodings"},
+        {"folder": "Potluck Awkward - Subtitle Names", "file": "Potluck Awkward - Subtitle Names.mp4",
+         "make": "clip", "source": "tos-720p", "subtitles": "names"},
     ],
     "b": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 360p.m4v",
@@ -302,14 +309,20 @@ LANGUAGE_SUBTITLES = [
 CHAPTERS = ["Opening", "The Bridge", "Memories", "The Lab", "The Robot", "Credits"]
 
 
-def write_srt(path, length, every, text):
+def caption(text, start, sentences, newline="\n"):
+    """The caption at `start`: the text with its time, then a sentence when there are some."""
+    shown = text.format(time=f"{start // 60}:{start % 60:02d}")
+    return shown + newline + sentences[(start // 6) % len(sentences)] if sentences else shown
+
+
+def write_srt(path, length, every, text, encoding="utf-8", sentences=()):
     def stamp(seconds):
         return f"00:{seconds // 60:02d}:{seconds % 60:02d},000"
     cues = []
     for number, start in enumerate(range(0, length, every), 1):
-        shown = text.format(time=f"{start // 60}:{start % 60:02d}")
+        shown = caption(text, start, sentences)
         cues.append(f"{number}\n{stamp(start)} --> {stamp(min(start + 4, length))}\n{shown}\n")
-    path.write_text("\n".join(cues), encoding="utf-8")
+    path.write_text("\n".join(cues), encoding=encoding)
 
 
 def write_chapters(path, length):
@@ -332,7 +345,7 @@ BESIDE_SUBTITLES = [
 BESIDE_LENGTH = 600
 
 
-def write_ass(path, length, every, text):
+def write_ass(path, length, every, text, encoding="utf-8", sentences=()):
     def stamp(seconds):
         return f"0:{seconds // 60:02d}:{seconds % 60:02d}.00"
     lines = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 640", "PlayResY: 360", "",
@@ -345,9 +358,100 @@ def write_ass(path, length, every, text):
              "10,10,20,1", "",
              "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     for start in range(0, length, every):
-        shown = text.format(time=f"{start // 60}:{start % 60:02d}")
+        shown = caption(text, start, sentences, "\\N")
         lines.append(f"Dialogue: 0,{stamp(start)},{stamp(min(start + 4, length))},Default,,0,0,0,,{shown}")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n", encoding=encoding)
+
+
+def write_vtt(path, length, every, text, encoding="utf-8", sentences=()):
+    def stamp(seconds):
+        return f"00:{seconds // 60:02d}:{seconds % 60:02d}.000"
+    cues = ["WEBVTT", ""]
+    for start in range(0, length, every):
+        shown = caption(text, start, sentences)
+        cues += [f"{stamp(start)} --> {stamp(min(start + 4, length))}", shown, ""]
+    path.write_text("\n".join(cues), encoding=encoding)
+
+
+# The subtitle films: short films with many subtitle files beside them, each
+# caption naming its language, its script or encoding, and its time. They try
+# what a player gets wrong with languages other than the usual few: scripts
+# (right to left, CJK, Thai, Devanagari, emoji), encodings older than UTF-8,
+# and the ways a file's name says its language.
+#   (the file's ending after the film's name, encoding, text)
+RUSSIAN = ["Где ты был вчера вечером?", "Я ждал тебя у вокзала целый час.", "Поезд опоздал, извини меня.",
+           "Съешь же ещё этих мягких французских булок."]
+SUBTITLE_SETS = {
+    "scripts": [
+        ("zh-Hans.srt", "utf-8", "简体中文，SRT 字幕 {time}"),
+        ("zh-Hant.srt", "utf-8", "繁體中文，SRT 字幕 {time}"),
+        ("ja.ass", "utf-8", "日本語の字幕、ひらがなとカタカナ、ASS {time}"),
+        ("ko.vtt", "utf-8", "한국어 자막, WebVTT {time}"),
+        ("ar.srt", "utf-8", "العربية، من اليمين إلى اليسار {time}"),
+        ("he.srt", "utf-8", "עברית, מימין לשמאל {time}"),
+        ("ru.srt", "utf-8", "Русский, кириллица {time}"),
+        ("el.ssa", "utf-8", "Ελληνικά, υπότιτλοι SSA {time}"),
+        ("th.srt", "utf-8", "ภาษาไทย คำบรรยาย {time}"),
+        ("hi.srt", "utf-8", "हिन्दी, देवनागरी लिपि {time}"),
+        ("Emoji.srt", "utf-8", "Emoji 🍲▶️ 😀 🎬 👍🏽 {time}"),
+    ],
+    # Each caption is a line of real text after the label: Jellyfin guesses a
+    # legacy file's encoding from its text, and one short line said over and
+    # over is too little to guess from (Windows-1251 came out as Mac Cyrillic).
+    "encodings": [
+        ("fr.srt", "cp1252", "Français, Windows-1252 {time}",
+         ["Où est passé le garçon ?", "Déjà l'été, quelle œuvre !", "« Ça suffit », dit-elle, très fâchée."]),
+        ("de.srt", "utf-8-sig", "Deutsch, UTF-8 mit BOM {time}",
+         ["Grüße aus der Straße.", "Wir müssen schnell über die Brücke.", "Das Mädchen wäre fast geblieben."]),
+        ("es.srt", "utf-16", "Español, UTF-16 {time}",
+         ["¿Qué año es?", "El niño llegó mañana.", "¡Señor, aquí está la canción!"]),
+        ("ru.srt", "cp1251", "Русский, Windows-1251 {time}", RUSSIAN),
+        ("ru.KOI8-R.srt", "koi8_r", "Русский, KOI8-R {time}", RUSSIAN),
+        # Jellyfin reads KOI8-U as KOI8-R, so і, ї, є and ґ come out wrong:
+        # there to show its limit, not the app's.
+        ("uk.srt", "koi8_u", "Українська, KOI8-U {time}",
+         ["Де ти був учора ввечері?", "Я чекав тебе біля вокзалу цілу годину.", "Потяг запізнився, вибач мені."]),
+        ("zh-Hant.srt", "big5", "繁體中文，Big5 {time}",
+         ["你昨天晚上去哪裡了？", "我在車站等了你一個小時。", "火車誤點了，對不起。"]),
+        ("zh-Hans.srt", "gbk", "简体中文，GBK {time}",
+         ["你昨天晚上去哪里了？", "我在车站等了你一个小时。", "火车晚点了，对不起。"]),
+        ("ja.srt", "shift_jis", "日本語、Shift_JIS {time}",
+         ["昨日の夜、どこにいたの？", "駅で一時間も待っていたよ。", "電車が遅れたんだ、ごめんね。"]),
+    ],
+    "names": [
+        ("pt-BR.srt", "utf-8", "Português (Brasil), .pt-BR {time}"),
+        ("pt-PT.srt", "utf-8", "Português (Portugal), .pt-PT {time}"),
+        ("por.srt", "utf-8", "Português, .por {time}"),
+        ("zh.srt", "utf-8", "中文, .zh {time}"),
+        ("en.srt", "utf-8", "English, .en {time}"),
+        ("en.forced.srt", "utf-8", "[Forced] English, .en.forced {time}"),
+        ("en.sdh.srt", "utf-8", "[SDH] English, .en.sdh {time}"),
+        ("en.cc.srt", "utf-8", "[CC] English, .en.cc {time}"),
+        ("en.hi.srt", "utf-8", "[HI] English, .en.hi {time}"),
+        ("spa.srt", "utf-8", "Español, .spa {time}"),
+        ("fre.srt", "utf-8", "Français, .fre {time}"),
+        ("it.default.srt", "utf-8", "Italiano, .it.default {time}"),
+        ("srt", "utf-8", "No language in the name, .srt {time}"),
+    ],
+}
+SUBTITLE_SET_LENGTH = 180
+
+
+def write_set(server, film):
+    """Writes the subtitle film's files that are missing."""
+    if "subtitles" not in film:
+        return
+    folder = HOME / "media" / server / film["folder"]
+    stem = Path(film["file"]).stem
+    writers = {".ass": write_ass, ".ssa": write_ass, ".vtt": write_vtt}
+    for suffix, encoding, text, *sentences in SUBTITLE_SETS[film["subtitles"]]:
+        target = folder / f"{stem}.{suffix}"
+        if target.exists():
+            continue
+        say(f"writing {target.name}")
+        partial = folder / f".partial-{target.name}"
+        writers.get(target.suffix, write_srt)(partial, SUBTITLE_SET_LENGTH, 6, text, encoding, *sentences)
+        partial.rename(target)
 
 
 def write_beside(server, film):
@@ -425,6 +529,10 @@ def make_film(server, film):
         say(f"making {film['file']} (Xvid and MP3 in AVI)")
         run(*ffmpeg, "-ss", "60", "-t", "180", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
             "-c:v", "mpeg4", "-vtag", "XVID", "-q:v", "4", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "avi", str(partial))
+    elif film["make"] == "clip":
+        say(f"making {film['file']} (three minutes in MP4)")
+        run(*ffmpeg, "-ss", "60", "-t", "180", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-f", "mp4", str(partial))
     elif film["make"] == "vp9-webm":
         say(f"making {film['file']} (VP9 and Opus in WebM)")
         run(*ffmpeg, "-ss", "60", "-t", "180", "-i", str(download(film["source"])), "-map", "0:v:0", "-map", "0:a:0",
@@ -480,6 +588,7 @@ def cmd_media(_args):
         for film in films:
             make_film(server, film)
             write_beside(server, film)
+            write_set(server, film)
     say(f"films are ready in {HOME / 'media'}")
 
 
@@ -539,7 +648,8 @@ def external_subtitles(server, token):
 def find_beside(server):
     """Has the server scan again until it lists every subtitle file beside a film."""
     token = sign_in(server, ADMIN)
-    expected = sum(len(BESIDE_SUBTITLES) for film in LIBRARY[server] if "beside" in film)
+    expected = sum(len(BESIDE_SUBTITLES) for film in LIBRARY[server] if "beside" in film) \
+        + sum(len(SUBTITLE_SETS[film["subtitles"]]) for film in LIBRARY[server] if "subtitles" in film)
     for second in range(120):
         if external_subtitles(server, token) >= expected:
             return
