@@ -313,6 +313,7 @@ private final class EventPump: @unchecked Sendable {
                 isForced: file?.isForced ?? (string("\(prefix)/forced") == "yes"),
                 isDefault: file?.isDefault ?? (string("\(prefix)/default") == "yes"),
                 isSelected: string("\(prefix)/selected") == "yes",
+                isHearingImpaired: file?.isHearingImpaired ?? (string("\(prefix)/hearing-impaired") == "yes"),
                 fallbackName: type == "sub" ? "Subtitles \(id)" : "Track \(id)"
             )
             if type == "sub" { info.subtitles.append(track) } else { info.audio.append(track) }

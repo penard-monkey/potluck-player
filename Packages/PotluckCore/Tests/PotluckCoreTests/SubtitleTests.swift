@@ -263,4 +263,25 @@ import Testing
         // The file itself was not fetched again.
         #expect(!server.recorded.contains { $0.url.path().hasSuffix("/stream") })
     }
+
+    /// Jellyfin marks ".sdh", ".cc" and ".hi" files as for the hard of
+    /// hearing, and gives regions and scripts in lower case.
+    @Test func hearingImpairedAndRegionsComeFromTheServer() throws {
+        let json = #"""
+        [{"Index":7,"Type":"Subtitle","Language":"pt-br","Codec":"subrip","IsExternal":true,"IsHearingImpaired":true},
+         {"Index":8,"Type":"Subtitle","Language":"zh-hant","Codec":"subrip","IsExternal":true}]
+        """#
+        let streams = try JSONDecoder().decode([SourceStream].self, from: Data(json.utf8))
+        #expect(streams[0].isHearingImpaired && !streams[1].isHearingImpaired)
+        #expect(streams.map(\.language) == ["pt-br", "zh-hant"])
+    }
+
+    /// The list of a download from 0.7.3 has no `isHearingImpaired`.
+    @Test func aSubtitleFileFromBeforeStillReads() throws {
+        let old = #"{"index":4,"language":"spa","title":"Latino","isForced":false,"isDefault":false,"fileName":"4.srt"}"#
+        let file = try JSONDecoder().decode(SubtitleFile.self, from: Data(old.utf8))
+        #expect(file.fileName == "4.srt" && !file.isHearingImpaired)
+        let sdh = SubtitleFile(index: 5, language: "eng", title: nil, isForced: false, isDefault: false, isHearingImpaired: true, fileName: "5.srt")
+        #expect(try JSONDecoder().decode(SubtitleFile.self, from: JSONEncoder().encode(sdh)) == sdh)
+    }
 }

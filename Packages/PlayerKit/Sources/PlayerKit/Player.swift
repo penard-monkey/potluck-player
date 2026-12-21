@@ -92,17 +92,23 @@ public struct ExternalSubtitle: Sendable, Equatable {
     public let url: URL
     /// The stream's own title, when it has one.
     public let title: String?
-    /// The language as the server gives it ("eng"), when it does.
+    /// The language as the server gives it ("eng", "pt-br"), when it does.
     public let language: String?
     public let isForced: Bool
     public let isDefault: Bool
+    /// For the hard of hearing (SDH, CC): the sounds are written too.
+    public let isHearingImpaired: Bool
 
-    public init(url: URL, title: String? = nil, language: String? = nil, isForced: Bool = false, isDefault: Bool = false) {
+    public init(
+        url: URL, title: String? = nil, language: String? = nil, isForced: Bool = false, isDefault: Bool = false,
+        isHearingImpaired: Bool = false
+    ) {
         self.url = url
         self.title = title
         self.language = language
         self.isForced = isForced
         self.isDefault = isDefault
+        self.isHearingImpaired = isHearingImpaired
     }
 }
 
@@ -115,23 +121,31 @@ public struct PlayerTrack: Sendable, Equatable, Identifiable {
     /// The track's language as a two-letter code where there is one ("en"),
     /// else the stream's own code. Nil when the stream does not say.
     public let language: String?
+    /// The language with the script and region the stream gives
+    /// ("pt-BR", "zh-Hant"), else the same as `language`.
+    public let languageTag: String?
     /// A forced track only has what must be read whatever the language,
     /// such as signs and dialogue in another language than the rest.
     public let isForced: Bool
     /// The stream marks it as the one to play when nothing else is chosen.
     public let isDefault: Bool
     public let isSelected: Bool
+    /// Subtitles for the hard of hearing (SDH, CC), which write the sounds
+    /// too.
+    public let isHearingImpaired: Bool
 
     public init(
         id: Int, name: String, language: String? = nil, isForced: Bool = false, isDefault: Bool = false,
-        isSelected: Bool
+        isSelected: Bool, languageTag: String? = nil, isHearingImpaired: Bool = false
     ) {
         self.id = id
         self.name = name
-        self.language = language
+        self.language = TrackLanguage.code(languageTag) ?? language
+        self.languageTag = languageTag ?? language
         self.isForced = isForced
         self.isDefault = isDefault
         self.isSelected = isSelected
+        self.isHearingImpaired = isHearingImpaired
     }
 
     /// A track as an engine describes it: the name is made from the
@@ -139,23 +153,35 @@ public struct PlayerTrack: Sendable, Equatable, Identifiable {
     /// every engine and stream.
     public init(
         id: Int, title: String?, languageCode: String?, isForced: Bool, isDefault: Bool, isSelected: Bool,
-        fallbackName: String
+        isHearingImpaired: Bool = false, fallbackName: String
     ) {
-        let language = TrackLanguage.code(languageCode)
+        let tag = TrackLanguage.tag(languageCode)
         let title = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        // Many files say "Forced" only in the title.
+        // Many files say "Forced" or "SDH" only in the title.
         let isForced = isForced || title?.localizedCaseInsensitiveContains("forced") == true
+        let isHearingImpaired = isHearingImpaired || title.map(Self.saysHearingImpaired) == true
         self.init(
             id: id,
-            name: TrackLanguage.trackName(title: title, language: language, isForced: isForced) ?? fallbackName,
-            language: language, isForced: isForced, isDefault: isDefault, isSelected: isSelected
+            name: TrackLanguage.trackName(title: title, language: tag, isForced: isForced, isHearingImpaired: isHearingImpaired)
+                ?? fallbackName,
+            language: TrackLanguage.code(tag), isForced: isForced, isDefault: isDefault, isSelected: isSelected,
+            languageTag: tag, isHearingImpaired: isHearingImpaired
         )
+    }
+
+    /// Whether a title marks subtitles for the hard of hearing: "SDH",
+    /// "CC", "HI" as words of their own, or "hearing impaired".
+    static func saysHearingImpaired(_ title: String) -> Bool {
+        let words = title.uppercased().split { !$0.isLetter }
+        return words.contains { ["SDH", "CC", "HOH"].contains($0) } || (words.count == 1 && words[0] == "HI")
+            || title.localizedCaseInsensitiveContains("hearing impaired")
     }
 
     /// The same track, selected or not.
     public func selected(_ isSelected: Bool) -> PlayerTrack {
         PlayerTrack(
-            id: id, name: name, language: language, isForced: isForced, isDefault: isDefault, isSelected: isSelected
+            id: id, name: name, language: language, isForced: isForced, isDefault: isDefault, isSelected: isSelected,
+            languageTag: languageTag, isHearingImpaired: isHearingImpaired
         )
     }
 }
@@ -171,7 +197,8 @@ extension [PlayerTrack] {
             guard count > 1 else { return track }
             return PlayerTrack(
                 id: track.id, name: "\(track.name) \(count)", language: track.language,
-                isForced: track.isForced, isDefault: track.isDefault, isSelected: track.isSelected
+                isForced: track.isForced, isDefault: track.isDefault, isSelected: track.isSelected,
+                languageTag: track.languageTag, isHearingImpaired: track.isHearingImpaired
             )
         }
     }

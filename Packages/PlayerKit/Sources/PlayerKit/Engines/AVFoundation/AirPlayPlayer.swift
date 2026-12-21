@@ -176,6 +176,7 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
                 isForced: option.hasMediaCharacteristic(.containsOnlyForcedSubtitles),
                 isDefault: group.defaultOption == option,
                 isSelected: option == selected,
+                isHearingImpaired: option.hasMediaCharacteristic(.describesMusicAndSoundForAccessibility),
                 fallbackName: "\(fallback) \(index + 1)"
             )
         }

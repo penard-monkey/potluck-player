@@ -135,7 +135,8 @@ final class VLCPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             let file = besideFiles[index - own]
             return PlayerTrack(
                 id: track.id, title: file.title, languageCode: file.language, isForced: file.isForced,
-                isDefault: file.isDefault, isSelected: track.isSelected, fallbackName: track.name
+                isDefault: file.isDefault, isSelected: track.isSelected, isHearingImpaired: file.isHearingImpaired,
+                fallbackName: track.name
             )
         }
         .numberingDuplicates()
