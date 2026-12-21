@@ -134,7 +134,9 @@ import UIKit
 ///   `original`, `audio`; 1080p when left out). When no film matches, the first
 ///   show that does, with the episode `POTLUCK_EPISODE` names (else its
 ///   first). Several titles go in one, joined by `;`, queued in that
-///   order. Not on the Apple TV.
+///   order. Not on the Apple TV. `POTLUCK_DOWNLOAD_SOUND=es` gives a
+///   converted download's sound language, as the menu's Sound choice
+///   would; left out, the person's languages choose.
 /// - `POTLUCK_DOWNLOAD_PAUSE_ALL=20`: 20 seconds after launch, pause every
 ///   download, as Pause All on the Downloads page does;
 ///   `POTLUCK_DOWNLOAD_RESUME_ALL=40` resumes them at 40. Not on the
@@ -391,15 +393,17 @@ extension AppModel {
             }
             quality = asked
         }
+        let sound = ProcessInfo.processInfo.environment["POTLUCK_DOWNLOAD_SOUND"]
+            .map { DownloadSound.language(TrackLanguage.tag($0) ?? $0) } ?? .myLanguages
         for _ in 0 ..< 120 {
             if let entry = entries.first(where: { $0.movie.title.localizedCaseInsensitiveContains(wanted) }) {
-                downloads.download(entry, at: quality)
+                downloads.download(entry, at: quality, sound: sound)
                 return
             }
             if let show = showEntries.first(where: { $0.show.title.localizedCaseInsensitiveContains(wanted) }) {
                 let number = episode.flatMap(EpisodeNumber.init)
                 guard let chosen = number.flatMap({ show.episode($0) }) ?? show.regularEpisodes.first else { break }
-                downloads.download(chosen, of: show, at: quality)
+                downloads.download(chosen, of: show, at: quality, sound: sound)
                 return
             }
             try? await Task.sleep(for: .milliseconds(250))

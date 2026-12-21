@@ -856,6 +856,24 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
   tracks when `tracksLoaded` arrives. Two rules to keep: sound with no
   language said counts as the person's, and a forced track only goes with
   sound in its own language.
+- **Languages are tags with region and script** (`TrackLanguage.tag`:
+  "pt-BR", "zh-Hant", "es-419"), in the setting and on tracks
+  (`PlayerTrack.languageTag`; `language` stays the two-letter code).
+  `TrackLanguage.closeness` ranks a track for a wanted tag: the same
+  region and script first, then a track giving no region, then one giving
+  only the language, then another region, then another script (a region
+  implies its script: zh-TW is Traditional). So "pt" takes pt-BR and
+  pt-PT alike, "zh-Hant" prefers Traditional, and "es-419" takes a
+  Mexican track over a Spanish one. The setting offers the common
+  variants (`PlaybackSettings.addableLanguages`).
+- **Subtitles with no language** are only ever full subtitles, after
+  every one of the person's languages, never forced; one picked by hand
+  is kept for the sitting. **SDH** (`isHearingImpaired`, from the server,
+  mpv's `hearing-impaired`, or a title saying SDH or CC) is kept and
+  named ("English SDH"), and chosen only when nothing plain in that
+  language is there. Names come from `TrackLanguage.trackName`:
+  "Portuguese (Brazil)", "Chinese (Traditional)", "(Forced)", and a
+  title that only repeats a flag is left out.
 - **What the person picks by hand while watching wins for the rest of the
   sitting**, by language: on another copy after a server stops and in the
   next episode (`PlaybackModel.Carryover`). So do the speed and a sleep
@@ -880,8 +898,11 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
   `sub-add` when the stream opens, before it lists the tracks, and gives
   each the language, title and forced flag the server said
   (`EngineTrackTests`). VLC adds them as playback slaves, which VLC 3
-  lists after the stream's own tracks, in the order added, saying nothing
-  of them: `VLCPlayer` gives those last tracks what the server said.
+  lists after the stream's own tracks, saying nothing of them:
+  `VLCPlayer` gives those last tracks what the server said. VLC sorts
+  them with `qsort`, which keeps no order among equals (with eleven files
+  Darwin's swaps the first and last), so `VLCPlayer.vlcOrder` lists them
+  in the order the same `qsort` gives; never assume the order added.
   AVPlayer (AirPlay, Picture in Picture) leaves them out. See
   "Subtitles". The dev servers have an `.es.srt` and a `.fr.ass` beside
   Big Buck Bunny (a and b) and Tears of Steel (a): dev/README.md.
@@ -927,6 +948,37 @@ which keeps its styling).
 - Played from a download, they go to the engine with the file
   (`DownloadsModel.subtitles(for:)`). AirPlay is not offered from a
   download, and Picture in Picture shows none of them (AVPlayer).
+- **Encodings: Jellyfin hands every text subtitle over as UTF-8**
+  (12.4, tried with the dev film "Subtitle Encodings": UTF-8 with and
+  without BOM, UTF-16, Windows-1252 and -1251, KOI8-R, Big5, GBK,
+  Shift-JIS), so the app converts nothing. It guesses from the text, so a
+  file with a few words can be guessed wrong; KOI8-U is read as KOI8-R
+  (і, ї, є, ґ come out wrong). That is the server's to fix.
+- **Names on the server**: `.pt-BR`, `.zh-Hant` keep their region and
+  script; three-letter codes come as such (`.fre` becomes `fra`); `.sdh`,
+  `.cc` and `.hi` (after a language) set `IsHearingImpaired`, `.default`
+  `IsDefault`, `.forced` `IsForced`; a word Jellyfin does not know becomes
+  the title; no language is no language. "Subtitle Names" on server a has
+  them all.
+- **Scripts**: both engines draw text with FreeType from font files, and
+  find a font for a character through CoreText. Korean, Japanese, Arabic
+  and Hebrew (right to left, shaped), Cyrillic, Greek, Thai and Devanagari
+  come from the system's fonts on every platform ("Subtitle Scripts" on
+  server a). **Chinese did not**: the system's only full Chinese font,
+  PingFang, cannot be opened from its file, and came out as boxes on the
+  Mac, iPad, iPhone and TV. The app carries Noto Sans SC
+  (`App/Resources/SubtitleFonts`, OFL 1.1, all of GB 2312 and Big5, its
+  VENDORED.md says how to copy it again; 8 MB). `SubtitleFonts` gives
+  mpv the folder and makes it the font of a Chinese track only, and makes
+  it VLC's font for every text subtitle (VLC takes one for the whole
+  player), the system's fonts covering the rest. An ASS file that names
+  its own font still asks CoreText for Chinese on mpv, and so still shows
+  boxes. **Colour emoji** are boxes on both engines: FreeType here draws
+  no colour glyphs.
+- **On the Mac**, `POTLUCK_FRAME_SHOT` has VLC save its frame with the
+  subtitles drawn (the Mac's own picture leaves the video out; this mpv
+  has no image encoder). mpv's view of fonts is in its log at `debug`:
+  "Glyph … not found" and "failed to find any fallback".
 - **The log** says how many were kept or shown, never a title, a
   language or an address.
 
@@ -1363,6 +1415,21 @@ written to a server.
   files beside it: "Subtitles" under "Chapters, speed, quality, sleep
   timer and languages"), and its size is an estimate until it ends. A size not smaller than the file
   (`DownloadQuality.resolved`) downloads the original.
+- **The sound a converted download keeps** is chosen, not the server's
+  default: the person's languages pick it as the player would
+  (`DownloadsModel.chooseSound`, `TrackPreferences`), and the request asks
+  for that stream (`AudioStreamIndex`). When the copy has sound in several
+  languages, the download menus (a film's, an episode's, a season's and
+  a show's) have a Sound choice, "My Languages" first, then each language;
+  a batch passes it to every episode, each taking it where it has it. It
+  is kept on the `Download` as `sound` (`DownloadSound`, absent in a list
+  from before, meaning My Languages), and the language fetched as
+  `soundLanguage`, which the Downloads list shows ("Spanish sound") when
+  the file had several. `parts.json` keeps the stream index and language
+  (`SegmentParts.audioIndex`, `audioLanguage`): segments on disk carry on
+  only with the same sound (the same index on the same copy; the same
+  language on another). An audio-only download takes the same choice. The joined file's sound track says no language,
+  so the player shows it as unknown. Original keeps every track.
 - **Joined into one MP4 at the end**, not kept as a playlist: one file
   like any other download, which both engines and AVFoundation play.
   Stream copy is off so that every job of the server cuts the segments
@@ -1489,6 +1556,8 @@ written to a server.
   show's state ("4 of 10 Downloaded"), with Cancel Downloads (unfinished)
   and Remove Downloads (all). The Downloads list groups episodes under
   their show and season (`DownloadGroup`).
+- `POTLUCK_DOWNLOAD_SOUND=es` gives `POTLUCK_DOWNLOAD`'s sound language;
+  with `POTLUCK_DOWNLOAD_MENU=film` the popover has the Sound choices.
 - `POTLUCK_DOWNLOAD='Tears of Steel@480p'` (or `@audio`) downloads at launch in a debug
   build (with `POTLUCK_EPISODE` for a show), and `POTLUCK_TAB=downloads`
   shows the list. `POTLUCK_DOWNLOAD_SEASON='<show>@s1'` (`@all`,
