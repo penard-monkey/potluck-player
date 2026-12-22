@@ -11,9 +11,13 @@ import HealthChecks
 import Merging
 import Network
 import Observation
+import PlayerKit
 import Remotes
 import Search
 import WatchHistory
+#if os(iOS)
+import UIKit
+#endif
 
 /// Where the app's navigation can go. Titles are named by their catalog ID,
 /// so a screen always shows the title as it is now, not as it was when it
@@ -591,10 +595,26 @@ final class AppModel {
     /// quality and the sleep timer go on.
     func playOn(from model: PlaybackModel, with entry: PlaylistEntry, in sitting: PlaybackSitting) async {
         guard playback === model, entry.isPlayable else { return }
-        await model.finish()
+        #if os(iOS)
+        BackgroundTime.shared.begin()
+        let wasInWindow = model.isInPictureInPicture
+        #endif
+        await model.finish(goingOn: true)
+        // Closed meanwhile: that finished it for good.
         guard playback === model else { return }
+        #if os(iOS)
+        let window = model.passOnPictureInPicture()
+        if wasInWindow, window == nil, UIApplication.shared.applicationState != .active {
+            // The window was closed meanwhile, which stops playback.
+            closePlayback()
+            return
+        }
+        playback = nil
+        begin(entry, at: startPosition(for: entry), carrying: model.carryover, sitting: sitting, in: window)
+        #else
         playback = nil
         begin(entry, at: startPosition(for: entry), carrying: model.carryover, sitting: sitting)
+        #endif
     }
 
     func begin(
@@ -606,9 +626,35 @@ final class AppModel {
             Log.playback("No playback engine was built into this copy of the app")
             return
         }
+        begin(item, at: position, on: player, carrying: carryover, sitting: sitting)
+    }
+
+    #if os(iOS)
+    /// Starts the list's next entry in the Picture in Picture window the
+    /// one before left open, or on the everyday engine without one.
+    private func begin(
+        _ item: PlaybackModel.Item, at position: TimeInterval, carrying carryover: PlaybackModel.Carryover,
+        sitting: PlaybackSitting?, in window: PlaybackModel.OpenWindow?
+    ) {
+        guard let window else {
+            begin(item, at: position, carrying: carryover, sitting: sitting)
+            return
+        }
+        begin(item, at: position, on: AirPlayPlayer(forPictureInPicture: true), carrying: carryover, sitting: sitting) {
+            $0.adopt(window)
+        }
+    }
+    #endif
+
+    private func begin(
+        _ item: PlaybackModel.Item, at position: TimeInterval, on player: any Player,
+        carrying carryover: PlaybackModel.Carryover, sitting: PlaybackSitting?,
+        preparing: (PlaybackModel) -> Void = { _ in }
+    ) {
         let model = PlaybackModel(
             item: item, startAt: .seconds(position), player: player, app: self, carrying: carryover, sitting: sitting
         )
+        preparing(model)
         playback = model
         model.begin()
         #if DEBUG

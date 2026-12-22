@@ -339,6 +339,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     /// iOS stops an app that draws with Metal in the background, so the
     /// picture is switched off while the app is away.
     private func watchForBackground() {
+        // Made while the app is away, for the next entry of a list.
+        if UIApplication.shared.applicationState == .background { core?.set("vid", "no") }
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in

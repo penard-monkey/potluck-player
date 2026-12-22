@@ -130,6 +130,8 @@ public final class PictureInPicture: NSObject {
     /// Shows `player`'s picture in the window, from now on, until another
     /// is shown or `stop`.
     public func show(_ player: AirPlayPlayer) {
+        // The entry before's player, when the window goes on to the next.
+        if source !== player { source?.onItemChange = nil }
         source = player
         player.onItemChange = { [weak self] item in self?.attach(item) }
         attach(player.currentItem)

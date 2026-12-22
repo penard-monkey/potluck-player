@@ -81,6 +81,13 @@ final class PlaybackModel: Identifiable {
         var rate = 1.0
         var tracks = TrackOverride()
         var sleepTimer: SleepTimer?
+        /// Only the sound was playing. In the background the next entry is
+        /// the sound alone too, whatever the setting for its server's
+        /// network.
+        var isAudioOnly = false
+        /// An AirPlay route is chosen that did not take the picture (a
+        /// speaker): the next entry is not offered to it again.
+        var staysHere = false
     }
 
     let item: Item
@@ -100,6 +107,7 @@ final class PlaybackModel: Identifiable {
             if phase != oldValue {
                 nowPlayingChanged()
                 pictureInPictureStateChanged()
+                settledInBackground()
             }
         }
     }
@@ -146,6 +154,9 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var openedByButton = false
     /// The app is closing the window to show the picture here again.
     @ObservationIgnored private var bringingBack = false
+    /// Copies whose file AVPlayer did not open for the window: the server
+    /// converts them.
+    @ObservationIgnored private var convertedForWindow: Set<CopyID> = []
     #endif
     /// The quality asked for: the person's choice until the app quits
     /// (`AppModel.sessionQuality`), else the setting for the network the
@@ -237,6 +248,9 @@ final class PlaybackModel: Identifiable {
         .appending(path: "Subtitles-\(UUID().uuidString)", directoryHint: .isDirectory)
     @ObservationIgnored private var isPlayingLocal = false
     @ObservationIgnored private let screen = ScreenAwake()
+    /// The entry before this one played the sound alone (`Carryover`).
+    @ObservationIgnored private let followsAudioOnly: Bool
+    @ObservationIgnored private let staysHere: Bool
 
     init(
         item: Item, startAt: Duration, player: any Player, app: AppModel, carrying carryover: Carryover = Carryover(),
@@ -246,6 +260,10 @@ final class PlaybackModel: Identifiable {
         self.sitting = sitting
         rate = carryover.rate
         trackOverride = carryover.tracks
+        followsAudioOnly = carryover.isAudioOnly
+        staysHere = carryover.staysHere
+        // Until its stream is chosen, which says for sure.
+        isAudioOnly = carryover.isAudioOnly
         switch item {
         case let .film(entry):
             title = entry.movie.title
@@ -272,7 +290,8 @@ final class PlaybackModel: Identifiable {
     /// What the next episode keeps from this one.
     var carryover: Carryover {
         Carryover(
-            rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer
+            rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer,
+            isAudioOnly: isAudioOnly, staysHere: isAudioOnly && output == .here
         )
     }
 
@@ -285,7 +304,7 @@ final class PlaybackModel: Identifiable {
 
     func begin() {
         guard tasks.isEmpty else { return }
-        screen.set(true)
+        screen.set(!isAudioOnly)
         #if !os(tvOS)
         NowPlaying.shared.take(for: self)
         #endif
@@ -307,11 +326,19 @@ final class PlaybackModel: Identifiable {
         ]
         Task {
             if let localFile {
+                #if os(iOS)
+                // A download AVPlayer cannot open is left for a server's
+                // copy while the picture is in the window.
+                if isInPictureInPicture, let firstCopy, !Self.avPlayerOpens(localFile) {
+                    await start(firstCopy)
+                    return
+                }
+                #endif
                 startLocal(localFile)
                 return
             }
             guard let firstCopy else {
-                phase = .failed("No server holding this is online.")
+                fail("No server holding this is online.")
                 return
             }
             await start(firstCopy)
@@ -319,7 +346,13 @@ final class PlaybackModel: Identifiable {
     }
 
     /// Ends the playback: saves the position and tells the server.
-    func finish() async {
+    ///
+    /// `goingOn`: another entry of the list starts next, in this one's
+    /// place. What the system shows (Now Playing, the Picture in Picture
+    /// window) is left up for it, and it does not wait for a server to take
+    /// this one's report: in the background, silence is what gets the app
+    /// suspended.
+    func finish(goingOn: Bool = false) async {
         for task in tasks { task.cancel() }
         tasks = []
         listener?.cancel()
@@ -328,22 +361,30 @@ final class PlaybackModel: Identifiable {
         #endif
         #if os(iOS)
         pictureInPictureTask?.cancel()
-        pictureInPicture?.invalidate()
-        pictureInPicture = nil
+        if !goingOn || !isInPictureInPicture {
+            pictureInPicture?.invalidate()
+            pictureInPicture = nil
+        }
+        if !goingOn { BackgroundTime.shared.end() }
         #endif
         noticeTask?.cancel()
         countdownTask?.cancel()
         sleepTask?.cancel()
         screen.set(false)
         #if !os(tvOS)
-        NowPlaying.shared.release(from: self)
+        if !goingOn { NowPlaying.shared.release(from: self) }
         #endif
         let last = player.position > .zero ? player.position : position
         player.stop()
-        if phase != .ended { await session?.stopped(at: last) }
+        let ended = phase == .ended
+        let leaving = session
         session = nil
-        await stopConverting()
-        try? FileManager.default.removeItem(at: subtitlesFolder)
+        let closing = Task {
+            if !ended { await leaving?.stopped(at: last) }
+            await stopConverting()
+            try? FileManager.default.removeItem(at: subtitlesFolder)
+        }
+        if !goingOn { await closing.value }
     }
 
     /// Tells the server to stop the conversion that was in use.
@@ -382,7 +423,7 @@ final class PlaybackModel: Identifiable {
                 playSessionID: playSessionID, isConverted: stream.isConverted
             )
         default:
-            phase = .failed("This file could not be played.")
+            fail("This file could not be played.")
             return
         }
         self.session = session
@@ -421,7 +462,9 @@ final class PlaybackModel: Identifiable {
         serverName = "your downloads"
         logName = "the download"
         #if !os(tvOS)
-        isAudioOnly = app.downloads.isAudioOnly(historyIDs)
+        // In the background, after an entry of sound alone, a download with
+        // a picture plays its sound until the app is in front again.
+        isAudioOnly = app.downloads.isAudioOnly(historyIDs) || (followsAudioOnly && isAway && !isInWindow)
         #endif
         phase = .loading
         lastMovement = .now
@@ -690,7 +733,14 @@ final class PlaybackModel: Identifiable {
             }
             if phase == .loading {
                 phase = .playing
-                if pictureSince == nil { pictureSince = .now }
+                if pictureSince == nil {
+                    pictureSince = .now
+                    #if os(iOS)
+                    // The engine of the entry before lets go of the sound
+                    // as it closes, which may be after this one took it.
+                    if let problem = AirPlay.shared.keepSoundActive() { Log.playback("The audio session is not active (\(problem))") }
+                    #endif
+                }
                 Log.playback("Picture from \(logName) at \(newPosition.formattedAsTime)")
             }
             let isPaused = isPaused
@@ -700,9 +750,17 @@ final class PlaybackModel: Identifiable {
             guard phase != .ended else { return }
             Log.playback("\(logItem) played to the end")
             phase = .ended
+            #if os(iOS)
+            if sitting != nil, isAudioOnly || isInPictureInPicture { BackgroundTime.shared.begin() }
+            #endif
             // The very end counts as played whatever the catalog's length.
-            await session?.stopped(at: duration ?? position)
-            await app.history.setPlayed(true, for: historyIDs)
+            let saving = Task { [session, position, duration, history = app.history, ids = historyIDs] in
+                await session?.stopped(at: duration ?? position)
+                await history.setPlayed(true, for: ids)
+            }
+            // In the background the next entry does not wait for the server
+            // to take the report.
+            if !isAway { await saving.value }
             if sleepTimer == .endOfItem {
                 Log.playback("Sleep timer: stopping at the end")
                 app.closePlayback()
@@ -772,6 +830,23 @@ final class PlaybackModel: Identifiable {
         position = failedAt > .zero ? failedAt : position
         Log.playback("Copy on \(logFrom) failed (\(failure.logKind)) at \(position.formattedAsTime)")
         player.stop()
+        #if os(iOS)
+        // A file AVPlayer did not open for the window: the same copy, as
+        // the server converts it.
+        if isInPictureInPicture, failure != .connectionLost, !isPlayingLocal, conversion == nil, let copy,
+           convertedForWindow.insert(copy.id).inserted
+        {
+            Log.playback("Picture in Picture: AVPlayer could not open the file; trying the server's conversion")
+            if let session {
+                let position = position
+                Task { await session.stopped(at: position) }
+            }
+            session = nil
+            phase = .loading
+            await start(copy)
+            return
+        }
+        #endif
         // A download that does not play is left for a server's copy.
         if isPlayingLocal {
             isPlayingLocal = false
@@ -821,12 +896,26 @@ final class PlaybackModel: Identifiable {
             )
             await start(next)
         } else if dropped.isEmpty {
-            phase = .failed("This file could not be played.")
+            fail("This file could not be played.")
         } else {
             phase = .waiting("\(from) stopped responding and no other server holding this is answering. Your place is saved.")
             Log.playback("No other copy online; waiting")
             tasks.append(Task { [weak self] in await self?.waitForACopy() })
         }
+    }
+
+    /// Nothing more can be done for this entry. In front, the player says
+    /// so and the person decides; with the sound alone in the background,
+    /// or in the window, the list goes on to its next entry.
+    private func fail(_ reason: String) {
+        phase = .failed(reason)
+        if sitting != nil, isAway {
+            Log.playback("\(logItem) cannot be played; going on in the list")
+            if offerNext() { return }
+        }
+        #if os(iOS)
+        BackgroundTime.shared.end()
+        #endif
     }
 
     /// While waiting, looks every few seconds for a server that came back.
@@ -881,7 +970,9 @@ final class PlaybackModel: Identifiable {
         }
         #endif
         network = connection.address.network
-        let decision = app.sessionQuality.decide(
+        // After an entry of sound alone, the background only takes another.
+        let choice = followsAudioOnly && isAway ? .level(.audioOnly) : app.sessionQuality
+        let decision = choice.decide(
             setting: PlaybackSettings.quality(for: connection.address.network),
             width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate
         )
@@ -1081,7 +1172,7 @@ final class PlaybackModel: Identifiable {
     /// Goes on to the list's next entry that can be played, before this
     /// one has ended. Its place is saved as when the player closes.
     func skipToNext() {
-        guard offersNextAndPrevious, let sitting = currentSitting, mayChangeEntry() else { return }
+        guard offersNextAndPrevious, let sitting = currentSitting else { return }
         let step = sitting.queue.step(
             after: sitting.index, covered: sitting.covered.union(historyIDs), current: app.playlistCatalog.current
         )
@@ -1091,6 +1182,7 @@ final class PlaybackModel: Identifiable {
                 : "Nothing after this in \(sitting.listName) can be played now.")
             return
         }
+        guard mayChange(to: entry) else { return }
         Log.playback("Next: entry \(index + 1) of \(sitting.queue.entries.count)\(skippedForLog(step.skipped))")
         Task { await app.playOn(from: self, with: entry, in: sitting.moving(to: index, from: item, having: historyIDs)) }
     }
@@ -1106,7 +1198,7 @@ final class PlaybackModel: Identifiable {
             Log.playback("Previous: back to the start")
             seek(to: .zero)
         case let .entry(index, entry):
-            guard mayChangeEntry() else { return }
+            guard mayChange(to: entry) else { return }
             Log.playback("Previous: entry \(index + 1) of \(sitting.queue.entries.count)")
             Task { await app.playOn(from: self, with: entry, in: sitting.moving(to: index, from: item, having: historyIDs)) }
         case let .none(skipped):
@@ -1116,19 +1208,49 @@ final class PlaybackModel: Identifiable {
         }
     }
 
-    /// False, with a word in the log, when another entry cannot start now:
-    /// while in Picture in Picture or away from the app, since it would
-    /// start on an engine that cannot be in the window (as the countdown
-    /// waits).
-    private func mayChangeEntry() -> Bool {
+    /// False, with a word in the log, when `entry` cannot start where the
+    /// person is (`EntryChange`): a picture with the app in the background,
+    /// or one that Picture in Picture cannot show.
+    private func mayChange(to entry: Item) -> Bool {
+        guard change(to: entry) == .whenInFront else { return true }
+        Log.playback("Next or Previous waits until the app is in front")
+        show("Next and Previous work once the app is in front.")
+        return false
+    }
+
+    /// How this sitting goes to `entry` from where the person is now.
+    private func change(to entry: Item) -> EntryChange {
         #if os(iOS)
-        if holdsCountdown {
-            Log.playback("Next or Previous waits until the app is in front")
-            show("Next and Previous work once the app is in front.")
-            return false
+        let place: EntryChange.Place = switch UIApplication.shared.applicationState {
+        case .active: .inFront
+        case .background: .background
+        default: .inactive
         }
+        return EntryChange(
+            place: place, soundAlone: isAudioOnly && output == .here, inWindow: isInPictureInPicture,
+            windowCanShow: isInPictureInPicture && pictureInPictureCanShow(entry)
+        )
+        #else
+        return .countdown
         #endif
-        return true
+    }
+
+    /// Whether this plays with nobody looking at the player: the sound
+    /// alone in the background, or the picture in the window.
+    private var isAway: Bool {
+        #if os(iOS)
+        isInPictureInPicture || (isAudioOnly && output == .here && UIApplication.shared.applicationState == .background)
+        #else
+        false
+        #endif
+    }
+
+    private var isInWindow: Bool {
+        #if os(iOS)
+        isInPictureInPicture
+        #else
+        false
+        #endif
     }
 
     private func skippedForLog(_ skipped: [Item]) -> String {
@@ -1155,6 +1277,9 @@ final class PlaybackModel: Identifiable {
                     ? "The last in \(sitting.listName), \(first.name), cannot be played now: \(reason)."
                     : "The rest of \(sitting.listName), \(skipped.count) more, cannot be played now. No server holding them is online.")
             }
+            #if os(iOS)
+            BackgroundTime.shared.end()
+            #endif
             Log.playback("The \(skipped.count) left in the list have no copy online; nothing to play on with")
             return true
         }
@@ -1169,7 +1294,7 @@ final class PlaybackModel: Identifiable {
             }
             Log.playback("Skipping \(skipped.count) unavailable in the list")
         }
-        Log.playback("Next in the list: entry \((step.next ?? 0) + 1) of \(sitting.queue.entries.count) in \(Self.countdown) s")
+        Log.playback("Next in the list: entry \((step.next ?? 0) + 1) of \(sitting.queue.entries.count)")
         startCountdown(to: next, note: note)
         return true
     }
@@ -1178,16 +1303,25 @@ final class PlaybackModel: Identifiable {
         ending = .next(next, note: note, secondsLeft: Self.countdown)
         countdownTask?.cancel()
         countdownTask = Task { [weak self] in
-            for left in (0 ..< Self.countdown).reversed() {
-                try? await Task.sleep(for: .seconds(1))
-                #if os(iOS)
-                // Not while away from the app: the next one would start on
-                // an engine that cannot be in Picture in Picture.
-                while !Task.isCancelled, self?.holdsCountdown == true {
+            var left = Self.countdown
+            var saidWaiting = false
+            while left > 0 {
+                guard !Task.isCancelled, let self, case .next = self.ending else { return }
+                switch self.change(to: next) {
+                case .atOnce:
+                    left = 0
+                case .countdown:
+                    try? await Task.sleep(for: .seconds(1))
+                    left -= 1
+                case .whenInFront:
+                    if !saidWaiting { Log.playback("The next entry waits until the app is in front") }
+                    saidWaiting = true
+                    #if os(iOS)
+                    BackgroundTime.shared.end()
+                    #endif
                     try? await Task.sleep(for: .milliseconds(500))
                 }
-                #endif
-                guard !Task.isCancelled, let self, case .next = self.ending else { return }
+                guard !Task.isCancelled, case .next = self.ending else { return }
                 self.ending = .next(next, note: note, secondsLeft: left)
             }
             self?.playNext()
@@ -1305,7 +1439,9 @@ extension PlaybackModel {
             Self.airPlayListener?.airPlayRouteChanged(mayHaveChosen: mayHaveChosen)
         }
         // A device is already chosen: the film goes straight to it.
-        guard airPlay.isRouted else { return }
+        // Not when a speaker is chosen that only takes the sound, nor when
+        // the picture is in the Picture in Picture window.
+        guard airPlay.isRouted, !staysHere, !(player is AirPlayPlayer) else { return }
         Log.playback("An AirPlay device is chosen; starting there")
         player.stop()
         let sender = AirPlayPlayer()
@@ -1542,9 +1678,55 @@ extension PlaybackModel {
         pictureInPicture?.start()
     }
 
-    /// While away from the app, the countdown to the next episode waits.
-    fileprivate var holdsCountdown: Bool {
-        isInPictureInPicture || UIApplication.shared.applicationState != .active
+    fileprivate static func avPlayerOpens(_ file: URL) -> Bool {
+        playableContainers.contains(file.pathExtension.lowercased())
+    }
+
+    /// Whether the window can go on to `entry`: from a server, which
+    /// converts what AVPlayer does not open, or from a download AVPlayer
+    /// opens.
+    fileprivate func pictureInPictureCanShow(_ entry: Item) -> Bool {
+        let isOnline = switch entry {
+        case let .film(film): film.nearestCopy != nil
+        case let .episode(episode, _): episode.nearestCopy != nil
+        }
+        return isOnline || app.downloads.file(for: entry.allIDs).map(Self.avPlayerOpens) == true
+    }
+
+    /// Once the entry gone on to plays, or waits for a server, the app
+    /// needs no time of its own in the background.
+    fileprivate func settledInBackground() {
+        switch phase {
+        case .playing, .paused, .waiting: BackgroundTime.shared.end()
+        // `fail` and the end of an entry see to theirs.
+        case .loading, .failed, .ended: break
+        }
+    }
+
+    /// The window, still open, for the list's next entry to go on in. Only
+    /// once this one has finished (`finish(goingOn:)`).
+    func passOnPictureInPicture() -> OpenWindow? {
+        guard isInPictureInPicture, let window = pictureInPicture else { return nil }
+        pictureInPicture = nil
+        return OpenWindow(window: window, openedByButton: openedByButton)
+    }
+
+    /// The Picture in Picture window as one entry leaves it to the next.
+    struct OpenWindow {
+        fileprivate let window: PictureInPicture
+        fileprivate let openedByButton: Bool
+    }
+
+    /// Goes on in the window the entry before was in. Before `begin()`,
+    /// with a player made for the window.
+    func adopt(_ open: OpenWindow) {
+        guard let sender = player as? AirPlayPlayer, sender.isForPictureInPicture else { return }
+        openedByButton = open.openedByButton
+        isInPictureInPicture = true
+        pictureInPicture = open.window
+        connect(open.window)
+        open.window.show(sender)
+        Log.playback("Engine: AVPlayer, for Picture in Picture; the window stays open")
     }
 
     /// The sound alone has no window: the system opened an armed one as
@@ -1563,6 +1745,13 @@ extension PlaybackModel {
     fileprivate func setUpPictureInPicture() {
         guard PictureInPicture.isSupported, pictureInPicture == nil, !isAudioOnly else { return }
         let window = PictureInPicture()
+        connect(window)
+        pictureInPicture = window
+        pictureInPictureStateChanged()
+    }
+
+    /// What the window asks and says goes to this playback.
+    private func connect(_ window: PictureInPicture) {
         window.isPaused = { [weak self] in self?.isPaused ?? true }
         window.position = { [weak self] in self?.position ?? .zero }
         window.duration = { [weak self] in self?.duration }
@@ -1577,8 +1766,6 @@ extension PlaybackModel {
             self.isInPictureInPicture = false
             self.pictureInPictureTask?.cancel()
         }
-        pictureInPicture = window
-        pictureInPictureStateChanged()
     }
 
     /// Arms the window while something plays here, and tells it the state.
@@ -1619,7 +1806,7 @@ extension PlaybackModel {
         // conversion for TVs.
         var fallback: Choice?
         if isPlayingLocal, let localFile {
-            if Self.playableContainers.contains(localFile.pathExtension.lowercased()) { primary = (localFile, nil) }
+            if Self.avPlayerOpens(localFile) { primary = (localFile, nil) }
         } else if let copy, let connection = try? await app.store.connection(for: copy.remoteID) {
             let playSessionID = UUID().uuidString
             if let stream = await pictureInPictureStream(of: copy, from: connection, playSessionID: playSessionID) {
@@ -1692,9 +1879,11 @@ extension PlaybackModel {
 
     /// The stream AVPlayer is given for the window.
     private func pictureInPictureStream(of copy: Copy, from connection: RemoteConnection, playSessionID: String) async -> Stream? {
-        let wanted = app.sessionQuality.level ?? quality ?? PlaybackSettings.quality(for: connection.address.network)
+        var wanted = app.sessionQuality.level ?? quality ?? PlaybackSettings.quality(for: connection.address.network)
+        // The window is there for a picture: the smallest one.
+        if wanted == .audioOnly { wanted = .kbps720 }
         let level = wanted.resolved(width: copy.video?.width, height: copy.video?.height, bitrate: copy.bitrate)
-        if level.conversion == nil, Self.avPlayerOpens(copy.container) {
+        if level.conversion == nil, Self.avPlayerOpens(copy.container), !convertedForWindow.contains(copy.id) {
             return connection.directStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
                 .map { Stream(url: $0, isConverted: false, level: .original) }
         }
@@ -1727,6 +1916,7 @@ extension PlaybackModel {
         Log.playback(restored ? "Picture in Picture closed for the full player" : "Picture in Picture closed")
         // Closed with its button: playback pauses, as in other apps.
         if !restored { pause() }
+        if isAudioOnly { audioOnlyChanged() }
         guard let sender = player as? AirPlayPlayer, sender.isForPictureInPicture else {
             pictureInPictureStateChanged()
             return
@@ -1741,6 +1931,9 @@ extension PlaybackModel {
 
     /// The app is in front again.
     func becameActive() {
+        // A download that played its sound alone in the background, after
+        // an entry that was sound alone: here is its picture.
+        if isAudioOnly, isPlayingLocal, !app.downloads.isAudioOnly(historyIDs) { isAudioOnly = false }
         if isInPictureInPicture, !openedByButton {
             Log.playback("Back in the app: Picture in Picture closes")
             leavePictureInPicture()
@@ -1773,6 +1966,7 @@ extension PlaybackModel {
 #else
 extension PlaybackModel {
     fileprivate func pictureInPictureStateChanged() {}
+    fileprivate func settledInBackground() {}
     fileprivate func audioOnlyChanged() {}
 }
 #endif
