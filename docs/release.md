@@ -12,7 +12,7 @@ advice.
 
 | Thing | Where | Notes |
 | --- | --- | --- |
-| Version and build number | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` | 0.8.5. Shown in About & Licences, with the build number. |
+| Version and build number | `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` | 0.9.0. Shown in About & Licences, with the build number. |
 | App icon | `App/Assets.xcassets/AppIcon.appiconset` | The pot, drawn by `scripts/make-app-icon`, with dark and tinted versions for iOS 18 and later. |
 | Export compliance | `ITSAppUsesNonExemptEncryption: false` in `project.yml` | See [Export compliance](#export-compliance). |
 | Privacy manifest | `App/PrivacyInfo.xcprivacy` | Collected only when a person sends feedback: their message, diagnostics, an optional email. No tracking, four reasons for system calls. |
@@ -365,8 +365,8 @@ Things to know:
 
    ```sh
    git switch main && git pull
-   git tag v0.8.5        # the version, or v0.8.5-2 for another build of it
-   git push origin v0.8.5
+   git tag v0.9.0        # the version, or v0.9.0-2 for another build of it
+   git push origin v0.9.0
    ```
 
 3. Xcode Cloud archives both platforms and gives them to the internal
