@@ -358,30 +358,6 @@ struct TVCollectionsScreen: View {
     }
 }
 
-/// A collection's films and shows, in the collection's order: films by
-/// release date, then shows.
-struct TVCollectionScreen: View {
-    @Environment(AppModel.self) private var app
-    let id: CollectionID
-
-    var body: some View {
-        if let collection = app.index?.collection(id), collection.movies.count + collection.shows.count > 0 {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 40) {
-                    TVPageHeader(title: collection.displayName, line: collection.countLine)
-                    TVItemGrid(items: collection.movies.map(CatalogItem.movie) + collection.shows.map(CatalogItem.show))
-                }
-            }
-        } else {
-            ContentUnavailableView(
-                "No longer in the library",
-                systemImage: "square.stack",
-                description: Text("Nothing in this collection is on your servers now.")
-            )
-        }
-    }
-}
-
 /// Every recently added film, or every show by its newest episode: the
 /// home rows' "See All".
 struct TVTitleListScreen: View {

@@ -77,6 +77,7 @@ struct LibraryScreen: View {
                 SearchSuggestions()
             } else {
                 let items = items
+                let collections = scope == .search ? app.collections(foundBy: words) : []
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if filterCount > 0 {
@@ -86,8 +87,10 @@ struct LibraryScreen: View {
                                 showsFilters.wrappedValue = true
                             }
                         }
+                        if !collections.isEmpty { FoundCollections(collections: collections) }
                         if items.isEmpty {
-                            nothingFound
+                            // A collection may be all there is.
+                            if collections.isEmpty { nothingFound }
                         } else {
                             ItemGrid(items: items)
                         }
@@ -190,6 +193,26 @@ struct LibraryEmptyState: View {
                 systemImage: "film.stack",
                 description: Text("Films and shows appear once one of your servers has answered.")
             )
+        }
+    }
+}
+
+/// The collections a search finds by name, above its films and shows.
+private struct FoundCollections: View {
+    let collections: [LibraryIndex.Collection]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Collections")
+                .font(.title3.weight(.semibold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(collections) { CollectionLink(collection: $0).frame(width: RowMetrics.posterWidth) }
+                }
+            }
+            Text("Films and Shows")
+                .font(.title3.weight(.semibold))
+                .padding(.top, 8)
         }
     }
 }

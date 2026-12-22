@@ -60,6 +60,7 @@ struct TVSearchScreen: View {
         @Bindable var app = app
         let hasFilters = app.filters(for: .search).count(countingKinds: true) > 0
         let items = words.isEmpty && !hasFilters ? [] : app.items(in: .search, text: words)
+        let collections = app.collections(foundBy: words)
         ScrollView {
             VStack(alignment: .leading, spacing: 50) {
                 TVGridControls(scope: .search, found: words.isEmpty && !hasFilters ? nil : items.count)
@@ -69,13 +70,18 @@ struct TVSearchScreen: View {
                             .foregroundStyle(.secondary)
                         TVGenreButtons(genres: app.browse.genresByCount.map(\.name))
                     }
-                } else if items.isEmpty {
+                } else if items.isEmpty, collections.isEmpty {
                     if words.isEmpty {
                         TVNoMatches(scope: .search)
                     } else {
                         ContentUnavailableView.search(text: words)
                     }
                 } else {
+                    if !collections.isEmpty {
+                        TVRow(title: "Collections") {
+                            ForEach(collections) { TVCollectionLink(collection: $0).frame(width: TVMetrics.posterWidth) }
+                        }
+                    }
                     TVItemGrid(items: items)
                 }
             }

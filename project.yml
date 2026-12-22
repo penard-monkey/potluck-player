@@ -190,6 +190,8 @@ targets:
           - Screens/TitleExtras.swift
           - Screens/TitleDetailScreen.swift
           - Screens/ShowDetailScreen.swift
+          - Screens/CollectionScreen.swift
+          - Screens/PlayRow.swift
           - Screens/PlayerScreen.swift
           - Screens/TimeBar.swift
           - Screens/ServersScreen.swift

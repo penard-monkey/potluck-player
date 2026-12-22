@@ -238,15 +238,23 @@ struct DownloadButton: View {
 
 // MARK: - A season or a whole show
 
-/// A season's or a show's episodes asked for, waiting for the person to
-/// confirm before anything is queued.
+/// A season's or a show's episodes, or a collection's films, asked for,
+/// waiting for the person to confirm before anything is queued.
 struct EpisodeDownloadRequest: Identifiable {
+    /// What the question calls each title.
+    enum Noun: String {
+        case episode, film
+
+        func counted(_ count: Int) -> String { count == 1 ? "1 \(rawValue)" : "\(count) \(rawValue)s" }
+    }
+
     let id = UUID()
-    let batch: EpisodeBatch
+    let batch: any DownloadBatch
     /// The sound the converted episodes keep.
     var sound: DownloadSound = .myLanguages
     /// What was asked for, for the question: "Season 1", "All Episodes".
     let name: String
+    var noun = Noun.episode
 }
 
 /// One way of choosing episodes to download, with its name in the menu.
@@ -283,7 +291,7 @@ struct EpisodeDownloadMenu: View {
                 Menu {
                     EpisodeDownloadItems(show: show, state: state, choices: choices, languages: languages, request: $request)
                 } label: {
-                    label(state)
+                    DownloadBatchLabel(state: state, noun: noun)
                 } primaryAction: {
                     EpisodeDownloadItems.ask(choices[0], at: .standard, show: show, app: app, request: $request)
                 }
@@ -291,7 +299,7 @@ struct EpisodeDownloadMenu: View {
                 Menu {
                     EpisodeDownloadItems(show: show, state: state, choices: choices, languages: languages, request: $request)
                 } label: {
-                    label(state)
+                    DownloadBatchLabel(state: state, noun: noun)
                 }
             }
         }
@@ -301,9 +309,16 @@ struct EpisodeDownloadMenu: View {
         .task(id: sampleCopy?.id) { await app.downloads.loadSoundLanguages(of: sampleCopy) }
         .help(choices.count == 1 ? "Download the \(noun.lowercased()) at 1080p; hold for other sizes" : "Download episodes of the show")
     }
+}
 
-    @ViewBuilder
-    private func label(_ state: EpisodeDownloadState) -> some View {
+/// The label of a menu that downloads several titles: "Download Season",
+/// then how many are downloaded and whether some are on their way.
+struct DownloadBatchLabel: View {
+    let state: EpisodeDownloadState
+    /// "Season", "Show", or "All" for a collection.
+    let noun: String
+
+    var body: some View {
         if state.isComplete {
             Label("\(noun) Downloaded", systemImage: "checkmark.circle.fill")
         } else if state.isEmpty {
@@ -342,26 +357,13 @@ struct EpisodeDownloadItems: View {
                 }
             }
         }
-        let downloads = app.downloads
-        if !state.unfinishedIDs.isEmpty {
-            Button("Cancel Downloads", systemImage: "xmark") { downloads.remove(state.unfinishedIDs) }
-        }
-        if !state.downloadIDs.isEmpty {
-            Button("Remove Downloads", systemImage: "trash", role: .destructive) { downloads.remove(state.downloadIDs) }
-        }
+        DownloadBatchRemoval(state: state)
     }
 
     private func sizes(for choice: EpisodeDownloadChoice) -> some View {
-        ForEach(offeredSizes) { quality in
-            DownloadSizeItem(title: Self.sizeName(quality), quality: quality, languages: languages) { sound in
-                Self.ask(choice, at: quality, sound: sound, show: show, app: app, request: $request)
-            }
+        DownloadBatchSizes(languages: languages) { quality, sound in
+            Self.ask(choice, at: quality, sound: sound, show: show, app: app, request: $request)
         }
-    }
-
-    /// "1080p, 6 Mbps".
-    static func sizeName(_ quality: DownloadQuality) -> String {
-        quality == .original || quality == .audio ? quality.name : "\(quality.rawValue), \(quality.level.label)"
     }
 
     /// Works out what the choice adds and asks the person to confirm.
@@ -376,9 +378,44 @@ struct EpisodeDownloadItems: View {
     }
 }
 
+/// The sizes to download several titles at.
+struct DownloadBatchSizes: View {
+    /// The titles' sound languages, when they have several.
+    let languages: [String]
+    let start: (DownloadQuality, DownloadSound) -> Void
+
+    var body: some View {
+        ForEach(offeredSizes) { quality in
+            DownloadSizeItem(title: Self.name(quality), quality: quality, languages: languages) { start(quality, $0) }
+        }
+    }
+
+    /// "1080p, 6 Mbps".
+    private static func name(_ quality: DownloadQuality) -> String {
+        quality == .original || quality == .audio ? quality.name : "\(quality.rawValue), \(quality.level.label)"
+    }
+}
+
+/// Cancelling what is still on its way of several titles, and removing what
+/// is there.
+struct DownloadBatchRemoval: View {
+    @Environment(AppModel.self) private var app
+    let state: EpisodeDownloadState
+
+    var body: some View {
+        let downloads = app.downloads
+        if !state.unfinishedIDs.isEmpty {
+            Button("Cancel Downloads", systemImage: "xmark") { downloads.remove(state.unfinishedIDs) }
+        }
+        if !state.downloadIDs.isEmpty {
+            Button("Remove Downloads", systemImage: "trash", role: .destructive) { downloads.remove(state.downloadIDs) }
+        }
+    }
+}
+
 extension View {
-    /// Asks before queueing a season's or a show's downloads: how many
-    /// episodes, about how much, and whether that is more than the space
+    /// Asks before queueing the downloads of a season, a show or a
+    /// collection: how many titles, about how much, and whether that is more than the space
     /// left on the device.
     func episodeDownloadConfirmation(_ request: Binding<EpisodeDownloadRequest?>) -> some View {
         modifier(EpisodeDownloadConfirmation(request: request))
@@ -399,7 +436,7 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
             if asked.batch.isEmpty {
                 Button("OK") {}
             } else {
-                Button(asked.batch.count == 1 ? "Download 1 Episode" : "Download \(asked.batch.count) Episodes") {
+                Button("Download \(asked.noun.counted(asked.batch.count).capitalized)") {
                     app.downloads.queue(asked.batch, sound: asked.sound)
                 }
                 Button("Cancel", role: .cancel) {}
@@ -417,21 +454,21 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
         let batch = asked.batch
         if batch.isEmpty {
             return batch.alreadyThere > 0
-                ? "Every episode is already downloaded or on its way."
-                : "There are no episodes to download."
+                ? "Every \(asked.noun.rawValue) is already downloaded or on its way."
+                : "There are no \(asked.noun.rawValue)s to download."
         }
         let size = batch.quality.name
-        let episodes = batch.count == 1 ? "1 episode" : "\(batch.count) episodes"
+        let titles = asked.noun.counted(batch.count)
         var lines: [String] = []
         if batch.estimatedBytes > 0 {
             var bytes = "about \(batch.estimatedBytes.formatted(.byteCount(style: .file)))"
             if batch.unknownSizes > 0 { bytes += ", and \(batch.unknownSizes) of unknown size" }
-            lines.append("\(episodes) at \(size), \(bytes).")
+            lines.append("\(titles) at \(size), \(bytes).")
         } else {
-            lines.append("\(episodes) at \(size).")
+            lines.append("\(titles) at \(size).")
         }
         if case let .language(tag) = asked.sound, batch.quality != .original {
-            lines.append("Sound in \(TrackLanguage.name(of: tag)) where an episode has it.")
+            lines.append("Sound in \(TrackLanguage.name(of: tag)) where \(asked.noun == .film ? "a film" : "an episode") has it.")
         }
         if batch.alreadyThere > 0 {
             lines.append(batch.alreadyThere == 1

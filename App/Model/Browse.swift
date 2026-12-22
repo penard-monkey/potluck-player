@@ -10,6 +10,7 @@ import HealthChecks
 import Merging
 import Remotes
 import Search
+import WatchHistory
 
 /// A film or a show, as screens name it: SwiftUI has a `LibraryItem` of
 /// its own.
@@ -191,6 +192,13 @@ extension AppModel {
             }
         }
         return searchCatalog.run(query, context: queryContext)
+    }
+
+    /// The collections a search finds by name, unless its filters are on:
+    /// they are about films and shows.
+    func collections(foundBy text: String) -> [LibraryIndex.Collection] {
+        guard filters(for: .search).count(countingKinds: true) == 0 else { return [] }
+        return searchCatalog?.collections(named: text) ?? []
     }
 
     /// Any query, with the app's history and favourites.
@@ -381,6 +389,13 @@ extension LibraryIndex.Collection {
         if !movies.isEmpty { parts.append(movies.count == 1 ? "1 film" : "\(movies.count) films") }
         if !shows.isEmpty { parts.append(shows.count == 1 ? "1 show" : "\(shows.count) shows") }
         return parts.joined(separator: ", ")
+    }
+
+    /// Under its name on its page: the films' count and length, how many
+    /// were watched, and the shows'.
+    func factsLine(_ summary: CollectionSummary) -> String {
+        (summary.facts + (shows.isEmpty ? [] : [shows.count == 1 ? "1 show" : "\(shows.count) shows"]))
+            .joined(separator: " · ")
     }
 }
 

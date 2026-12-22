@@ -424,68 +424,24 @@ private struct EpisodeRow: View {
         let reason = episode.unavailableReason(serverName: app.serverName)
         let isPlayed = watch?.isPlayed == true
 
-        HStack(alignment: .top, spacing: 12) {
-            Button {
-                app.play(episode, of: show)
-            } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    picture(watch: watch, isPlayable: reason == nil)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(heading(merged))
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(reason == nil ? .primary : .secondary)
-                                .lineLimit(2)
-                            if isNext, reason == nil {
-                                Text("Next")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(.tint.opacity(0.2), in: Capsule())
-                            }
-                        }
-                        HStack(spacing: 6) {
-                            Text(facts(merged, watch: watch))
-                            if let download = app.downloads.download(for: episode) {
-                                Label(download.isDone ? "Downloaded" : DownloadState.text(download), systemImage: download.isDone ? "arrow.down.circle.fill" : "arrow.down.circle")
-                                    .labelStyle(.titleAndIcon)
-                            }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        if let reason {
-                            Label(reason, systemImage: "wifi.slash")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else if let overview = merged.overview, !overview.isEmpty {
-                            Text(overview)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(reason != nil)
-
-            Button {
-                app.setPlayed(!isPlayed, for: [episode])
-            } label: {
-                Image(systemName: isPlayed ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isPlayed ? AnyShapeStyle(.green) : AnyShapeStyle(.tertiary))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(isPlayed ? "Mark as Unwatched" : "Mark as Watched")
-            .accessibilityLabel(isPlayed ? "Watched. Mark as unwatched" : "Mark as watched")
+        PlayRow(
+            heading: merged.number.map { "\($0.episode). \(merged.title)" } ?? merged.title,
+            facts: PlayRowFacts.line(runtime: merged.runtime, watch: watch, servers: episode.copies.map(\.copy.remoteID), app: app),
+            overview: merged.overview,
+            reason: reason,
+            isNext: isNext,
+            isPlayed: isPlayed,
+            progress: PlayRowFacts.progress(watch, runtime: merged.runtime),
+            download: app.downloads.download(for: episode),
+            pictureWidth: 150,
+            play: { app.play(episode, of: show) },
+            setPlayed: { app.setPlayed($0, for: [episode]) }
+        ) {
+            PosterImage(
+                title: merged.title, systemImage: "tv", aspectRatio: 16 / 9,
+                sources: app.imageSources(for: episode)
+            )
         }
-        .padding(.vertical, 10)
         .contextMenu {
             if reason == nil {
                 Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
@@ -499,50 +455,5 @@ private struct EpisodeRow: View {
             AddToPlaylistMenu(ids: show.show.playlistItemIDs(episode: episode.episode))
             DownloadMenuItems(target: .episode(episode, of: show))
         }
-    }
-
-    private func picture(watch: WatchEntry?, isPlayable: Bool) -> some View {
-        PosterImage(
-            title: episode.episode.title, systemImage: "tv", aspectRatio: 16 / 9,
-            sources: app.imageSources(for: episode)
-        )
-        .frame(width: 150)
-        .saturation(isPlayable ? 1 : 0)
-        .opacity(isPlayable ? 1 : 0.45)
-        .overlay(alignment: .bottom) {
-            if let watch, !watch.isPlayed, watch.position > 0,
-               let length = watch.duration ?? episode.episode.runtime, length > 0
-            {
-                ProgressView(value: min(1, watch.position / length))
-                    .tint(.white)
-                    .padding(6)
-                    .background(.black.opacity(0.45))
-            }
-        }
-        .overlay {
-            if isPlayable {
-                Image(systemName: "play.circle.fill")
-                    .font(.title)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .black.opacity(0.35))
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-
-    private func heading(_ episode: MergedEpisode) -> String {
-        episode.number.map { "\($0.episode). \(episode.title)" } ?? episode.title
-    }
-
-    private func facts(_ merged: MergedEpisode, watch: WatchEntry?) -> String {
-        var facts: [String] = []
-        if let runtime = merged.runtime { facts.append(runtime.formattedAsLength) }
-        if let watch, !watch.isPlayed, watch.position > 0 {
-            facts.append("Stopped at \(Duration.seconds(watch.position).formattedAsTime)")
-        }
-        if watch?.isPlayed == true { facts.append("Watched") }
-        let servers = Set(episode.copies.map(\.copy.remoteID))
-        facts.append(servers.count == 1 ? app.serverName(servers.first!) : "\(servers.count) servers")
-        return facts.joined(separator: " · ")
     }
 }
