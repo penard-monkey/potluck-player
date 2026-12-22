@@ -92,6 +92,22 @@ public final class AirPlay {
         #endif
     }
 
+    #if os(iOS)
+    /// Makes sure the audio session is active while something plays, and
+    /// gives the system's error code when it cannot be. mpv and VLC both
+    /// make it inactive as a stream closes, on threads of their own: one
+    /// that closes just as the next starts takes the sound from it, and in
+    /// the background an app with no sound is suspended.
+    public func keepSoundActive() -> Int? {
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+            return nil
+        } catch {
+            return (error as NSError).code
+        }
+    }
+    #endif
+
     /// For trying the hand-over with no TV, in debug builds: as though a
     /// device named `name` had been chosen, or let go of when nil. An
     /// `AirPlayPlayer` then plays here but counts as sending.
