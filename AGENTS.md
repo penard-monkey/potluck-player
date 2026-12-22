@@ -293,7 +293,7 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   launch arguments: `-qualityAtHome 3mbps -qualityAway 720kbps`.
   `POTLUCK_QUALITY_AT=15:original` changes it 15 seconds after playback
   starts, as the menu would (`automatic` too); several go joined by `,`
-  (`15:3mbps,30:audio`). `POTLUCK_PLAY_MENU=1` shows a film's Play
+  (`15:3mbps,30:audio`). `POTLUCK_PLAY_MENU=1` shows a film's (or a collection's) Play
   button's "Play At" choices in a popover, for pictures; on the TV, hold
   Select on Play (`hold:select`), and with `scripts/touch`, `press=Play`.
   `POTLUCK_QUALITY_MENU=1` shows the Quality choices once a stream plays,
@@ -860,8 +860,9 @@ with Next and Previous and with the countdown at the end of each entry.
   `.show` or `.collection`). A playlist (in order or shuffled once); a
   show's episodes, for every numbered episode outside the specials however
   it was started (made again from the catalog at each step, so new
-  episodes join); a collection's films, in the collection's order, when
-  the film's page was opened from the collection's page (the route before
+  episodes join); a collection's films, in the collection's order (or shuffled
+  once), when played from the collection's page (`AppModel.play(_:in:)`,
+  `shuffle`) or from a film's page opened from it (the route before
   `.title` is `.collection`, `AppModel.collectionSitting`). A film started
   anywhere else plays alone: no buttons, no countdown.
 - **Previous** (`PlaybackQueue.back`): more than five seconds in
@@ -1441,7 +1442,7 @@ date added and release date (`CatalogMetadata`), and for every file its picture 
 HDR (`VideoInfo`). Episodes keep their date added and picture only.
 Collections are the servers' BoxSets (`CollectionCopy`), with films'
 `TmdbCollection` IDs. All of it is read from stock Jellyfin in the same
-requests as before, plus one for BoxSets and one per BoxSet for its members.
+requests as before, plus one for BoxSets (with their overviews) and one per BoxSet for its members.
 
 Merging (`MergedMetadata`, `CollectionMerger`) follows these rules:
 
@@ -1529,8 +1530,20 @@ TV").
 - **Pages**: a genre (from a title's genre buttons, a home row or the
   Genres list, with its own Sort menu for the session), a person (from the
   cast row or a director's or writer's name: their picture, their films and
-  shows by part, newest first), a collection ("Part of …" on a title, or
-  the Collections list, members in the collection's order).
+  shows by part, newest first), a collection ("Part of …" on a title, the
+  Collections list, Home's row, or a search that finds its name:
+  `SearchCatalog.collections(named:)`, shown while no filter is set).
+- **A collection's page works like a show's** (`CollectionScreen`,
+  `TVCollectionScreen`). Its films are rows in the collection's order
+  (`PlayRow`, which a season's episodes use too): pressing one plays it and
+  on through the collection; its menu has the rest, "Go to Film" for its
+  page. Above them: Play for the next film (held, Play At), Shuffle, Mark
+  All as Watched, and Download All (not on the TV). Shows in a collection
+  follow as posters, and are in none of these.
+- **The film to play next** is the core's (`CollectionSummary`, from the
+  app's history alone): the one stopped partway most recently, else the
+  first not watched, else the first again. As with episodes it is given
+  even when it cannot be played now, and the page says why.
 - **More Like This** on a title's page is `LibraryIndex.related(to:)` in
   the `Search` module: shared genres first, then shared people and
   collections, then the same kind, then the audience score.
@@ -1734,6 +1747,10 @@ written to a server.
   (`Route.season`), on the navigation of the tab on show, as other links
   do. A title no longer in the library says so on its row, and Go to is
   disabled with the reason.
+- **All of a collection's films** (Download All on its page) are planned
+  by `FilmBatch`, in the collection's order, with the same question first;
+  both batches are a `DownloadBatch`. In the Downloads list they are films
+  like any other.
 - `POTLUCK_DOWNLOAD_SOUND=es` gives `POTLUCK_DOWNLOAD`'s sound language;
   with `POTLUCK_DOWNLOAD_MENU=film` the popover has the Sound choices.
 - `POTLUCK_DOWNLOAD='Tears of Steel@480p'` (or `@audio`) downloads at launch in a debug

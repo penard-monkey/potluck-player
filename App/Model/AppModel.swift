@@ -586,10 +586,7 @@ final class AppModel {
               case let .collection(collectionID) = path[path.count - 2],
               let collection = index?.collection(collectionID)
         else { return nil }
-        let queue = PlaybackQueue(collection: collection)
-        guard queue.entries.count > 1, let index = queue.index(of: .film(entry)) else { return nil }
-        Log.playback("Playing film \(index + 1) of a collection of \(queue.entries.count)")
-        return PlaybackSitting(source: .collection(collectionID), queue: queue, index: index)
+        return sitting(for: entry, in: collection)
     }
 
     /// Ends the playback of one entry of a list and starts another in the

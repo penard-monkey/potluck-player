@@ -26,7 +26,7 @@ settings:
     # number must go up for every upload of the same version: change it here,
     # or give it to one build with `xcodebuild … CURRENT_PROJECT_VERSION=7`.
     # docs/release.md has the steps.
-    MARKETING_VERSION: "0.8.5"
+    MARKETING_VERSION: "0.9.0"
     CURRENT_PROJECT_VERSION: "1"
 
 packages:
@@ -190,6 +190,8 @@ targets:
           - Screens/TitleExtras.swift
           - Screens/TitleDetailScreen.swift
           - Screens/ShowDetailScreen.swift
+          - Screens/CollectionScreen.swift
+          - Screens/PlayRow.swift
           - Screens/PlayerScreen.swift
           - Screens/TimeBar.swift
           - Screens/ServersScreen.swift

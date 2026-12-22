@@ -116,33 +116,6 @@ struct CollectionsScreen: View {
     }
 }
 
-/// A collection's films and shows, in the collection's order: films by
-/// release date, then shows.
-struct CollectionScreen: View {
-    @Environment(AppModel.self) private var app
-    let id: CollectionID
-
-    var body: some View {
-        if let collection = app.index?.collection(id), collection.movies.count + collection.shows.count > 0 {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(collection.countLine)
-                        .foregroundStyle(.secondary)
-                    ItemGrid(items: collection.movies.map(CatalogItem.movie) + collection.shows.map(CatalogItem.show))
-                }
-                .padding()
-            }
-            .navigationTitle(collection.displayName)
-        } else {
-            ContentUnavailableView(
-                "No longer in the library",
-                systemImage: "square.stack",
-                description: Text("Nothing in this collection is on your servers now.")
-            )
-        }
-    }
-}
-
 /// Every film or show, in a grid: the home screen's "See All".
 struct TitleListScreen: View {
     @Environment(AppModel.self) private var app

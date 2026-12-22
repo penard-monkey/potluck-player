@@ -219,6 +219,11 @@ final class DownloadsModel {
         EpisodeDownloadState(of: episodes, in: all)
     }
 
+    /// Where the downloads of a collection's films stand.
+    func state(of films: [LibraryEntry]) -> EpisodeDownloadState {
+        EpisodeDownloadState(of: films, in: all)
+    }
+
     /// The space left on the device, when the system says.
     var availableBytes: Int64? { manager.store.availableBytes }
 
@@ -328,11 +333,12 @@ final class DownloadsModel {
         }
     }
 
-    /// Queues every download of a season or a show, in order, each
-    /// keeping `sound` when converted.
-    func queue(_ batch: EpisodeBatch, sound: DownloadSound = .myLanguages) {
+    /// Queues every download of a season, a show or a collection, in
+    /// order, each keeping `sound` when converted.
+    func queue(_ batch: any DownloadBatch, sound: DownloadSound = .myLanguages) {
         guard !batch.isEmpty else { return }
-        Log.app("Downloads asked for \(batch.count) episodes of \(Log.labels.show(batch.show)) at \(batch.quality.rawValue)")
+        let what = (batch as? EpisodeBatch).map { "episodes of \(Log.labels.show($0.show))" } ?? "films of a collection"
+        Log.app("Downloads asked for \(batch.count) \(what) at \(batch.quality.rawValue)")
         let downloads = batch.downloads.map { download in
             var download = download
             download.sound = sound == .myLanguages ? nil : sound
@@ -344,7 +350,8 @@ final class DownloadsModel {
         }
     }
 
-    /// Removes several downloads at once: a season's or a show's.
+    /// Removes several downloads at once: a season's, a show's or a
+    /// collection's.
     func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         Task {

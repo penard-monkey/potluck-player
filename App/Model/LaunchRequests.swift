@@ -113,7 +113,7 @@ import UIKit
 /// - `POTLUCK_QUALITY_AT=15:original`: 15 seconds after playback starts,
 ///   change the quality as the menu would (`automatic` too). Several are
 ///   joined by `,` (`15:3mbps,30:audio`).
-/// - `POTLUCK_PLAY_MENU=1`: a film's page shows its Play button's "Play
+/// - `POTLUCK_PLAY_MENU=1`: a film's or a collection's page shows its Play button's "Play
 ///   At" choices in a popover, for pictures.
 /// - `POTLUCK_QUALITY_MENU=1`: once a stream plays, show the Quality
 ///   choices (on the TV, the panel's Quality tab), for pictures.
@@ -549,6 +549,14 @@ extension AppModel {
         let (kind, name) = wanted.firstIndex(of: ":").map {
             (String(wanted[..<$0]), String(wanted[wanted.index(after: $0)...]))
         } ?? (wanted, "")
+        if kind == "collection" {
+            // The first catalog may be an empty one, before a server has
+            // answered: wait for the collection itself.
+            for _ in 0 ..< 240 {
+                if browse.collections.contains(where: { $0.displayName.localizedCaseInsensitiveContains(name) }) { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
         let route: Route? = switch kind {
         case "genre": .genre(name)
         case "person": .person(name)

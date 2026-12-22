@@ -67,6 +67,9 @@ public struct MergedCollection: Identifiable, Sendable, Hashable {
     }
 
     public var count: Int { movieIDs.count + showIDs.count }
+
+    /// What it is about, from the first server that says.
+    public var overview: String? { copies.lazy.compactMap(\.overview).first }
 }
 
 /// Merges the remotes' collections.

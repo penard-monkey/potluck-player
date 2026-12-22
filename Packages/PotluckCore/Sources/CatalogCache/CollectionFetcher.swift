@@ -27,7 +27,7 @@ public enum CollectionFetcher {
         var parameters = Paths.GetItemsParameters()
         parameters.includeItemTypes = [.boxSet]
         parameters.isRecursive = true
-        parameters.fields = [.providerIDs, .sortName]
+        parameters.fields = [.providerIDs, .sortName, .overview]
         parameters.sortBy = [.sortName]
         parameters.enableUserData = false
         let boxSets = try await pages(from: connection, parameters: parameters, timeout: timeout)
@@ -62,6 +62,7 @@ public enum CollectionFetcher {
                 sortName: item.SortName,
                 tmdbID: item.providerID("tmdb"),
                 posterTag: item.ImageTags?["Primary"],
+                overview: item.Overview?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
                 memberItemIDs: members[item.Id] ?? []
             )
         }
@@ -97,6 +98,7 @@ private struct CollectionItem: Decodable {
     let Name: String?
     let SortName: String?
     let ProviderIds: [String: String?]?
+    let Overview: String?
     let ImageTags: [String: String]?
 
     func providerID(_ name: String) -> String? {
