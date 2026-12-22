@@ -628,10 +628,26 @@ private struct DownloadedTitle {
 
     func open(in app: AppModel) {
         if let film {
-            if download.isDone { app.play(film) } else { app.path.append(.title(film.id)) }
+            if download.isDone { app.play(film) } else { goToPage(in: app) }
         } else if let (entry, show) = episode {
-            if download.isDone { app.play(entry, of: show) } else { app.path.append(.show(show.id)) }
+            if download.isDone { app.play(entry, of: show) } else { goToPage(in: app) }
         }
+    }
+
+    var pageTitle: String {
+        if case .film = download.item { "Go to Film" } else { "Go to Show" }
+    }
+
+    /// The film's page, or the show's at the episode's season; nil when the
+    /// library does not have it.
+    var page: Route? {
+        if let film { return .title(film.id) }
+        guard let (entry, show) = episode else { return nil }
+        return entry.episode.number.map { .season(show.id, $0.season) } ?? .show(show.id)
+    }
+
+    private func goToPage(in app: AppModel) {
+        if let page { app.path.append(page) }
     }
 
     @ViewBuilder
@@ -646,6 +662,54 @@ private struct DownloadedTitle {
     }
 }
 
+extension AppModel {
+    /// Why a download's page cannot be opened: the library does not have
+    /// its title, or has not been read yet.
+    fileprivate var noPageReason: String {
+        hasLoadedLibrary ? "No longer in the library" : "The library is still loading"
+    }
+
+    /// A show's page, at `season` when given; nil when the library does not
+    /// have the show.
+    fileprivate func page(ofShow id: ShowID, season: Int? = nil) -> Route? {
+        guard let show = showEntry(for: id) else { return nil }
+        return season.map { .season(show.id, $0) } ?? .show(show.id)
+    }
+}
+
+/// "Go to Film" or "Go to Show", on the navigation of the tab on show.
+/// Disabled, with the reason under it, when there is no page to go to.
+private struct GoToPageButton: View {
+    @Environment(AppModel.self) private var app
+    let title: String
+    let page: Route?
+
+    var body: some View {
+        Button {
+            if let page { app.path.append(page) }
+        } label: {
+            Label(title, systemImage: "info.circle")
+            if page == nil { Text(app.noPageReason) }
+        }
+        .disabled(page == nil)
+    }
+}
+
+/// "Mark as Watched" or the other way round, for a download or a group.
+private struct MarkWatchedButton: View {
+    @Environment(AppModel.self) private var app
+    let downloads: [Download]
+    /// "Mark", or for a group "Mark Episodes".
+    var verb = "Mark"
+
+    var body: some View {
+        let isPlayed = downloads.allSatisfy { app.watch(of: $0).isPlayed }
+        Button(isPlayed ? "\(verb) as Unwatched" : "\(verb) as Watched", systemImage: isPlayed ? "circle" : "checkmark.circle") {
+            app.setPlayed(!isPlayed, for: downloads)
+        }
+    }
+}
+
 /// What can be done with a download, in its menu.
 private struct DownloadActions: View {
     @Environment(AppModel.self) private var app
@@ -653,9 +717,9 @@ private struct DownloadActions: View {
 
     var body: some View {
         let downloads = app.downloads
+        let found = DownloadedTitle(download, in: app)
         switch download.state {
         case .done:
-            let found = DownloadedTitle(download, in: app)
             if found.film != nil || found.episode != nil {
                 Button("Play", systemImage: "play.fill") { found.open(in: app) }
             }
@@ -664,6 +728,8 @@ private struct DownloadActions: View {
         case .queued, .downloading, .waiting:
             Button("Pause", systemImage: "pause.circle") { downloads.pause(download) }
         }
+        GoToPageButton(title: found.pageTitle, page: found.page)
+        MarkWatchedButton(downloads: [download])
         Button(download.isDone ? "Remove Download" : "Cancel Download", systemImage: "trash", role: .destructive) {
             downloads.remove(download)
         }
@@ -716,9 +782,7 @@ struct DownloadsScreen: View {
                 Section {
                     ForEach(show.seasons) { season in
                         if show.seasons.count > 1 || season.number != 1 {
-                            Text(seasonName(season.number))
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                            SeasonDownloadsHeading(show: show.show, season: season)
                         }
                         ForEach(season.downloads) { DownloadRow(download: $0, showsTitle: false) }
                     }
@@ -765,9 +829,57 @@ struct DownloadsScreen: View {
             Text("They can be downloaded again while a server holding them is online.")
         }
     }
+}
 
-    private func seasonName(_ number: Int?) -> String {
-        switch number {
+/// "2 of 5 watched", of the episodes on the device; nil with none there.
+@MainActor
+private func watchedText(_ downloads: [Download], in app: AppModel) -> String? {
+    let count = app.watchCount(of: downloads)
+    guard count.downloaded > 0 else { return nil }
+    return count.watched == count.downloaded ? "all watched" : "\(count.watched) of \(count.downloaded) watched"
+}
+
+/// A season's heading under its show's: its name, how many of its episodes
+/// here are watched, and the way to it on the show's page.
+private struct SeasonDownloadsHeading: View {
+    @Environment(AppModel.self) private var app
+    let show: ShowID
+    let season: DownloadGroup.Season
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.subheadline.weight(.semibold))
+                if let watched = watchedText(season.downloads, in: app) {
+                    Text(watched.prefix(1).uppercased() + watched.dropFirst())
+                        .font(.caption)
+                }
+            }
+            .foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                items
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("Downloads of \(name)")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .fixedSize()
+        }
+        .contentShape(Rectangle())
+        .contextMenu { items }
+    }
+
+    @ViewBuilder
+    private var items: some View {
+        GoToPageButton(title: "Go to Show", page: app.page(ofShow: show, season: season.number))
+        MarkWatchedButton(downloads: season.downloads, verb: "Mark Episodes")
+    }
+
+    private var name: String {
+        switch season.number {
         case nil: "Other"
         case 0: "Specials"
         case let number?: "Season \(number)"
@@ -789,12 +901,15 @@ private struct ShowDownloadsHeader: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(show.title)
-                Text(summary(all, unfinished: unfinished.count))
+                Text(summary(all, unfinished: Set(all.filter { !$0.isDone }.flatMap(\.historyIDs)).count))
                     .font(.caption)
                     .textCase(nil)
             }
             Spacer()
             Menu {
+                GoToPageButton(title: "Go to Show", page: app.page(ofShow: show.show, season: show.seasons.count == 1 ? show.seasons[0].number : nil))
+                MarkWatchedButton(downloads: all, verb: "Mark Episodes")
+                Divider()
                 if !active.isEmpty {
                     Button("Pause Downloads", systemImage: "pause.circle") { app.downloads.pause(active) }
                 }
@@ -818,8 +933,29 @@ private struct ShowDownloadsHeader: View {
     }
 
     private func summary(_ all: [Download], unfinished: Int) -> String {
-        let count = all.count == 1 ? "1 episode" : "\(all.count) episodes"
-        return unfinished == 0 ? count : "\(count) · \(unfinished) still to come"
+        let episodes = Set(all.flatMap(\.historyIDs)).count
+        var parts = [episodes == 1 ? "1 episode" : "\(episodes) episodes"]
+        if unfinished > 0 { parts.append("\(unfinished) still to come") }
+        if let watched = watchedText(all, in: app) { parts.append(watched) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// How much of a download is watched, along the foot of its small poster:
+/// slimmer than the system's bar, which would cover half of it.
+private struct WatchedBar: View {
+    let progress: Double
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(.white.opacity(0.35))
+            Rectangle().fill(.white).scaleEffect(x: progress, anchor: .leading)
+        }
+        .clipShape(Capsule())
+        .frame(height: 3)
+        .padding(4)
+        .background(.black.opacity(0.55))
+        .accessibilityHidden(true)
     }
 }
 
@@ -832,6 +968,7 @@ private struct DownloadRow: View {
 
     var body: some View {
         let found = DownloadedTitle(download, in: app)
+        let watch = app.watch(of: download)
         HStack(spacing: 12) {
             Button {
                 found.open(in: app)
@@ -839,6 +976,21 @@ private struct DownloadRow: View {
                 HStack(spacing: 12) {
                     found.poster(in: app)
                         .frame(width: 48)
+                        .overlay(alignment: .topTrailing) {
+                            if watch.isPlayed {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .green)
+                                    .font(.callout)
+                                    .padding(3)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if let progress = watch.progress {
+                                WatchedBar(progress: progress)
+                            }
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(showsTitle ? download.title : download.detail ?? download.title)
@@ -851,6 +1003,16 @@ private struct DownloadRow: View {
                             ProgressView(value: download.progress ?? 0)
                         }
                         status
+                        // Beside the size once it is here; until then the
+                        // state's line is long enough.
+                        if !download.isDone, let watched = watchedText(watch) {
+                            Text(watched).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if found.page == nil, app.hasLoadedLibrary {
+                            Label(app.noPageReason, systemImage: "questionmark.folder")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -873,6 +1035,12 @@ private struct DownloadRow: View {
         #if !os(macOS)
         .swipeActions {
             Button("Delete", systemImage: "trash", role: .destructive) { app.downloads.remove(download) }
+        }
+        .swipeActions(edge: .leading) {
+            MarkWatchedButton(downloads: [download]).tint(.green)
+            if found.page != nil {
+                GoToPageButton(title: found.pageTitle, page: found.page).tint(.blue)
+            }
         }
         #endif
     }
@@ -907,11 +1075,21 @@ private struct DownloadRow: View {
             }
             .font(.caption)
             .monospacedDigit()
+        } else if download.isDone, let watched = watchedText(app.watch(of: download)) {
+            Text("\(state) · \(Text(watched).foregroundStyle(.secondary))")
+                .font(.caption)
+                .monospacedDigit()
         } else {
             state
                 .font(.caption)
                 .monospacedDigit()
         }
+    }
+
+    /// "Watched" or "Stopped at 12:34"; nil when it was not started.
+    private func watchedText(_ watch: DownloadWatch) -> String? {
+        if watch.isPlayed { return "Watched" }
+        return watch.position > 0 ? "Stopped at \(Duration.seconds(watch.position).formattedAsTime)" : nil
     }
 
     private func stalled(_ text: String) -> some View {

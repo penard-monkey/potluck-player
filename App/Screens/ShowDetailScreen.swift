@@ -18,6 +18,9 @@ import WatchHistory
 struct ShowDetailScreen: View {
     @Environment(AppModel.self) private var app
     let id: ShowID
+    /// Whether the page opens at its seasons: it was asked for at one.
+    private let opensAtSeason: Bool
+    @State private var hasScrolled = false
     @State private var width: CGFloat = 0
     /// The season on show; nil until the person picks one, which means the
     /// season of the episode to play next.
@@ -28,8 +31,15 @@ struct ShowDetailScreen: View {
     /// pictures.
     @State private var menuPicture: String?
 
+    init(id: ShowID, season: Int? = nil) {
+        self.id = id
+        opensAtSeason = season != nil
+        _pickedSeason = State(initialValue: season)
+    }
+
     /// The season number that stands for episodes with no number.
     private static let unnumbered = -1
+    private static let episodesID = "episodes"
 
     /// Looked up each time, so the screen follows servers going and coming.
     private var entry: ShowEntry? { app.showEntry(for: id) }
@@ -38,45 +48,56 @@ struct ShowDetailScreen: View {
         Group {
             if let entry {
                 let next = app.nextEpisode(in: entry)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        // Side by side when there is room, stacked on a
-                        // narrow window or a phone.
-                        if width >= 640 {
-                            HStack(alignment: .top, spacing: 28) {
-                                poster(entry).frame(width: 200)
-                                details(entry, next: next).frame(maxWidth: 640, alignment: .leading)
-                                Spacer(minLength: 0)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            // Side by side when there is room, stacked on a
+                            // narrow window or a phone.
+                            if width >= 640 {
+                                HStack(alignment: .top, spacing: 28) {
+                                    poster(entry).frame(width: 200)
+                                    details(entry, next: next).frame(maxWidth: 640, alignment: .leading)
+                                    Spacer(minLength: 0)
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 20) {
+                                    poster(entry).frame(maxWidth: 160)
+                                    details(entry, next: next)
+                                }
                             }
-                        } else {
-                            VStack(alignment: .leading, spacing: 20) {
-                                poster(entry).frame(maxWidth: 160)
-                                details(entry, next: next)
-                            }
+                            episodes(entry, next: next)
+                                .id(Self.episodesID)
+                            servers(entry)
                         }
-                        episodes(entry, next: next)
-                        servers(entry)
+                        .padding([.horizontal, .top])
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        CastRow(metadata: entry.show.metadata)
+                            .padding(.top, 28)
+                        MoreLikeThisRow(id: .show(entry.id))
+                            .padding(.vertical, 28)
                     }
-                    .padding([.horizontal, .top])
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    CastRow(metadata: entry.show.metadata)
-                        .padding(.top, 28)
-                    MoreLikeThisRow(id: .show(entry.id))
-                        .padding(.vertical, 28)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                    .navigationTitle(entry.show.title)
+                    .episodeDownloadConfirmation($downloadRequest)
+                    .task {
+                        // Asked for at a season: its episodes on top, once the
+                        // page knows its width.
+                        guard opensAtSeason, !hasScrolled else { return }
+                        hasScrolled = true
+                        try? await Task.sleep(for: .milliseconds(100))
+                        scroll.scrollTo(Self.episodesID, anchor: .top)
+                    }
+                    .onAppear { takeLaunchDownload(entry) }
+                    .onChange(of: app.launchEpisodeDownload) { takeLaunchDownload(entry) }
+                    #if DEBUG
+                    .task {
+                        // After the page has settled, so the popover has its place.
+                        guard let wanted = AppModel.downloadMenuPicture else { return }
+                        try? await Task.sleep(for: .seconds(1))
+                        menuPicture = wanted
+                    }
+                    #endif
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                .navigationTitle(entry.show.title)
-                .episodeDownloadConfirmation($downloadRequest)
-                .onAppear { takeLaunchDownload(entry) }
-                .onChange(of: app.launchEpisodeDownload) { takeLaunchDownload(entry) }
-                #if DEBUG
-                .task {
-                    // After the page has settled, so the popover has its place.
-                    guard let wanted = AppModel.downloadMenuPicture else { return }
-                    try? await Task.sleep(for: .seconds(1))
-                    menuPicture = wanted
-                }
-                #endif
             } else {
                 ContentUnavailableView(
                     "No longer in the library",

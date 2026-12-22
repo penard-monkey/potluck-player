@@ -109,6 +109,7 @@ private struct RouteScreen: View {
         switch route {
         case let .title(id): TitleDetailScreen(id: id)
         case let .show(id): ShowDetailScreen(id: id)
+        case let .season(id, number): ShowDetailScreen(id: id, season: number)
         case let .genre(name): GenreScreen(name: name)
         case let .person(name): PersonScreen(name: name)
         case let .collection(id): CollectionScreen(id: id)

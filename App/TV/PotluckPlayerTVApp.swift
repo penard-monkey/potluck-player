@@ -34,7 +34,8 @@ struct TVRootView: View {
                     switch route {
                     case let .title(id):
                         TVTitleScreen(id: id)
-                    case let .show(id):
+                    // Only downloads lead to a season, and there are none here.
+                    case let .show(id), let .season(id, _):
                         TVShowScreen(id: id)
                     case let .genre(name):
                         TVGenreScreen(name: name)

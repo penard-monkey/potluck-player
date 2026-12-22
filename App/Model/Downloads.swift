@@ -13,6 +13,7 @@ import Merging
 import Observation
 import PlayerKit
 import Remotes
+import WatchHistory
 #if os(iOS)
 import UIKit
 #endif
@@ -419,6 +420,35 @@ struct LaunchEpisodeDownload: Equatable {
 }
 
 extension AppModel {
+    // MARK: What of the downloads is watched
+
+    /// The names a download's film or episodes are kept under in history,
+    /// under every ID the catalog knows when it has the title.
+    private func watchIDs(of download: Download) -> [[MovieID]] {
+        switch download.item {
+        case let .film(id):
+            download.watchIDs(film: entries.first { $0.movie.allIDs.contains(id) }?.movie)
+        case let .episode(_, show):
+            download.watchIDs(show: showEntry(for: show)?.show)
+        }
+    }
+
+    /// How far a download has been watched: the same entry the title's page
+    /// shows, there with no server online or the title gone from the library.
+    func watch(of download: Download) -> DownloadWatch {
+        DownloadWatch(watchIDs(of: download).map { watchEntry(for: $0) }, runtime: download.runtime)
+    }
+
+    /// How many of these downloads' episodes on the device are watched.
+    func watchCount(of downloads: [Download]) -> DownloadWatchCount {
+        DownloadWatchCount(of: downloads, ids: watchIDs, isPlayed: { self.watchEntry(for: $0)?.isPlayed == true })
+    }
+
+    /// Marks what these downloads hold watched or not, in the app's history.
+    func setPlayed(_ isPlayed: Bool, for downloads: [Download]) {
+        setPlayed(isPlayed, for: downloads.flatMap(watchIDs).compactMap(\.first))
+    }
+
     /// The downloads `selection` of `show` would add at `quality`, from
     /// the app's history for "unwatched", before anything is queued.
     func downloadPlan(_ selection: EpisodeSelection, of show: ShowEntry, at quality: DownloadQuality) -> EpisodeBatch {

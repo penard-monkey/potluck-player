@@ -41,7 +41,7 @@ let package = Package(
         .target(name: "Merging", dependencies: ["Remotes", "HealthChecks", "CatalogCache"]),
         .target(name: "WatchHistory", dependencies: ["Remotes", "CatalogCache", "Merging", jellyfinAPI]),
         .target(name: "Search", dependencies: ["CatalogCache", "Merging", "WatchHistory"]),
-        .target(name: "Downloads", dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging"]),
+        .target(name: "Downloads", dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory"]),
         .executableTarget(
             name: "PotluckCatalogTool",
             dependencies: ["Remotes", "HealthChecks", "CatalogCache", "Merging", "WatchHistory", "Search"]
