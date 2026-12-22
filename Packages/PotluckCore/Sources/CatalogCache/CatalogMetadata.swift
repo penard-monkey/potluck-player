@@ -146,6 +146,8 @@ public struct CollectionCopy: Codable, Sendable, Hashable, Identifiable {
     public var tmdbID: String?
     /// The tag of the collection's poster on the server.
     public var posterTag: String?
+    /// What the server says the collection is about.
+    public var overview: String?
     /// The items in it on this remote: films' and series' item IDs.
     public var memberItemIDs: [String]
 
@@ -159,6 +161,7 @@ public struct CollectionCopy: Codable, Sendable, Hashable, Identifiable {
         sortName: String? = nil,
         tmdbID: String? = nil,
         posterTag: String? = nil,
+        overview: String? = nil,
         memberItemIDs: [String] = []
     ) {
         self.id = CopyID(remoteID: remoteID, itemID: itemID)
@@ -166,6 +169,7 @@ public struct CollectionCopy: Codable, Sendable, Hashable, Identifiable {
         self.sortName = sortName ?? name.lowercased()
         self.tmdbID = tmdbID
         self.posterTag = posterTag
+        self.overview = overview
         self.memberItemIDs = memberItemIDs
     }
 }

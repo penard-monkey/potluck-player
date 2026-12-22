@@ -16,7 +16,8 @@ public actor CatalogCache {
     /// not read: its remote's catalog is fetched again at the next refresh.
     /// 2 added metadata (genres, people, ratings, date added), the picture
     /// of each file, and collections. 3 added original titles.
-    static let version = 3
+    /// 4 added collections' overviews.
+    static let version = 4
 
     /// What a catalog file holds. The version lets a later format ignore
     /// files it cannot read and fetch them again.

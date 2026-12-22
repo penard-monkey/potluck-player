@@ -194,6 +194,12 @@ public struct PlaybackQueue: Sendable, Equatable {
         entries = collection.movies.map(PlaylistEntry.film).filter { seen.insert($0.id).inserted }
     }
 
+    /// The same, shuffled once with `seed`, as a playlist is.
+    public init(collection: LibraryIndex.Collection, shuffledWith seed: UInt64) {
+        var generator = SeededGenerator(seed: seed)
+        entries = PlaybackQueue(collection: collection).entries.shuffled(using: &generator)
+    }
+
     /// Where `entry` is, looked up under any of its IDs.
     public func index(of entry: PlaylistEntry) -> Int? {
         let ids = Set(entry.allIDs)

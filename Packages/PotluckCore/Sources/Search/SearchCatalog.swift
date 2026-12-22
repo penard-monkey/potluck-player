@@ -157,6 +157,19 @@ public struct SearchCatalog: Sendable {
         return kept.map { titles[$0.position].item }
     }
 
+    /// The collections whose name holds every word of `text`, in the
+    /// index's order (by name). None without words, and none that no server
+    /// named or that has nothing in it now.
+    public func collections(named text: String) -> [LibraryIndex.Collection] {
+        let words = SearchText.words(text)
+        guard !words.isEmpty else { return [] }
+        return index.collections.filter { entry in
+            guard let name = entry.collection.name, !entry.movies.isEmpty || !entry.shows.isEmpty else { return false }
+            let text = SearchText(name)
+            return words.allSatisfy(text.contains)
+        }
+    }
+
     /// The films the query keeps, ignoring its `kinds`.
     public func movies(_ query: LibraryQuery, context: QueryContext = QueryContext()) -> [LibraryEntry] {
         var query = query

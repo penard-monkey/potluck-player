@@ -66,9 +66,6 @@ public struct EpisodeBatch: Sendable {
     /// a file holding several that is.
     public let alreadyThere: Int
 
-    /// How many downloads it adds.
-    public var count: Int { planned.count }
-    public var isEmpty: Bool { planned.isEmpty }
     public var downloads: [Download] { planned.map(\.download) }
 
     /// The estimated size of everything planned, counting what is known.
@@ -81,12 +78,6 @@ public struct EpisodeBatch: Sendable {
 
     /// How many have no copy online now, and will wait for one.
     public var waitingCount: Int { planned.count(where: { $0.episode.nearestCopy == nil }) }
-
-    /// True when the estimate is more than `available` bytes.
-    public func exceeds(available: Int64?) -> Bool {
-        guard let available else { return false }
-        return estimatedBytes > available
-    }
 
     /// Plans downloading `selection` of `show` at `quality`.
     ///
@@ -144,10 +135,10 @@ public struct EpisodeBatch: Sendable {
     }
 }
 
-/// Where the downloads of a set of episodes (a season, a show) stand, for
-/// the screens: "4 of 10 downloaded", downloading.
+/// Where the downloads of a set of episodes (a season, a show) or films (a
+/// collection) stand, for the screens: "4 of 10 downloaded", downloading.
 public struct EpisodeDownloadState: Sendable, Equatable {
-    /// How many episodes the set has.
+    /// How many episodes, or films, the set has.
     public let episodes: Int
     /// How many are on the device.
     public let downloaded: Int
@@ -165,12 +156,22 @@ public struct EpisodeDownloadState: Sendable, Equatable {
     public let progress: Double?
 
     public init(of episodes: [EpisodeEntry], in downloads: [Download]) {
+        self.init(ofTitles: episodes.map(\.episode.allIDs), in: downloads)
+    }
+
+    /// Where the downloads of a set of films (a collection) stand.
+    public init(of films: [LibraryEntry], in downloads: [Download]) {
+        self.init(ofTitles: films.map(\.movie.allIDs), in: downloads)
+    }
+
+    /// Each title by every ID it is known by.
+    private init(ofTitles episodes: [[MovieID]], in downloads: [Download]) {
         self.episodes = episodes.count
         var downloaded = 0, active = 0, stopped = 0
         var ids = Set<UUID>(), unfinished = Set<UUID>()
         var progressed: [Double] = []
         for episode in episodes {
-            let holding = downloads.filter { $0.covers(episode.episode.allIDs) }
+            let holding = downloads.filter { $0.covers(episode) }
             ids.formUnion(holding.map(\.id))
             if holding.contains(where: \.isDone) {
                 downloaded += 1
