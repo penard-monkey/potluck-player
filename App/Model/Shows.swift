@@ -65,7 +65,10 @@ extension AppModel {
     // MARK: Marking
 
     func setPlayed(_ isPlayed: Bool, for episodes: [EpisodeEntry]) {
-        let ids = episodes.map(\.id)
+        setPlayed(isPlayed, for: episodes.map(\.id))
+    }
+
+    func setPlayed(_ isPlayed: Bool, for ids: [MovieID]) {
         Task {
             await history.setPlayed(isPlayed, for: ids)
             await syncHistory()

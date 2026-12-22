@@ -1692,6 +1692,21 @@ written to a server.
   show's state ("4 of 10 Downloaded"), with Cancel Downloads (unfinished)
   and Remove Downloads (all). The Downloads list groups episodes under
   their show and season (`DownloadGroup`).
+- **What is watched, on the Downloads page**: a tick or a bar on the
+  poster with "Watched" or "Stopped at …", and "2 of 5 watched" for a show
+  and for a season, of the episodes on the device (`DownloadWatch` and
+  `DownloadWatchCount` in the core, `AppModel.watch(of:)`). It is the app's
+  history, the entry the title's page shows, looked up under every ID the
+  catalog knows and, with the title gone from the library, under the ID it
+  was downloaded with, so it needs no server online. A file of several
+  episodes counts as watched once all of them are.
+- **A download's menu** (held, and on the iPhone and iPad a swipe from the
+  left) has Go to Film or Go to Show and Mark as Watched; a show's and a
+  season's menu have Go to Show and Mark Episodes as Watched, for the
+  episodes listed only. Go to Show opens the page at the season
+  (`Route.season`), on the navigation of the tab on show, as other links
+  do. A title no longer in the library says so on its row, and Go to is
+  disabled with the reason.
 - `POTLUCK_DOWNLOAD_SOUND=es` gives `POTLUCK_DOWNLOAD`'s sound language;
   with `POTLUCK_DOWNLOAD_MENU=film` the popover has the Sound choices.
 - `POTLUCK_DOWNLOAD='Tears of Steel@480p'` (or `@audio`) downloads at launch in a debug

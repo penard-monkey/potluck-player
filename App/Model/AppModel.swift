@@ -21,6 +21,8 @@ import WatchHistory
 enum Route: Hashable {
     case title(MovieID)
     case show(ShowID)
+    /// A show's page at one of its seasons, by the season's number.
+    case season(ShowID, Int)
     /// A genre's films and shows, by the genre's name.
     case genre(String)
     /// Everything a person is credited in, by their name.
