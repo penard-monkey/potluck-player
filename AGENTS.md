@@ -822,8 +822,12 @@ bar.
 - **While in the window**: play, pause and skip from the window, Now
   Playing and the remote commands, the sleep timer (it pauses), history
   and failover (the next copy is asked for AVPlayer's kind of stream) all
-  work. The countdown into the next episode waits until the app is in
-  front again, since the next episode starts on mpv.
+  work. A list goes on to its next entry in the same window, with no
+  countdown: the window outlives its `PlaybackModel`
+  (`passOnPictureInPicture`, `adopt`), and the next entry starts on
+  AVPlayer, its last frame staying up meanwhile. A file AVPlayer does not
+  open after all is asked for again as the server's conversion. See "Next
+  and Previous".
 - **The background**: `UIBackgroundModes` `audio` is in the `App`
   template's Info only (YAML merge in `project.yml`; the Apple TV's
   Info.plist is unchanged). Without the window, going to the background
@@ -881,11 +885,33 @@ with Next and Previous and with the countdown at the end of each entry.
   Up Next tab of the Apple TV's panel. The Apple TV has no remote command
   for them: its app does not take Now Playing, and the remote's left and
   right stay the 10 and 30 second skips.
-- **Not while in Picture in Picture or with the app away** (iPhone, iPad):
-  the next entry would start on an engine that cannot be in the window, so
-  Next and Previous to another entry say to come back to the app, as the
-  countdown waits; Previous to the start works. The window's own controls
-  have no next or previous.
+- **Away from the player** (iPhone, iPad) `EntryChange`, in the core, says
+  how the list goes on. **Audio only in the background or locked**, and
+  **Picture in Picture**: an entry's end starts the next at once, with no
+  countdown, and Next and Previous work (Lock Screen, headphones). An
+  entry that cannot be played is stepped over there, since nobody sees the
+  message; in front the player still says so and stops. **Anything else in
+  the background** (a picture without the window, which is paused, or
+  AirPlay) waits until the app is in front, and so does a window whose
+  next entry is a download AVPlayer cannot open with no server online. The
+  window's own controls have no next or previous. The sleep timer's "end
+  of this" stops there as it does in front.
+- **The silence between two entries is the danger**: in the background the
+  app runs only because it plays sound. `BackgroundTime` holds a system
+  background task from an entry's end until the next plays; leaving an
+  entry (`finish(goingOn:)`) waits for no server and keeps Now Playing up;
+  and mpv and VLC both make the audio session inactive as a stream closes,
+  so it is made active again at the next one's first sound
+  (`AirPlay.keepSoundActive`; the log gives the code if it is refused).
+- **After audio only, the background takes sound alone**: the next entry
+  is asked for at audio only whatever the setting for its server's
+  network, and a download with a picture plays its sound (mpv made in the
+  background has its picture off) until the app is in front.
+- Tried in the iPad simulator, in the background by the home gesture, on
+  mpv and VLC, streams and downloads. The simulator suspends nothing and
+  has no lock: **untried on a device** are a locked screen, the Lock
+  Screen's and headphones' buttons, a slow server between entries, and
+  another app's sound coming back in the gap.
 - The log says the entry's number and the list's length, never a title.
 - `POTLUCK_PRESS=12:next,24:previous` presses them, that many seconds
   after playback starts; `POTLUCK_FROM_COLLECTION=Blender` with
@@ -1134,7 +1160,8 @@ connection, or to keep a small download.
 - **The background**: on the iPhone and iPad it plays on when the app goes
   to the background or the device locks (`UIBackgroundModes` `audio`,
   already there for Picture in Picture), with Now Playing and the remote
-  commands. There is no Picture in Picture window while it plays: the
+  commands, and a list goes on to its next entry ("Next and Previous").
+  There is no Picture in Picture window while it plays: the
   system opened an armed one as the app left even with automatic opening
   off, so the window is let go of and made again when the picture comes
   back. The screen is allowed to sleep. Tried in the iPad simulator
