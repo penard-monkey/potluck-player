@@ -15,11 +15,11 @@ public struct CollectionSummary: Sendable, Equatable {
     /// The film to play next.
     ///
     /// **The rule.** A film stopped partway through is next, from where it
-    /// stopped; of several, the one stopped most recently. Else the first
-    /// film, in the collection's order, not watched. Once every film has
-    /// been watched, the first one, to start over. A watched film being
-    /// watched again does not count as stopped partway: like everywhere
-    /// else in the app, it starts from the beginning.
+    /// stopped; of several, the one stopped most recently. That includes a
+    /// film watched before and being watched again, as for episodes. Else
+    /// the first film, in the collection's order, not watched. Once every
+    /// film has been watched and none is partway, the first one, to start
+    /// over.
     ///
     /// The film is given whether or not it can be played now.
     public struct Next: Sendable, Equatable {
@@ -28,7 +28,7 @@ public struct CollectionSummary: Sendable, Equatable {
             case resume
             /// It has not been watched.
             case play
-            /// Every film has been watched: this is the first.
+            /// Every film has been watched to its end: this is the first.
             case again
         }
 
@@ -66,9 +66,11 @@ public struct CollectionSummary: Sendable, Equatable {
             let entry = history(film.movie)
             if entry?.isPlayed == true {
                 watched += 1
-                continue
+            } else if firstUnwatched == nil {
+                firstUnwatched = index
             }
-            if firstUnwatched == nil { firstUnwatched = index }
+            // A position means partway through, also in a film watched
+            // before: watching to the end puts it back to zero.
             if let entry, entry.position > 0, partway.map({ $0.entry.updatedAt < entry.updatedAt }) ?? true {
                 partway = (index, entry)
             }

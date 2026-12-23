@@ -1,0 +1,27 @@
+# Every film of a collection is watched, and one is played again and left
+# halfway: the collection's Play carries on with that one.
+POTLUCK_BROWSE=collection:Blender
+wait=8
+maybe=Mark All as Unwatched
+wait=1
+button=Mark All as Watched
+wait=1
+expect=Mark All as Unwatched
+expect=Play Again from 1
+shot=all-watched
+text=2. Tears of Steel
+wait=4
+player=press
+scrub=thumb>0.5
+value
+button=Close
+wait=2
+expect=Mark All as Unwatched
+gone=Play Again from 1
+expect=Resume
+shot=resumes
+text=Resume
+wait=4
+player=press
+value
+expect=6:

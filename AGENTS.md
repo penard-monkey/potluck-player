@@ -1515,8 +1515,10 @@ In the app:
   `position`), so it offers Resume and is in Continue Watching until it is
   finished or marked. No schema change: the entry always held both. A
   place the server has for something watched is imported too. Never hide
-  a place because `isPlayed` is true. A collection or show watched to the
-  end still starts over from its first.
+  a place because `isPlayed` is true: a collection's Play and a show's next
+  episode resume one stopped partway even when everything is watched. With
+  no place left, a collection or show watched to the end starts over from
+  its first.
 - A season with nothing online and an episode with no copy online are greyed
   out with the reason; marking watched works on an episode, a season or the
   whole show, and never writes to a server.
@@ -1630,8 +1632,9 @@ TV").
   follow as posters, and are in none of these.
 - **The film to play next** is the core's (`CollectionSummary`, from the
   app's history alone): the one stopped partway most recently, watched
-  before or not, else the first not watched, else the first again. As with episodes it is given
-  even when it cannot be played now, and the page says why.
+  before or not, else the first not watched, else the first again. As with
+  episodes it is given even when it cannot be played now, and the page says
+  why.
 - **A page's buttons go in a `FlowLayout`**, never a plain `HStack`: on an
   iPhone or in a third of an iPad they take a second line, and one wider
   than a line in large type wraps between words. A menu in one may not be

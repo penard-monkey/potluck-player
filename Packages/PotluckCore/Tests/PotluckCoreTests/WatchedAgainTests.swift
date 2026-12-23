@@ -74,6 +74,22 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(await history.entry(for: first)?.position == 100)
     }
 
+    /// A show watched to its end: the episode being watched again is next,
+    /// as the film of a watched collection is.
+    @Test func aWatchedShowResumesTheEpisodeStoppedPartwayAgain() async {
+        let clock = TestClock()
+        let history = WatchHistoryStore(file: nil, now: { clock.now })
+        let show = F.entry([F.catalog(F.a, shows: [F.show(F.a, "s", tmdb: "1001", episodes: [1, 2, 3])])], health: [F.a: F.online(5)])
+        await history.setPlayed(true, for: [id(1, 1), id(1, 2), id(1, 3)])
+        #expect(await history.nextEpisode(in: show) == nil)
+        clock.advance(60)
+        await history.record(position: 400, duration: 1200, for: id(1, 2))
+        let next = await history.nextEpisode(in: show)
+        #expect(next?.id == id(1, 2))
+        #expect(next?.kind == .resume)
+        #expect(next?.position == 400)
+    }
+
     /// A file of two episodes, watched again to its end from its second:
     /// the first keeps no place from an earlier time.
     @Test func finishingAFileOfSeveralEpisodesClearsEveryPlace() async {
