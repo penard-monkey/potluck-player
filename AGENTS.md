@@ -374,7 +374,12 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   plays the ones in `dev/touch/stories/` (a first launch, a server going
   away, headphones unplugged, …), each with its steps, checks and
   pictures. Two simulators share them out. Some take a dev server offline
-  for under two minutes and bring it back.
+  for under two minutes and bring it back. Steps for what a person sees or
+  does with a keyboard: `picture=16:9` measures the film on the screen,
+  `awake` and `asleep` say whether the screen may sleep
+  (`POTLUCK_SCREEN_STATE=<file>`, which the runner sets), `key=`, `moved=30`,
+  `focused=<field>`, `front=<button>` (nothing covers it). Written for the
+  iPad: on an iPhone a tap can land on the keyboard over the form.
 - `button=<name>` taps a button by its accessibility label (`button=Picture
   in Picture`), `home` sends the app to the background (the home
   gesture; this is how automatic Picture in Picture is checked) and
@@ -383,7 +388,8 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   a Split View width on the iPad, beside a stand-in for the other app,
   with Split View's size class: a terminal cannot open Split View in a
   simulator. Menus can spill over the stand-in, which a real split would
-  not let them.
+  not let them. `full,15:third,20:half` changes it 15 and 20 seconds after
+  launch, as dragging the divider would.
 
 ## Apple TV
 

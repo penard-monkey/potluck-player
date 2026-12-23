@@ -89,6 +89,8 @@ def play(story, simulator, pictures):
         requests.setdefault("POTLUCK_REMOTES", SERVERS)
     requests.setdefault("POTLUCK_DATA_DIR", str(data))
     requests.setdefault("POTLUCK_DEBUG_BUTTON", "hidden")
+    data.mkdir(parents=True, exist_ok=True)
+    requests.setdefault("POTLUCK_SCREEN_STATE", str(data / "screen-state"))
     environment = dict(os.environ)
     for name, value in requests.items():
         environment[f"TEST_RUNNER_{name}"] = value

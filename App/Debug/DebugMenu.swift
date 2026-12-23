@@ -68,15 +68,20 @@ struct DebugRoot<Content: View>: View {
 /// width Split View gives it, on the leading side, beside a stand-in for
 /// the other app, with the size class Split View would give. For pictures
 /// of narrow layouts: a terminal cannot open Split View in a simulator.
-/// The iPad only.
+/// `full,15:third,20:half` starts at the whole width and changes 15 and 20
+/// seconds after launch, as dragging the divider would. The iPad only.
 private struct SplitViewStandIn<Content: View>: View {
     @ViewBuilder var content: Content
 
-    private static var request: String? { ProcessInfo.processInfo.environment["POTLUCK_WINDOW"] }
+    private static var requests: [String] {
+        (ProcessInfo.processInfo.environment["POTLUCK_WINDOW"] ?? "").split(separator: ",").map(String.init)
+    }
+
+    @State private var request = Self.requests.first
 
     var body: some View {
         #if os(iOS)
-        if let request = Self.request, UIDevice.current.userInterfaceIdiom == .pad {
+        if let request, UIDevice.current.userInterfaceIdiom == .pad {
             GeometryReader { proxy in
                 let width = Self.width(request, of: proxy.size.width)
                 HStack(spacing: 0) {
@@ -93,6 +98,15 @@ private struct SplitViewStandIn<Content: View>: View {
                 }
             }
             .ignoresSafeArea()
+            .task {
+                let start = ContinuousClock.now
+                for change in Self.requests.dropFirst() {
+                    let parts = change.split(separator: ":").map(String.init)
+                    guard parts.count == 2, let seconds = Double(parts[0]) else { continue }
+                    try? await Task.sleep(until: start + .seconds(seconds))
+                    self.request = parts[1]
+                }
+            }
         } else {
             content
         }
@@ -103,6 +117,7 @@ private struct SplitViewStandIn<Content: View>: View {
 
     private static func width(_ request: String, of screen: CGFloat) -> CGFloat {
         switch request {
+        case "full": screen
         case "third": 320
         case "half": (screen - 6) / 2
         case "twothirds": screen - 6 - 320

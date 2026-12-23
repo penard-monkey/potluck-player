@@ -27,16 +27,33 @@
 #     shot=name            a picture, <folder>/name.png
 #     expect=Play          fails unless something whose name starts so shows;
 #                          gone=Play fails if it does
+#     front=Resume         fails unless that button can be touched: the page
+#                          behind the player is in the accessibility tree too,
+#                          so this is how to check that the player closed
 #     player=paused        fails unless the player's own button says Play;
 #                          player=playing, unless it says Pause;
 #                          player=press presses it
 #     moving, still        fails unless the time bar's time goes on, or stands
+#     mark, moved=30       fails unless the film's time went 30 seconds on
+#                          (-10: back) in between, besides what played
 #     maybe=Name           as button, only when it is there
 #     text=Films           a tap on the first thing whose name starts so
 #     field=Host>localhost types into the field of that name
 #     key=space            a hardware keyboard's key: space, left, right,
 #                          escape or return
-#     rotate=landscape     turns the device; rotate=portrait turns it back
+#                          key=command-left holds Command too
+#     hidden               waits until the player's controls have faded
+#     picture=16:9         fails unless the film's picture, of that shape,
+#                          fills the window's middle, measured on the screen;
+#                          picture=16:9@320 in its first 320 points only
+#                          (Potluck Test Pattern, which is bright to its edges)
+#     awake, asleep        whether the app keeps the screen on, as the system
+#                          has it (needs POTLUCK_SCREEN_STATE, a file's path)
+#     enter=Name           one tap on the field of that name (or that
+#                          holds just this), nothing typed
+#     focused=Name         fails unless the keyboard types into that field
+#     rotate=landscape     turns the device; rotate=landscape-right the
+#                          other way, rotate=portrait turns it back
 #     swipe=up             swipes the screen; swipe=down the other way
 # NAME=value pairs are the app's launch requests (AGENTS.md), such as
 # POTLUCK_REMOTES and POTLUCK_OPEN; POTLUCK_TOUCH_ARGUMENTS holds launch

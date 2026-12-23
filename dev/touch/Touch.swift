@@ -60,20 +60,39 @@ final class Touch: XCTestCase {
 
         /// The player's own Play or Pause button, in the middle of the
         /// window: the page behind the player may have a Play button too.
-        func middleButton() -> XCUIElement? {
-            let named = NSPredicate(format: "label == 'Play' OR label == 'Pause'")
-            // The controls hide by themselves: a tap that comes just then
-            // hides them again.
+        func middleButton() -> (label: String, tap: () -> Void)? {
+            /// Read in one go: the controls hide by themselves, also while
+            /// one is being looked for.
+            func find(in element: any XCUIElementSnapshot, middle: CGFloat) -> (any XCUIElementSnapshot)? {
+                if element.elementType == .button, ["Play", "Pause"].contains(element.label),
+                   abs(element.frame.midY - middle) < 60, element.frame.height > 50 { return element }
+                return element.children.lazy.compactMap { find(in: $0, middle: middle) }.first
+            }
             for _ in 0 ..< 4 {
+                // A tap that comes just as they hide hides them again.
                 if !app.sliders.firstMatch.exists { point("0.12:0.2")?.tap() }
-                guard app.sliders.firstMatch.waitForExistence(timeout: 2) else { continue }
-                let middle = app.frame.midY
-                if let button = app.buttons.matching(named).allElementsBoundByIndex.first(where: {
-                    $0.exists && abs($0.frame.midY - middle) < 60 && $0.frame.height > 50
-                }) { return button }
+                guard app.sliders.firstMatch.waitForExistence(timeout: 2), let all = try? app.snapshot(),
+                      let button = find(in: all, middle: all.frame.midY)
+                else { continue }
+                let at = CGVector(dx: button.frame.midX - all.frame.minX, dy: button.frame.midY - all.frame.minY)
+                return (button.label, { app.coordinate(withNormalizedOffset: .zero).withOffset(at).tap() })
             }
             return nil
         }
+
+        /// The time bar's time, in seconds, with the controls brought up.
+        func barTime() -> Double? {
+            let bar = app.sliders.firstMatch
+            for _ in 0 ..< 3 {
+                if !bar.exists { point("0.12:0.2")?.tap() }
+                guard bar.waitForExistence(timeout: 2), let all = try? bar.snapshot(), let value = all.value as? String,
+                      let time = value.components(separatedBy: " of ").first
+                else { continue }
+                return time.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) }
+            }
+            return nil
+        }
+        var marked: (time: Double, at: Date)?
 
         for step in (environment["POTLUCK_TOUCH_STEPS"] ?? "").split(separator: ",") {
             let (name, value) = step.firstIndex(of: "=").map { (step[..<$0], step[step.index(after: $0)...]) } ?? (step, "")
@@ -173,6 +192,109 @@ final class Touch: XCTestCase {
                     keepPicture("failed")
                     return XCTFail("\(step): the time bar \(moves ? "moves" : "stands still")")
                 }
+            case "awake", "asleep":
+                // Whether the system may put the screen to sleep: its own
+                // idle-timer switch, which a debug build writes to the file
+                // POTLUCK_SCREEN_STATE names, twice a second.
+                guard let path = environment["POTLUCK_SCREEN_STATE"] else { return XCTFail("\(step): no POTLUCK_SCREEN_STATE") }
+                Thread.sleep(forTimeInterval: 1.2)
+                let state = (try? String(contentsOfFile: path, encoding: .utf8)) ?? "unknown"
+                print("Screen: \(state)")
+                guard state == (name == "awake" ? "kept awake" : "may sleep") else {
+                    keepPicture("failed")
+                    return XCTFail("\(step): the screen: \(state)")
+                }
+            case "picture":
+                // picture=16:9 fails unless the film's picture, of that
+                // shape, is as large as the window allows and in its middle:
+                // measured on the screen itself. For a film that is bright
+                // to its edges (Potluck Test Pattern, Big Buck Bunny by day).
+                // picture=16:9@320 looks at the first 320 points only, the
+                // app's part beside another (POTLUCK_WINDOW).
+                let parts = value.split(separator: "@")
+                let sides = parts[0].split(separator: ":").compactMap { Double($0) }
+                guard sides.count == 2 else { return XCTFail("Cannot read \"\(step)\"") }
+                let shape = sides[0] / sides[1]
+                // A dark moment of the film measures small, so it looks a
+                // few times; a picture in the wrong place stays there.
+                var problem: String?
+                for look in 0 ..< 4 {
+                    if look > 0 { Thread.sleep(forTimeInterval: 1.5) }
+                    let screen = XCUIScreen.main.screenshot().image
+                    let part = parts.count > 1 ? Double(parts[1]) ?? screen.size.width : screen.size.width
+                    let size = CGSize(width: part, height: screen.size.height)
+                    let width = min(size.width, size.height * shape)
+                    let wanted = CGRect(
+                        x: (size.width - width) / 2, y: (size.height - width / shape) / 2,
+                        width: width, height: width / shape
+                    )
+                    guard let found = Self.litArea(of: screen, width: part) else {
+                        problem = "no picture on the screen"
+                        continue
+                    }
+                    print("Picture: \(found) of \(size), wanted \(wanted)")
+                    let off = max(
+                        abs(found.minX - wanted.minX), abs(found.maxX - wanted.maxX),
+                        abs(found.minY - wanted.minY), abs(found.maxY - wanted.maxY)
+                    )
+                    problem = off <= max(size.width, size.height) * 0.015
+                        ? nil : "the picture is at \(found), not \(wanted)"
+                    if problem == nil { break }
+                }
+                if let problem {
+                    keepPicture("failed")
+                    return XCTFail("\(step): \(problem)")
+                }
+            case "enter":
+                // enter=Name taps the field of that name once, as a person
+                // going from one field to the next does, and types nothing.
+                let named = NSPredicate(format: "label BEGINSWITH[c] %@ OR placeholderValue BEGINSWITH[c] %@ OR value == %@", String(value), String(value), String(value))
+                let fields = [app.textFields, app.secureTextFields].map { $0.matching(named).firstMatch }
+                guard let field = fields.first(where: { $0.waitForExistence(timeout: 3) }) else {
+                    keepPicture("failed")
+                    return XCTFail("No field \"\(value)\"")
+                }
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                Thread.sleep(forTimeInterval: 0.8)
+            case "focused":
+                // focused=Name fails unless the keyboard types into the
+                // field of that name.
+                let named = NSPredicate(
+                    format: "(label BEGINSWITH[c] %@ OR placeholderValue BEGINSWITH[c] %@ OR value == %@) AND hasKeyboardFocus == true",
+                    String(value), String(value), String(value)
+                )
+                guard app.descendants(matching: .any).matching(named).firstMatch.waitForExistence(timeout: 2) else {
+                    keepPicture("failed")
+                    return XCTFail("\(step): it is not the field in use")
+                }
+            case "hidden":
+                // The player's controls are gone, as while watching.
+                for _ in 0 ..< 10 where app.sliders.firstMatch.exists { Thread.sleep(forTimeInterval: 1) }
+                guard !app.sliders.firstMatch.exists else { return XCTFail("The controls stay up") }
+            case "front":
+                // front=Resume from fails unless something of that name can
+                // be touched: the player covers its page, which stays in the
+                // accessibility tree behind it, where expect finds it.
+                let named = NSPredicate(format: "label BEGINSWITH[c] %@", String(value))
+                Thread.sleep(forTimeInterval: 1)
+                guard app.buttons.matching(named).allElementsBoundByIndex.contains(where: \.isHittable) else {
+                    keepPicture("failed")
+                    return XCTFail("\(step): it is not in front")
+                }
+            case "mark":
+                // Remembers the film's time, for moved.
+                guard let time = barTime() else { return XCTFail("mark: no time bar") }
+                marked = (time, Date())
+            case "moved":
+                // moved=30 fails unless the film went 30 seconds on (or
+                // moved=-10, back) since mark, besides what played meanwhile.
+                guard let marked, let wanted = Double(value), let time = barTime() else { return XCTFail("\(step): no time") }
+                let passed = Date().timeIntervalSince(marked.at), went = time - marked.time
+                print("Moved: \(went) s in \(passed) s")
+                guard went >= wanted - 1.5, went <= wanted + passed + 1.5 else {
+                    keepPicture("failed")
+                    return XCTFail("\(step): it went \(went) s, in \(passed) s")
+                }
             case "maybe":
                 // For what an earlier run may have left behind.
                 let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", String(value))).firstMatch
@@ -218,11 +340,16 @@ final class Touch: XCTestCase {
                 let keys: [Substring: XCUIKeyboardKey] = [
                     "space": .space, "left": .leftArrow, "right": .rightArrow, "escape": .escape, "return": .return,
                 ]
-                guard let key = keys[value] else { return XCTFail("Cannot read \"\(step)\"") }
-                app.typeKey(key, modifierFlags: [])
+                let command = value.hasPrefix("command-")
+                guard let key = keys[command ? value.dropFirst(8) : value] else { return XCTFail("Cannot read \"\(step)\"") }
+                app.typeKey(key, modifierFlags: command ? .command : [])
                 Thread.sleep(forTimeInterval: 0.6)
             case "rotate":
-                XCUIDevice.shared.orientation = value == "landscape" ? .landscapeLeft : .portrait
+                XCUIDevice.shared.orientation = switch value {
+                case "landscape": .landscapeLeft
+                case "landscape-right": .landscapeRight
+                default: .portrait
+                }
                 Thread.sleep(forTimeInterval: 1.5)
             case "swipe":
                 if value == "down" { app.swipeDown() } else { app.swipeUp() }
@@ -246,5 +373,44 @@ final class Touch: XCTestCase {
                 XCTFail("Cannot read the step \"\(step)\"")
             }
         }
+    }
+
+    /// The part of the screen something bright fills: from the first to the
+    /// last column, and row, that is lit for a third of the picture's span.
+    @MainActor
+    private static func litArea(of image: UIImage, width part: Double) -> CGRect? {
+        let width = 400, height = Int(400 * image.size.height / image.size.width)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // Drawn again so that a turned screen's picture is upright.
+        let upright = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        guard let drawn = upright.cgImage, let context = CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        context.draw(drawn, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let seen = min(width, Int(400 * part / image.size.width))
+        /// By its strongest colour, so that a pure blue counts.
+        func isLit(_ x: Int, _ y: Int) -> Bool { pixels[(y * width + x) * 4 ..< (y * width + x) * 4 + 3].max()! > 40 }
+        let columns = (0 ..< seen).map { x in (0 ..< height).count { isLit(x, $0) } }
+        let rows = (0 ..< height).map { y in (0 ..< seen).count { isLit($0, y) } }
+        // Out from the middle, so that the time bar under it is left out.
+        func span(_ counts: [Int]) -> ClosedRange<Int>? {
+            guard let most = counts.max(), most > 10, counts[counts.count / 2] * 3 > most else { return nil }
+            var first = counts.count / 2, last = first
+            while first > 0, counts[first - 1] * 3 > most { first -= 1 }
+            while last < counts.count - 1, counts[last + 1] * 3 > most { last += 1 }
+            return first ... last
+        }
+        guard let across = span(columns), let down = span(rows) else { return nil }
+        let (left, right, top, bottom) = (across.lowerBound, across.upperBound, down.lowerBound, down.upperBound)
+        let scale = image.size.width / Double(width)
+        return CGRect(
+            x: Double(left) * scale, y: Double(top) * scale,
+            width: Double(right - left + 1) * scale, height: Double(bottom - top + 1) * scale
+        )
     }
 }

@@ -34,6 +34,9 @@ import UIKit
 ///   servers' throwaway accounts; a real password does not belong in a shell history. The same
 ///   server and account at another address (`localhost` and `127.0.0.1`)
 ///   adds that address to the remote.
+/// - `POTLUCK_SCREEN_STATE=/path/file`: write there, twice a second, whether
+///   the system may put the screen to sleep (its own idle-timer switch), for
+///   `scripts/touch`'s steps `awake` and `asleep`. iPhone and iPad.
 /// - `POTLUCK_SCREEN=servers`: open the servers screen. `=about` opens About &
 ///   Licences (on the Mac, the sheet the app menu opens). `=feedback` opens
 ///   Send Feedback, when the two variables below are set. `=addresses`
@@ -176,7 +179,8 @@ import UIKit
 ///   download's connection as a network blip would
 ///   (`DownloadManager.simulateDroppedConnection`); `=20,45` does it at each
 ///   of these times. Not on the Apple TV.
-/// - `POTLUCK_WINDOW=third|half|twothirds|<points>`: the iPad app laid out
+/// - `POTLUCK_WINDOW=third|half|twothirds|<points>` (or `full,15:third` to
+///   change it 15 seconds after launch): the iPad app laid out
 ///   at a Split View width beside a stand-in for the other app
 ///   (`App/Debug/DebugMenu.swift`).
 /// - `POTLUCK_DEBUG_BUTTON=hidden`: no debug button on the iPad and iPhone,
@@ -233,6 +237,18 @@ extension AppModel {
 
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
+
+        #if os(iOS)
+        if let path = environment["POTLUCK_SCREEN_STATE"] {
+            Task {
+                while true {
+                    let state = UIApplication.shared.isIdleTimerDisabled ? "kept awake" : "may sleep"
+                    try? state.write(toFile: path, atomically: true, encoding: .utf8)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        }
+        #endif
 
         if let list = environment["POTLUCK_REMOTES"] {
             let known = await store.remotes
