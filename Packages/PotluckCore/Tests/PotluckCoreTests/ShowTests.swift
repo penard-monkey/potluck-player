@@ -411,7 +411,8 @@ extension Fixtures {
           {"Id":"e2","Name":"Two","SeriesId":"s1","SeriesName":"Potluck Test Show","ParentIndexNumber":1,"IndexNumber":2,
            "RunTimeTicks":12000000000,"LocationType":"FileSystem","DateCreated":"2026-07-01T00:00:00Z",
            "MediaSources":[{"Id":"e2","Container":"mkv","Size":1000,"MediaStreams":[
-             {"Type":"Audio"},{"Type":"Video","Width":3840,"Height":2160,"VideoRange":"HDR","VideoRangeType":"HDR10"}]}]},
+             {"Type":"Audio"},{"Type":"Video","Width":3840,"Height":2160,"VideoRange":"HDR","VideoRangeType":"HDR10",
+              "IsAnamorphic":true,"AspectRatio":"2.40:1"}]}]},
           {"Id":"e3","Name":"Three","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":3,"DateCreated":"2026-05-01T00:00:00Z"},
           {"Id":"e1","Name":"One and a half","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":1,"IndexNumberEnd":2,
            "ProviderIds":{"Tvdb":"9001"},"UserData":{"Played":true,"PlaybackPositionTicks":0,"LastPlayedDate":"2026-12-07T15:04:05.1234567Z"}},
@@ -439,7 +440,8 @@ extension Fixtures {
         #expect(show.episodes[2].runtime == 1200)
         #expect(show.episodes[2].sources == [MovieCopy.Source(
             id: "e2", container: "mkv", sizeInBytes: 1000,
-            video: VideoInfo(width: 3840, height: 2160, range: "HDR", rangeType: "HDR10")
+            // Shown at 2.40:1, its pixels not being square.
+            video: VideoInfo(width: 3840, height: 2160, range: "HDR", rangeType: "HDR10", anamorphicAspect: 2.4)
         )])
 
         // Metadata: names trimmed, blanks and repeats left out.

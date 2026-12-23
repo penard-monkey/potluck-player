@@ -112,10 +112,17 @@ public struct VideoInfo: Codable, Sendable, Hashable {
     /// The kind of picture: `SDR`, `HDR10`, `HDR10Plus`, `HLG`, `DOVI` and
     /// the Dolby Vision variants (`DOVIWithHDR10` and others).
     public var rangeType: String?
+    /// The shape the picture is shown in, width over height, when that is
+    /// not the shape of its size: the file's pixels are not square
+    /// (anamorphic). Nil for square pixels, or when the server gave none.
+    public var anamorphicAspect: Double?
 
-    public init(width: Int? = nil, height: Int? = nil, range: String? = nil, rangeType: String? = nil) {
+    public init(
+        width: Int? = nil, height: Int? = nil, range: String? = nil, rangeType: String? = nil, anamorphicAspect: Double? = nil
+    ) {
         self.width = width
         self.height = height
+        self.anamorphicAspect = anamorphicAspect
         self.range = range
         self.rangeType = rangeType
     }

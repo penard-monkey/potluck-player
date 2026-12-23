@@ -70,6 +70,9 @@ SOURCES = {
 #               and forced subtitles, and six named chapters
 #   dovi-5      1600p Dolby Vision profile 5 (IPT, no HDR10 base), one minute
 #   dovi-8.1    1600p Dolby Vision profile 8.1 (HDR10 base), one minute
+#   shape       a one-minute test pattern of the "shape" given: its size, its
+#               pixels' shape (sample aspect ratio), and whether only the
+#               container says so
 # "beside" puts subtitle files next to the film (BESIDE_SUBTITLES), named for
 # the server, so a picture tells which server's file is showing.
 LIBRARY = {
@@ -102,6 +105,16 @@ LIBRARY = {
          "make": "dovi-5", "source": "tos-720p"},
         {"folder": "Potluck Awkward - Dolby Vision 8.1", "file": "Potluck Awkward - Dolby Vision 8.1.mkv",
          "make": "dovi-8.1", "source": "tos-720p"},
+        {"folder": "Potluck Shape - Wide", "file": "Potluck Shape - Wide.mkv",
+         "make": "shape", "shape": ("1920x804", "1", False)},
+        {"folder": "Potluck Shape - Anamorphic Wide", "file": "Potluck Shape - Anamorphic Wide.mkv",
+         "make": "shape", "shape": ("1920x1080", "121/90", False)},
+        {"folder": "Potluck Shape - Container Wide", "file": "Potluck Shape - Container Wide.mkv",
+         "make": "shape", "shape": ("1920x1080", "121/90", True)},
+        {"folder": "Potluck Shape - Anamorphic DVD", "file": "Potluck Shape - Anamorphic DVD.mkv",
+         "make": "shape", "shape": ("720x480", "32/27", False)},
+        {"folder": "Potluck Shape - Four by Three", "file": "Potluck Shape - Four by Three.mkv",
+         "make": "shape", "shape": ("1440x1080", "1", False)},
     ],
     "b": [
         {"folder": "Big Buck Bunny (2008) [tmdbid-10378]", "file": "Big Buck Bunny (2008) - 360p.m4v",
@@ -599,6 +612,25 @@ def make_film(server, film):
         run(*ffmpeg, "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=60",
             "-f", "lavfi", "-i", "sine=frequency=440:duration=60",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mp4", str(partial))
+    elif film["make"] == "shape":
+        size, pixel, only_container = film["shape"]
+        say(f"making {film['file']} (test pattern, {size}, pixels {pixel})")
+        # Bright to its edges, so a picture of the screen can be measured,
+        # and heavy enough (8 Mbps) that most levels convert it.
+        encoded = folder / ".partial-encoded.mkv"
+        run(*ffmpeg, "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=24:duration=60",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=60",
+            "-vf", f"setsar={'1' if only_container else pixel}",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-b:v", "8M", "-minrate", "8M", "-maxrate", "8M", "-bufsize", "8M",
+            "-x264-params", "nal-hrd=cbr", "-c:a", "aac", "-f", "matroska", str(encoded))
+        if only_container:
+            width, height = map(int, size.split("x"))
+            over, under = map(int, pixel.split("/"))
+            run(*ffmpeg, "-i", str(encoded), "-map", "0", "-c", "copy",
+                "-aspect", f"{width * over}:{height * under}", "-f", "matroska", str(partial))
+            encoded.unlink()
+        else:
+            encoded.rename(partial)
     elif film["make"] == "hevc-hdr10":
         say(f"making {film['file']} (2160p HEVC in HDR10; this one takes a few minutes)")
         encoded = folder / ".partial-encoded.mkv"

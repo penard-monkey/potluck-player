@@ -1174,6 +1174,22 @@ which keeps its styling).
   ffprobe and with local copies of the segments, so it is mpv's, not the
   server's; MPEG-TS segments land late too. VLC lands on the keyframe
   before the target (up to six seconds early, nothing skipped).
+- **A conversion keeps the film's shape** at every level. A file whose
+  pixels are not square (anamorphic: 1920 × 1080 shown at 2.39:1, most
+  DVDs) is converted with the same pixels, and Jellyfin cannot be asked for
+  square ones: it takes `Width` and `Height` as limits. x264 writes the
+  pixels' shape into the H.264; a server on a Mac (VideoToolbox) only into
+  the MP4's header, which FFmpeg's HLS demuxer drops, so mpv showed such a
+  film squashed to 16:9. The catalog keeps the shape the server gives
+  (`VideoInfo.anamorphicAspect`, from `IsAnamorphic` and `AspectRatio`,
+  which Jellyfin rounds to the common shapes: 2% off at most for the usual
+  ones), and a converted stream is played with it
+  (`Player.play(_:from:subtitles:shape:)`, mpv's `video-aspect-override`,
+  which `MPVCore.fit` goes back to). VLC and AVPlayer read the header by
+  themselves, but MPEG-TS has none: AirPlay asks for MP4 segments for
+  these files. Downloads are one MP4 and keep it. The "Potluck Shape" films
+  (dev/README.md) and `PictureShapeTests` in PlayerKit check it; the dev
+  servers use x264, so the story 34 alone would not have shown it.
 - **The setting is per kind of network**, in the servers screen beside the
   languages (`PlaybackSettings.quality(for:)`, from `RemoteAddress.network`
   of the address in use): at home Original, away (Tailscale or the
@@ -1527,8 +1543,8 @@ In the app:
 
 The catalog keeps, for films and shows (series level), original title,
 genres, people, studios, tags, age rating, community and critic scores,
-date added and release date (`CatalogMetadata`), and for every file its picture size and
-HDR (`VideoInfo`). Episodes keep their date added and picture only.
+date added and release date (`CatalogMetadata`), and for every file its picture size, HDR
+and, when its pixels are not square, its shape (`VideoInfo`). Episodes keep their date added and picture only.
 Collections are the servers' BoxSets (`CollectionCopy`), with films'
 `TmdbCollection` IDs. All of it is read from stock Jellyfin in the same
 requests as before, plus one for BoxSets (with their overviews) and one per BoxSet for its members.

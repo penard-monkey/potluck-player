@@ -48,6 +48,13 @@ import Testing
         #expect(query["AllowVideoStreamCopy"] == "true")
     }
 
+    /// MPEG-TS does not carry the shape of a file's pixels.
+    @Test func aFileWithPixelsThatAreNotSquareComesInMP4() throws {
+        let query = try query(#require(connection().airPlayStreamURL(itemID: "i", mediaSourceID: nil, isAnamorphic: true)))
+        #expect(query["SegmentContainer"] == "mp4")
+        #expect(query["VideoCodec"] == "h264")
+    }
+
     @Test func eachPlaybackIsItsOwnSessionOnTheServer() throws {
         let connection = try connection()
         let first = try query(#require(connection.airPlayStreamURL(itemID: "i", mediaSourceID: nil)))["PlaySessionId"]

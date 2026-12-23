@@ -22,6 +22,17 @@ struct ServerSource: Decodable {
         let Height: Int?
         let VideoRange: String?
         let VideoRangeType: String?
+        let IsAnamorphic: Bool?
+        let AspectRatio: String?
+
+        /// The shape shown, when the pixels are not square. The server
+        /// gives it as "2.40:1" or "16:9", rounded to the common shapes.
+        var anamorphicAspect: Double? {
+            guard IsAnamorphic == true, let sides = AspectRatio?.split(separator: ":"), sides.count == 2,
+                  let width = Double(sides[0]), let height = Double(sides[1]), width > 0, height > 0
+            else { return nil }
+            return width / height
+        }
     }
 
     let Id: String?
@@ -38,7 +49,10 @@ struct ServerSource: Decodable {
     var video: VideoInfo? {
         guard let stream = MediaStreams?.first(where: { $0.Type?.caseInsensitiveCompare("Video") == .orderedSame })
         else { return nil }
-        return VideoInfo(width: stream.Width, height: stream.Height, range: stream.VideoRange, rangeType: stream.VideoRangeType)
+        return VideoInfo(
+            width: stream.Width, height: stream.Height, range: stream.VideoRange, rangeType: stream.VideoRangeType,
+            anamorphicAspect: stream.anamorphicAspect
+        )
     }
 }
 

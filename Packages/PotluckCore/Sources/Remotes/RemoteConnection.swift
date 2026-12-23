@@ -402,14 +402,21 @@ public final class RemoteConnection: Sendable {
     /// limits is copied rather than encoded again. The receiver fetches it
     /// from the server itself, so the address must be one the receiver can
     /// reach. It carries the token, so it must not be logged or shown.
-    public func airPlayStreamURL(itemID: String, mediaSourceID: String?, playSessionID: String = UUID().uuidString) -> URL? {
+    ///
+    /// A file whose pixels are not square (`isAnamorphic`) comes in MP4
+    /// segments instead. A server on a Mac (VideoToolbox) writes the
+    /// pixels' shape in the container only, as some files do, and MPEG-TS
+    /// has no place for it: the picture would be squashed.
+    public func airPlayStreamURL(
+        itemID: String, mediaSourceID: String?, isAnamorphic: Bool = false, playSessionID: String = UUID().uuidString
+    ) -> URL? {
         let query: [(String, String?)] = [
             ("MediaSourceId", mediaSourceID ?? itemID),
             ("DeviceId", remote.deviceID),
             ("PlaySessionId", playSessionID),
             ("VideoCodec", AirPlayStream.videoCodec),
             ("AudioCodec", AirPlayStream.audioCodec),
-            ("SegmentContainer", "ts"),
+            ("SegmentContainer", isAnamorphic ? "mp4" : "ts"),
             ("MaxStreamingBitrate", String(AirPlayStream.maxBitrate)),
             ("VideoBitrate", String(AirPlayStream.maxBitrate - AirPlayStream.audioBitrate)),
             ("AudioBitrate", String(AirPlayStream.audioBitrate)),
