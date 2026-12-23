@@ -56,6 +56,12 @@ final class MPVMetalLayer: CAMetalLayer {
 /// The view mpv's picture appears in.
 final class MPVSurfaceView: NSView {
     let metalLayer = MPVMetalLayer()
+    /// Called when the picture has a new size to be drawn for.
+    var onResize: (() -> Void)?
+    /// The last size given to the layer. Not the layer's own word for it:
+    /// MoltenVK sets that too, from mpv's thread, and may see a new size
+    /// before the view does.
+    private(set) var fittedSize = CGSize.zero
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
@@ -82,7 +88,12 @@ final class MPVSurfaceView: NSView {
     private func fitDrawable() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        // Whole pixels, as mpv counts them.
+        let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        metalLayer.drawableSize = size
+        guard size != fittedSize else { return }
+        fittedSize = size
+        onResize?()
     }
 }
 #else
@@ -91,6 +102,12 @@ final class MPVSurfaceView: UIView {
     override class var layerClass: AnyClass { MPVMetalLayer.self }
 
     var metalLayer: MPVMetalLayer { layer as! MPVMetalLayer }
+    /// Called when the picture has a new size to be drawn for.
+    var onResize: (() -> Void)?
+    /// The last size given to the layer. Not the layer's own word for it:
+    /// MoltenVK sets that too, from mpv's thread, and may see a new size
+    /// before the view does.
+    private(set) var fittedSize = CGSize.zero
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
@@ -115,7 +132,12 @@ final class MPVSurfaceView: UIView {
     private func fitDrawable() {
         let scale = window?.screen.nativeScale ?? traitCollection.displayScale
         contentScaleFactor = scale
-        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        // Whole pixels, as mpv counts them.
+        let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        metalLayer.drawableSize = size
+        guard size != fittedSize else { return }
+        fittedSize = size
+        onResize?()
     }
 }
 #endif

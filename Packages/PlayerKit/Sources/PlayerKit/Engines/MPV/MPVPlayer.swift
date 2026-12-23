@@ -52,6 +52,7 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // touched on it.
     private nonisolated(unsafe) var clockObserver: (any NSObjectProtocol)?
     private var clockCheck: Task<Void, Never>?
+    private var resizeTask: Task<Void, Never>?
 
     /// How far before a seek's target mpv asks a converted stream (the
     /// server's HLS) to go, so that it lands at or before the target.
@@ -96,11 +97,13 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         watchForBackground()
         #endif
         watchTheClock()
+        surfaceView.onResize = { [weak self] in self?.surfaceResized() }
     }
 
     deinit {
         continuation.finish()
         clockCheck?.cancel()
+        resizeTask?.cancel()
         if let clockObserver { NotificationCenter.default.removeObserver(clockObserver) }
     }
 
@@ -142,6 +145,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             setSeekOffset(for: start)
         }
         resumesAfterStart = pendingStart != nil
+        // The shape of the last stream's picture is not this one's
+        // (`MPVCore.fit`).
+        core.set("video-aspect-override", "-1")
         core.set("pause", pendingStart == nil ? "no" : "yes")
         core.command(["loadfile", url.absoluteString, "replace", "-1", options])
     }
@@ -253,6 +259,26 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         return result
     }
 
+    // MARK: The view's size
+
+    /// The iPad was turned or the window resized. A window dragged by its
+    /// edge changes size with every frame: mpv is told at most ten times a
+    /// second, and always of the last size.
+    private func surfaceResized() {
+        guard resizeTask == nil else { return }
+        resizeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            resizeTask = nil
+            core?.fit(to: surfaceView.fittedSize)
+        }
+    }
+
+    /// The size mpv draws for, in pixels, and how many of them the view has
+    /// to a point. For tests: waits for mpv.
+    var drawnSize: CGSize? { core?.drawnSize }
+    var metalLayerScale: CGFloat { surfaceView.metalLayer.contentsScale }
+
     // MARK: mpv events
 
     private func handle(_ signal: MPVSignal) {
@@ -292,6 +318,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             if let time { position = .milliseconds(Int(max(0, time) * 1000)) }
             isWaitingForFrame = false
             surfaceView.isHidden = false
+            // Turned while the stream was opening.
+            surfaceResized()
             report()
 
         case let .time(seconds):

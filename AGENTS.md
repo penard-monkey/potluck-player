@@ -535,6 +535,16 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
   -configuration Debug … CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS=
   OTHER_CODE_SIGN_FLAGS=--options=runtime` (`codesign -dv` says
   `flags=0x10002(adhoc,runtime)`).
+- **mpv does not follow its layer's size by itself.** With this build
+  (moltenvk) it reads the size only when the video is set up again, so
+  after a turn or a resized window it went on drawing for the old one:
+  small, off centre, or off the screen. `MPVSurfaceView` says when its size
+  changes and `MPVCore.fit(to:)` has mpv set the video up again (a change
+  of `video-aspect-override` too small to see), until `osd-width` and
+  `osd-height` match. MoltenVK may give the layer its new size first, so
+  the view compares with the size it last gave, never the layer's.
+  `SurfaceSizeTests` and the stories 09, 26, 27 and 30 check it. VLC is
+  not covered by them.
 - **The linker setting `mpvFirst` in `Packages/PlayerKit/Package.swift`
   stays while both engines are built in.** VLCKit's library exports its own
   old FFmpeg; when both engines were one module, mpv was linked against it

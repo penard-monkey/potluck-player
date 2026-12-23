@@ -1,20 +1,18 @@
-# The iPad is turned while a film plays, and back.
-POTLUCK_OPEN=Tears
+# The iPad is turned while a film plays, either way and back: the picture
+# always fills the screen's middle.
+POTLUCK_OPEN=Big Buck
 POTLUCK_AUTOPLAY=1
 POTLUCK_START=70
-wait=9
-player=playing
+wait=6
+hidden
+picture=16:9
 shot=upright
 rotate=landscape
-player=playing
+picture=16:9
 shot=on-its-side
-moving
-wait=4
-shot=on-its-side-later
-player=press
-shot=on-its-side-paused
-player=press
 rotate=portrait
-player=playing
+picture=16:9
 shot=upright-again
+rotate=landscape-right
+picture=16:9
 moving
