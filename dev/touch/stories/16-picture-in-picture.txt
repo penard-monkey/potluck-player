@@ -14,8 +14,10 @@ shot=window-after-unplugging
 activate
 wait=4
 player=paused
+asleep
 still
 shot=back-in-the-app
 player=press
 player=playing
 moving
+awake

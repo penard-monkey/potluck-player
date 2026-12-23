@@ -8,9 +8,11 @@ POTLUCK_SYSTEM_PAUSE=15:halt
 wait=22
 expect=Playing on Living Room TV
 player=paused
+asleep
 still
 shot=paused-on-tv
 player=press
 wait=2
 moving
+awake
 shot=playing-on-tv

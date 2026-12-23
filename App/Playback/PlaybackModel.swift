@@ -105,6 +105,7 @@ final class PlaybackModel: Identifiable {
     private(set) var phase: Phase = .loading {
         didSet {
             if phase != oldValue {
+                keepScreenOn()
                 nowPlayingChanged()
                 pictureInPictureStateChanged()
                 settledInBackground()
@@ -135,7 +136,9 @@ final class PlaybackModel: Identifiable {
     /// How long until the sleep timer pauses, while it runs on time.
     private(set) var sleepTimeLeft: Duration?
     /// Set once an episode has ended and another one follows it.
-    private(set) var ending: Ending?
+    private(set) var ending: Ending? {
+        didSet { keepScreenOn() }
+    }
     private(set) var output: Output = .here {
         didSet { if output != oldValue { pictureInPictureStateChanged() } }
     }
@@ -182,7 +185,7 @@ final class PlaybackModel: Identifiable {
             guard isAudioOnly != oldValue else { return }
             audioOnlyChanged()
             // Nothing to watch: the screen may sleep, or the device lock.
-            screen.set(!isAudioOnly && phase != .paused)
+            keepScreenOn()
         }
     }
     /// What the server's conversion does to this copy's picture, when it
@@ -250,6 +253,8 @@ final class PlaybackModel: Identifiable {
         .appending(path: "Subtitles-\(UUID().uuidString)", directoryHint: .isDirectory)
     @ObservationIgnored private var isPlayingLocal = false
     @ObservationIgnored private let screen = ScreenAwake()
+    /// Between `begin()` and `finish()`.
+    @ObservationIgnored private var isRunning = false
     /// The entry before this one played the sound alone (`Carryover`).
     @ObservationIgnored private let followsAudioOnly: Bool
     @ObservationIgnored private let staysHere: Bool
@@ -306,7 +311,8 @@ final class PlaybackModel: Identifiable {
 
     func begin() {
         guard tasks.isEmpty else { return }
-        screen.set(!isAudioOnly)
+        isRunning = true
+        keepScreenOn()
         #if !os(tvOS)
         NowPlaying.shared.take(for: self)
         #endif
@@ -372,7 +378,8 @@ final class PlaybackModel: Identifiable {
         noticeTask?.cancel()
         countdownTask?.cancel()
         sleepTask?.cancel()
-        screen.set(false)
+        isRunning = false
+        keepScreenOn()
         #if !os(tvOS)
         if !goingOn { NowPlaying.shared.release(from: self) }
         #endif
@@ -512,8 +519,20 @@ final class PlaybackModel: Identifiable {
         player.resume()
         phase = .playing
         lastMovement = .now
-        screen.set(!isAudioOnly)
         report(isPaused: false)
+    }
+
+    /// The screen stays on while there is a film to watch, or one is about
+    /// to come (loading, a server on its way back, the countdown to the
+    /// next entry). Paused, by whoever paused it, it may sleep; so it may
+    /// with the sound alone, and once nothing more plays.
+    private func keepScreenOn() {
+        let isWatched = switch phase {
+        case .loading, .playing, .waiting: true
+        case .ended: if case .next = ending { true } else { false }
+        case .paused, .failed: false
+        }
+        screen.set(isRunning && !isAudioOnly && isWatched)
     }
 
     /// The system took the sound from what plays, or gave it back.

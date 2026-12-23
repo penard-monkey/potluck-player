@@ -10,6 +10,7 @@ player=press
 scrub=thumb>0.9
 player=press
 wait=14
-gone=Time
+front=Mark as Unwatched
+asleep
 expect=Mark as Unwatched
 shot=after-the-end

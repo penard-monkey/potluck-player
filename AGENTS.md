@@ -840,6 +840,11 @@ Siri, an alarm, another app taking the sound.
   on when it ends only if the system says so, the person has pressed
   nothing meanwhile, and it is not a picture in the background. An AirPlay
   device let go of is not a lost output: playback is handed back.
+- **The screen** stays on while something plays, loads, waits for a server
+  or counts down to the next entry (`PlaybackModel.keepScreenOn`, which
+  follows `phase`, `ending` and `isAudioOnly`), and may sleep once paused,
+  by whoever paused it, ended, failed or closed. Do not set it anywhere
+  else by hand. Stories 15, 16, 19 and 24 check it.
 - **VLC (debug builds) is not covered by the first**: it takes a pause
   nobody asked for as the end of the stream.
 - **Trying it**: `POTLUCK_SYSTEM_PAUSE=15:unplug,25:interrupt,30:interruptionEnds`
