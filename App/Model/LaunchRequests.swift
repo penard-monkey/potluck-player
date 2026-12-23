@@ -16,6 +16,7 @@ import Remotes
 import Search
 import WatchHistory
 #if os(iOS)
+import AVFAudio
 import UIKit
 #endif
 
@@ -33,6 +34,9 @@ import UIKit
 ///   servers' throwaway accounts; a real password does not belong in a shell history. The same
 ///   server and account at another address (`localhost` and `127.0.0.1`)
 ///   adds that address to the remote.
+/// - `POTLUCK_SCREEN_STATE=/path/file`: write there, twice a second, whether
+///   the system may put the screen to sleep (its own idle-timer switch), for
+///   `scripts/touch`'s steps `awake` and `asleep`. iPhone and iPad.
 /// - `POTLUCK_SCREEN=servers`: open the servers screen. `=about` opens About &
 ///   Licences (on the Mac, the sheet the app menu opens). `=feedback` opens
 ///   Send Feedback, when the two variables below are set. `=addresses`
@@ -139,6 +143,13 @@ import UIKit
 /// - `POTLUCK_PRESS=10:next,25:previous,27:previous`: that many seconds
 ///   after playback starts, press Next or Previous in whatever plays then,
 ///   as the player's buttons would.
+/// - `POTLUCK_SYSTEM_PAUSE=15:unplug,25:interrupt,30:interruptionEnds`: that
+///   many seconds after playback starts, stop the sound as the system does,
+///   without the app's own pause (`SystemPauseRehearsal`): `unplug` as when
+///   headphones are unplugged, `interrupt` as when a call or Siri takes
+///   the sound (`interruptionEnds` and `interruptionEndsForGood` give it
+///   back, with and without leave to play on), and `halt` with no word from
+///   the system at all. Not on the Apple TV.
 /// - `POTLUCK_PLAYLIST_MENU=1`: on a film's page, the Add to Playlist
 ///   menu's items in a popover, for pictures, since a menu cannot be
 ///   opened from code.
@@ -168,7 +179,8 @@ import UIKit
 ///   download's connection as a network blip would
 ///   (`DownloadManager.simulateDroppedConnection`); `=20,45` does it at each
 ///   of these times. Not on the Apple TV.
-/// - `POTLUCK_WINDOW=third|half|twothirds|<points>`: the iPad app laid out
+/// - `POTLUCK_WINDOW=third|half|twothirds|<points>` (or `full,15:third` to
+///   change it 15 seconds after launch): the iPad app laid out
 ///   at a Split View width beside a stand-in for the other app
 ///   (`App/Debug/DebugMenu.swift`).
 /// - `POTLUCK_DEBUG_BUTTON=hidden`: no debug button on the iPad and iPhone,
@@ -225,6 +237,18 @@ extension AppModel {
 
     func runLaunchRequests() async {
         let environment = ProcessInfo.processInfo.environment
+
+        #if os(iOS)
+        if let path = environment["POTLUCK_SCREEN_STATE"] {
+            Task {
+                while true {
+                    let state = UIApplication.shared.isIdleTimerDisabled ? "kept awake" : "may sleep"
+                    try? state.write(toFile: path, atomically: true, encoding: .utf8)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        }
+        #endif
 
         if let list = environment["POTLUCK_REMOTES"] {
             let known = await store.remotes
@@ -406,6 +430,7 @@ extension AppModel {
                         await history.record(position: start, duration: entry.movie.runtime, for: entry.movie.id)
                         try? await Task.sleep(for: .milliseconds(200))
                     }
+                    SystemPauseRehearsal.shared.prepare()
                     pretendAirPlayIfAsked(environment, atStart: true)
                     play(entry)
                     pretendAirPlayIfAsked(environment, atStart: false)
@@ -750,12 +775,61 @@ extension AppModel {
                 Log.playback("POTLUCK_PRESS: cannot read it (want seconds:next or seconds:previous, joined by ,)")
             }
         }
+        rehearseSystemPauses(environment)
         let seek = (environment["POTLUCK_SEEK"] ?? "").split(separator: ":").compactMap { Double($0) }
         guard seek.count == 2 else { return }
         try? await Task.sleep(for: .seconds(seek[0]))
         Log.playback("POTLUCK_SEEK: seeking to \(Duration.seconds(seek[1]).formattedAsTime)")
         playback?.seek(to: .seconds(seek[1]))
     }
+
+    /// `POTLUCK_SYSTEM_PAUSE`.
+    private func rehearseSystemPauses(_ environment: [String: String]) {
+        #if os(iOS)
+        for request in (environment["POTLUCK_SYSTEM_PAUSE"] ?? "").split(separator: ",") {
+            let parts = request.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2, let seconds = Double(parts[0]) else {
+                Log.playback("POTLUCK_SYSTEM_PAUSE: cannot read it (want seconds:unplug, joined by ,)")
+                continue
+            }
+            let kind = String(parts[1])
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                Self.rehearseSystemPause(kind)
+            }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private static func rehearseSystemPause(_ kind: String) {
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        func interruption(_ type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions = []) {
+            center.post(name: AVAudioSession.interruptionNotification, object: session, userInfo: [
+                AVAudioSessionInterruptionTypeKey: type.rawValue, AVAudioSessionInterruptionOptionKey: options.rawValue,
+            ])
+        }
+        var stopped = 0
+        switch kind {
+        case "unplug":
+            stopped = SystemPauseRehearsal.shared.stopTheSound()
+            center.post(name: AVAudioSession.routeChangeNotification, object: session, userInfo: [
+                AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+            ])
+        case "interrupt":
+            stopped = SystemPauseRehearsal.shared.stopTheSound()
+            interruption(.began)
+        case "interruptionEnds": interruption(.ended, options: .shouldResume)
+        case "interruptionEndsForGood": interruption(.ended)
+        case "halt": stopped = SystemPauseRehearsal.shared.stopTheSound()
+        default:
+            Log.playback("POTLUCK_SYSTEM_PAUSE: no such kind")
+            return
+        }
+        Log.playback("POTLUCK_SYSTEM_PAUSE: \(kind), \(stopped) stopped")
+    }
+    #endif
 
     private func applyPlayerRequests(_ environment: [String: String]) async {
         guard let playback else { return }
@@ -828,6 +902,7 @@ extension AppModel {
                         let length = episode.nearestCopy?.runtime ?? episode.episode.runtime
                         start = max(0, (length ?? 0) + asked)
                     }
+                    SystemPauseRehearsal.shared.prepare()
                     pretendAirPlayIfAsked(environment, atStart: true)
                     play(episode, of: show, startAt: start)
                     pretendAirPlayIfAsked(environment, atStart: false)

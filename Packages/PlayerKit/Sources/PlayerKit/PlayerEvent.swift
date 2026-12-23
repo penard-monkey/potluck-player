@@ -14,6 +14,15 @@ public enum PlayerEvent: Sendable, Equatable {
     /// second while playing.
     case position(Duration)
 
+    /// Something other than the app stopped the playback where it is: the
+    /// system, when headphones are unplugged or a call takes the sound. The
+    /// player counts as paused from here on, and `resume()` plays on.
+    case paused
+
+    /// Something other than the app made it play again, such as an AirPlay
+    /// device's own remote.
+    case resumed
+
     /// The stream played to its end.
     case ended
 

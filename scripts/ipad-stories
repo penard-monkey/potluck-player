@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+"""Plays user stories through the app's real screens in iPad simulators.
+
+    scripts/ipad-stories <simulator IDs, joined by ,> <folder for pictures> [story ...]
+
+Each file in dev/touch/stories is one story: what a person does, the app's
+launch requests (NAME=value), then the steps of scripts/touch, one a line.
+A story passes when every step does; its pictures go in <folder>/<story>/.
+With no story named, all of them. Several simulators share the stories out.
+
+Besides launch requests a story may say:
+    fresh            start as on a new iPad: the app, its data and the
+                     simulator's keychain are removed first. Only use
+                     simulators you booted yourself.
+    offline=a@20     20 seconds after the story starts, take dev server a
+                     offline, until the story ends. Other sessions notice.
+    lines starting with #  what the story is
+
+It needs the dev servers up. It builds the app first (--built: does not);
+run it through the gate slot on a shared machine.
+"""
+
+import os
+import pathlib
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+STORIES = ROOT / "dev/touch/stories"
+PRODUCTS = ROOT / ".build/xcode/Build/Products"
+SERVERS = "127.0.0.1:8196:viewer:potluck-dev;127.0.0.1:8296:viewer:potluck-dev"
+BUNDLE = "com.penard.potluckplayer"
+# A story that takes a server offline is told apart by every other one.
+servers_in_use = threading.Condition()
+playing = 0
+alone = False
+
+
+# XCUITest now and then loses track of the app's animations when the iPad is
+# turned, and from then on waits a minute before every step, with the app
+# working all the while (seen as often with the app of 0.9.0). Such a run says
+# nothing about the app, so the story is played again, and the line says so.
+STALLED = "App animations complete notification not received"
+TRIES = 6
+
+
+class Stalled(Exception):
+    pass
+
+
+def build(simulator):
+    if not (ROOT / "PotluckPlayer.xcodeproj").exists():
+        subprocess.run(["xcodegen", "generate"], cwd=ROOT, check=True)
+    subprocess.run([
+        "xcodebuild", "build-for-testing", "-project", "PotluckPlayer.xcodeproj", "-scheme", "PotluckPlayerTouch",
+        "-destination", f"id={simulator}", "-derivedDataPath", ".build/xcode", "-quiet",
+    ], cwd=ROOT, check=True)
+
+
+def read(path):
+    requests, steps, offline, fresh = {}, [], None, False
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line == "fresh":
+            fresh = True
+        elif line.startswith("offline="):
+            server, after = line.removeprefix("offline=").split("@")
+            offline = (server, float(after))
+        elif re.match(r"[A-Z_]+=", line):
+            name, value = line.split("=", 1)
+            requests[name] = value
+        else:
+            steps.append(line)
+    return requests, steps, offline, fresh
+
+
+def play(story, simulator, pictures, may_stall):
+    requests, steps, offline, fresh = read(story)
+    folder = pictures / story.stem
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    data = pathlib.Path(f"/tmp/potluck-stories/{simulator}/{story.stem}")
+    shutil.rmtree(data, ignore_errors=True)
+    if fresh:
+        subprocess.run(["xcrun", "simctl", "uninstall", simulator, BUNDLE], capture_output=True)
+        subprocess.run(["xcrun", "simctl", "keychain", simulator, "reset"], capture_output=True)
+    else:
+        requests.setdefault("POTLUCK_REMOTES", SERVERS)
+    requests.setdefault("POTLUCK_DATA_DIR", str(data))
+    requests.setdefault("POTLUCK_DEBUG_BUTTON", "hidden")
+    data.mkdir(parents=True, exist_ok=True)
+    requests.setdefault("POTLUCK_SCREEN_STATE", str(data / "screen-state"))
+    environment = dict(os.environ)
+    for name, value in requests.items():
+        environment[f"TEST_RUNNER_{name}"] = value
+    environment["TEST_RUNNER_POTLUCK_TOUCH_STEPS"] = ",".join(steps)
+    environment["TEST_RUNNER_POTLUCK_TOUCH_SHOTS"] = str(folder)
+    runs = sorted(PRODUCTS.glob("PotluckPlayerTouch_*.xctestrun"), key=lambda run: run.stat().st_mtime)
+    timer = None
+    if offline:
+        timer = threading.Timer(offline[1], lambda: subprocess.run(
+            [ROOT / "dev/servers", "offline", offline[0]], capture_output=True))
+        timer.start()
+    try:
+        log = folder / "output.log"
+        with log.open("w") as output:
+            run = subprocess.Popen([
+                "xcodebuild", "test-without-building", "-xctestrun", runs[-1], "-destination", f"id={simulator}",
+            ], env=environment, stdout=output, stderr=subprocess.STDOUT)
+        began = time.monotonic()
+        while run.poll() is None:
+            time.sleep(1)
+            stalled = STALLED in log.read_text(errors="replace")
+            if (stalled and not may_stall) or time.monotonic() - began > (900 if may_stall else 300):
+                run.send_signal(signal.SIGINT)
+                try:
+                    run.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    run.kill()
+                    run.wait()
+                if stalled and not may_stall:
+                    raise Stalled
+                raise TimeoutError("the story took too long")
+    finally:
+        if offline:
+            timer.cancel()
+            timer.join()
+            subprocess.run([ROOT / "dev/servers", "online", offline[0]], capture_output=True)
+            # Jellyfin takes a few seconds to answer again, and the next story
+            # (or another session) needs it.
+            for _ in range(30):
+                status = subprocess.run([ROOT / "dev/servers", "status"], capture_output=True, text=True).stdout
+                if any(l.startswith(offline[0] + " ") and " online " in l for l in status.splitlines()):
+                    break
+                time.sleep(1)
+    problems = re.findall(r"error: .*? : (.*)", log.read_text(errors="replace"))
+    return run.returncode == 0, problems
+
+
+def work(simulator, stories, pictures, results):
+    global playing, alone
+    while True:
+        try:
+            story = stories.get_nowait()
+        except queue.Empty:
+            return
+        needs_alone = read(story)[2] is not None
+        with servers_in_use:
+            servers_in_use.wait_for(lambda: not alone and not (needs_alone and playing))
+            playing += 1
+            alone = needs_alone
+        began = time.monotonic()
+        try:
+            for turn in range(1, TRIES + 1):
+                try:
+                    passed, problems = play(story, simulator, pictures, may_stall=turn == TRIES)
+                    break
+                except Stalled:
+                    pass
+            if turn > 1:
+                problems = [*problems, f"(played {turn} times: XCUITest stalled)"]
+        except Exception as error:  # a story that hangs is a failed story
+            passed, problems = False, [str(error)[:200]]
+        finally:
+            with servers_in_use:
+                playing -= 1
+                if needs_alone:
+                    alone = False
+                servers_in_use.notify_all()
+        results[story.stem] = passed
+        print(f"{'pass' if passed else 'FAIL'}  {story.stem}  {time.monotonic() - began:.0f} s", *problems, sep="  ", flush=True)
+
+
+def main():
+    arguments = [argument for argument in sys.argv[1:] if argument != "--built"]
+    if len(arguments) < 2:
+        sys.exit(__doc__)
+    simulators = arguments[0].split(",")
+    pictures = pathlib.Path(arguments[1]).resolve()
+    wanted = arguments[2:]
+    chosen = [story for story in sorted(STORIES.glob("*.txt")) if not wanted or any(name in story.stem for name in wanted)]
+    if "--built" not in sys.argv:
+        build(simulators[0])
+    stories, results = queue.Queue(), {}
+    # Those that need the servers to themselves come last.
+    for story in sorted(chosen, key=lambda story: read(story)[2] is not None):
+        stories.put(story)
+    workers = [threading.Thread(target=work, args=(simulator, stories, pictures, results)) for simulator in simulators]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    sys.exit(0 if results and all(results.values()) else 1)
+
+
+main()

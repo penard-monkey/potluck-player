@@ -1,0 +1,41 @@
+# A film watched before is played again and left halfway: it still says
+# Watched, its page and Continue Watching offer to carry on, and watching it
+# to the end leaves nothing to resume.
+POTLUCK_OPEN=Tears
+wait=7
+maybe=Mark as Watched
+wait=1
+expect=Mark as Unwatched
+text=Play
+wait=4
+player=press
+scrub=thumb>0.5
+value
+button=Close
+wait=2
+shot=left-halfway
+expect=Resume from
+expect=Mark as Unwatched
+text=Home
+wait=1
+expect=Continue Watching
+expect=6 min left
+shot=home
+text=Films
+wait=1
+text=Tears of Steel
+wait=1
+text=Resume from
+wait=4
+player=press
+value
+expect=6:
+scrub=thumb>0.95
+button=Close
+wait=2
+gone=Resume from
+expect=Mark as Unwatched
+shot=finished
+text=Home
+wait=1
+gone=6 min left

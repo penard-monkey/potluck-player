@@ -60,6 +60,16 @@ struct LibraryScreen: View {
         }
     }
 
+    /// On the iPad the Search tab's field is always there, under the title:
+    /// left to itself, iPadOS folds it into a button when the iPad is
+    /// upright. On the iPhone it already opens with its field.
+    private var searchPlacement: SearchFieldPlacement {
+        #if os(iOS)
+        if scope == .search, UIDevice.current.userInterfaceIdiom == .pad { return .navigationBarDrawer(displayMode: .always) }
+        #endif
+        return .automatic
+    }
+
     /// The search screen waits for words or a filter before listing.
     private var waitsForQuery: Bool { scope == .search && words.isEmpty && filterCount == 0 }
 
@@ -103,7 +113,10 @@ struct LibraryScreen: View {
         #if !os(macOS)
         .navigationBarTitleDisplayMode(scope == .search ? .large : .inline)
         #endif
-        .searchable(text: text, prompt: scope == .search ? "Titles, people, genres, studios" : "Titles, people, genres")
+        .searchable(
+            text: text, placement: searchPlacement,
+            prompt: scope == .search ? "Titles, people, genres, studios" : "Titles, people, genres"
+        )
         .toolbar {
             if !scopeIsEmpty {
                 ToolbarItem(placement: .primaryAction) {
@@ -419,7 +432,7 @@ struct PosterCard: View {
                     if app.isFavourite(entry.movie) { FavouriteMark() }
                 }
                 .overlay(alignment: .bottom) {
-                    if let watch, !watch.isPlayed, watch.position > 0, let length = watch.duration ?? entry.movie.runtime,
+                    if let watch, watch.position > 0, let length = watch.duration ?? entry.movie.runtime,
                        length > 0
                     {
                         ProgressView(value: min(1, watch.position / length))

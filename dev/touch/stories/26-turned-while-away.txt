@@ -1,0 +1,26 @@
+# Picture in Picture from the home gesture; the iPad is turned meanwhile,
+# and back in the app the picture fills the screen's middle. Again from the
+# button, turned with the window open.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=7
+player=playing
+home
+wait=3
+rotate=landscape
+activate
+wait=3
+hidden
+picture=16:9
+shot=back-in-the-app
+player=playing
+button=Picture in Picture
+wait=3
+awake
+rotate=portrait
+button=Show Here
+wait=3
+picture=16:9
+shot=back-from-the-button
+player=playing

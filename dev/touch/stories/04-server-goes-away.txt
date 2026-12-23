@@ -1,0 +1,12 @@
+# The server that alone holds a film goes away: the film stays listed,
+# greyed out, and its page says why it cannot be played.
+offline=b@14
+POTLUCK_OPEN=Elephants
+wait=10
+shot=while-online
+wait=65
+shot=page-offline
+tree
+text=Films
+wait=2
+shot=grid-offline

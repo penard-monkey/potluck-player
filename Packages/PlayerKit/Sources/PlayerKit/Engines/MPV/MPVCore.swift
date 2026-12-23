@@ -181,6 +181,9 @@ final class MPVCore: @unchecked Sendable {
     }
 
     private static let cacheQueue = DispatchQueue(label: "potluck.mpv.cache", qos: .userInitiated)
+    /// Counts the sizes asked for: only the last is seen to. Only touched
+    /// on `cacheQueue`.
+    private var fitting = 0
 
     /// mpv marks a part of its cache seekable once it has read past the
     /// keyframe after it: in a converted stream, the first segment once the
@@ -193,6 +196,52 @@ final class MPVCore: @unchecked Sendable {
         return ranges.contains { range in
             guard let start = range["start"] as? Double, let end = range["end"] as? Double else { return false }
             return start <= seconds && seconds < end
+        }
+    }
+
+    /// Whether mpv takes itself to be playing: not paused, seeking,
+    /// waiting for data or between streams. Waits for mpv off the main
+    /// thread.
+    func believesItPlays() async -> Bool {
+        await withCheckedContinuation { continuation in
+            Self.cacheQueue.async { continuation.resume(returning: self.string("core-idle") == "no") }
+        }
+    }
+
+    /// The size mpv's video output draws for, in pixels. Waits for mpv.
+    var drawnSize: CGSize? {
+        guard let width = int("osd-width"), let height = int("osd-height"), width > 0, height > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    /// Has mpv draw for `size`, the layer's drawable size in pixels, if it
+    /// draws for another. Returns at once.
+    ///
+    /// This build of mpv reads the layer's size only when it configures its
+    /// video output (`context_moltenvk.m`: `reconfig`, and no resize event),
+    /// which is when what it knows of the picture changes. So something of
+    /// it is changed that cannot be seen: the picture's shape, by a
+    /// hundred-thousandth (`video-aspect-override`), and back the next time.
+    /// Paused, mpv draws its frame again by itself.
+    func fit(to size: CGSize) {
+        Self.cacheQueue.async { [self] in
+            fitting += 1
+            fit(to: size, turn: fitting, attempts: 4)
+        }
+    }
+
+    /// Only on `cacheQueue`. mpv may be between two frames, or the output
+    /// not made yet, so it is looked at again until the size is right.
+    private func fit(to size: CGSize, turn: Int, attempts: Int) {
+        guard turn == fitting, attempts > 0 else { return }
+        // No picture (the sound alone, no stream yet): mpv reads the size
+        // when it makes its output.
+        guard let drawn = drawnSize, let shape = double("video-params/aspect"), shape > 0 else { return }
+        guard drawn != size else { return }
+        let isChanged = (double("video-aspect-override") ?? -1) > 0
+        set("video-aspect-override", isChanged ? "-1" : String(shape * 1.00001))
+        Self.cacheQueue.asyncAfter(deadline: .now() + .milliseconds(400)) { [weak self] in
+            self?.fit(to: size, turn: turn, attempts: attempts - 1)
         }
     }
 

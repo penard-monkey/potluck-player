@@ -1,0 +1,22 @@
+# Space types a space in the search field. With a film found there and
+# started, the keys are the player's, though the field was in use.
+POTLUCK_TAB=search
+wait=6
+field=Titles>of steel
+wait=2
+expect=Tears of Steel
+expect=of steel
+shot=a-space-in-the-field
+text=Tears of Steel
+wait=2
+text=Play
+wait=5
+key=space
+player=paused
+still
+mark
+key=right
+moved=30
+key=escape
+wait=1
+front=Resume from

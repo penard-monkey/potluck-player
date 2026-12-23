@@ -1,0 +1,18 @@
+# The app is left and opened again while a film is paused: it is still
+# paused, at the same place, and plays on.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+wait=9
+player=press
+player=paused
+home
+wait=4
+activate
+wait=2
+player=paused
+still
+shot=back
+player=press
+player=playing
+moving

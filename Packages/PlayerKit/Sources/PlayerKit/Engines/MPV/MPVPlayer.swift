@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 #if POTLUCK_MPV
+import AVFoundation
 import Foundation
 import Libmpv
 
@@ -45,6 +46,13 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     /// Set while waiting for mpv to have read as far as `pendingStart`.
     private var pendingStartToken: UUID?
     private var isConverted = false
+    /// What the app last asked for: playing, or paused.
+    private var wantsToPlay = false
+    // Read in deinit, which is not on the main actor; otherwise only
+    // touched on it.
+    private nonisolated(unsafe) var clockObserver: (any NSObjectProtocol)?
+    private var clockCheck: Task<Void, Never>?
+    private var resizeTask: Task<Void, Never>?
 
     /// How far before a seek's target mpv asks a converted stream (the
     /// server's HLS) to go, so that it lands at or before the target.
@@ -88,10 +96,15 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         #if !os(macOS)
         watchForBackground()
         #endif
+        watchTheClock()
+        surfaceView.onResize = { [weak self] in self?.surfaceResized() }
     }
 
     deinit {
         continuation.finish()
+        clockCheck?.cancel()
+        resizeTask?.cancel()
+        if let clockObserver { NotificationCenter.default.removeObserver(clockObserver) }
     }
 
     // MARK: Player
@@ -106,6 +119,7 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             return
         }
         self.position = position
+        wantsToPlay = true
         pendingStart = nil
         pendingStartToken = nil
         isLoaded = false
@@ -131,17 +145,22 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             setSeekOffset(for: start)
         }
         resumesAfterStart = pendingStart != nil
+        // The shape of the last stream's picture is not this one's
+        // (`MPVCore.fit`).
+        core.set("video-aspect-override", "-1")
         core.set("pause", pendingStart == nil ? "no" : "yes")
         core.command(["loadfile", url.absoluteString, "replace", "-1", options])
     }
 
     func resume() {
+        wantsToPlay = true
         resumesAfterStart = pendingStart != nil || pendingStartToken != nil
         guard !resumesAfterStart else { return }
         core?.set("pause", "no")
     }
 
     func pause() {
+        wantsToPlay = false
         resumesAfterStart = false
         core?.set("pause", "yes")
     }
@@ -170,6 +189,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     }
 
     func stop() {
+        wantsToPlay = false
+        clockCheck?.cancel()
         pendingStart = nil
         pendingStartToken = nil
         resumesAfterStart = false
@@ -238,6 +259,26 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         return result
     }
 
+    // MARK: The view's size
+
+    /// The iPad was turned or the window resized. A window dragged by its
+    /// edge changes size with every frame: mpv is told at most ten times a
+    /// second, and always of the last size.
+    private func surfaceResized() {
+        guard resizeTask == nil else { return }
+        resizeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            resizeTask = nil
+            core?.fit(to: surfaceView.fittedSize)
+        }
+    }
+
+    /// The size mpv draws for, in pixels, and how many of them the view has
+    /// to a point. For tests: waits for mpv.
+    var drawnSize: CGSize? { core?.drawnSize }
+    var metalLayerScale: CGFloat { surfaceView.metalLayer.contentsScale }
+
     // MARK: mpv events
 
     private func handle(_ signal: MPVSignal) {
@@ -277,6 +318,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             if let time { position = .milliseconds(Int(max(0, time) * 1000)) }
             isWaitingForFrame = false
             surfaceView.isHidden = false
+            // Turned while the stream was opening.
+            surfaceResized()
             report()
 
         case let .time(seconds):
@@ -331,6 +374,59 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             let reason = String(cString: mpv_error_string(error))
             return .engine(([reason] + recentLog).joined(separator: "; "))
         }
+    }
+
+    // MARK: Stopped by the system
+
+    /// mpv plays its sound through an `AVSampleBufferRenderSynchronizer`,
+    /// whose clock the picture follows. The system sets that clock to zero
+    /// by itself when headphones are unplugged or another app takes the
+    /// sound, and mpv is not told: it goes on calling itself playing over a
+    /// picture that stands still. The system says so for every such clock,
+    /// also when mpv set it (a pause, a seek, waiting for data), so what
+    /// mpv knows of is left out.
+    private func watchTheClock() {
+        clockObserver = NotificationCenter.default.addObserver(
+            forName: AVSampleBufferRenderSynchronizer.rateDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            guard let clock = note.object as? AVSampleBufferRenderSynchronizer, clock.rate == 0 else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.clockStopped(clock) }
+            }
+        }
+    }
+
+    private func clockStopped(_ clock: AVSampleBufferRenderSynchronizer) {
+        guard wantsToPlay, isLoaded else { return }
+        clockCheck?.cancel()
+        clockCheck = Task { [weak self, weak clock] in
+            // mpv reckons its time from the sound it has handed over, so
+            // the position still creeps on for the two seconds or so of
+            // sound it is ahead by. Sound that ends before the picture
+            // stops the clock too, but then the position never stands.
+            let deadline = ContinuousClock.now + .seconds(8)
+            var before: Duration?
+            while ContinuousClock.now < deadline {
+                // First of all: mpv stops and starts the clock in a moment
+                // when the output changes.
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let clock, let self, self.isStopped(by: clock) else { return }
+                if !self.isWaitingForFrame, self.position == before, let core = self.core, await core.believesItPlays() {
+                    guard self.isStopped(by: clock) else { return }
+                    // mpv is paused too, so that `resume()` starts the
+                    // clock again.
+                    self.pause()
+                    self.continuation.yield(.paused)
+                    return
+                }
+                before = self.position
+            }
+        }
+    }
+
+    /// Whether `clock` is stopped although a stream is to play.
+    private func isStopped(by clock: AVSampleBufferRenderSynchronizer) -> Bool {
+        !Task.isCancelled && wantsToPlay && isLoaded && clock.rate == 0
     }
 
     // MARK: Background

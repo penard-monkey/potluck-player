@@ -80,14 +80,14 @@ struct TVCollectionScreen: View {
                 if reason == nil {
                     // On a line of its own: a film's name can be long.
                     Button {
-                        app.play(next.film, in: collection)
+                        app.play(next.film, in: collection, fromBeginning: next.kind == .again)
                     } label: {
                         Label(next.buttonTitle, systemImage: "play.fill")
                             .lineLimit(1)
                     }
                     // Select held: the sizes to play at until the app quits.
                     .contextMenu {
-                        PlayAtItems(file: PlayableFile(next.film)) { app.play(next.film, in: collection) }
+                        PlayAtItems(file: PlayableFile(next.film)) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .focusSection()

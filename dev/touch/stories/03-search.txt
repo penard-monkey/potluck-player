@@ -1,0 +1,21 @@
+# Looking for a film by a part of its name, then for one that is not there.
+# The field is there at once, upright and on its side.
+POTLUCK_TAB=search
+wait=6
+shot=upright
+field=Titles>steel
+wait=2
+expect=Tears of Steel
+shot=found
+tree
+field=Titles>zzz
+wait=2
+gone=Tears of Steel
+shot=nothing-found
+relaunch
+wait=5
+rotate=landscape
+shot=on-its-side
+field=Titles>steel
+wait=2
+expect=Tears of Steel

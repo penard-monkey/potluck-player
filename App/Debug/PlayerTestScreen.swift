@@ -298,6 +298,10 @@ final class PlayerTestModel {
             }
         case .tracksLoaded:
             subtitles = player.subtitleTracks
+        case .paused:
+            isPaused = true
+        case .resumed:
+            isPaused = false
         case .ended:
             status = "\(engineName): played to the end"
         case let .failed(failure, at):

@@ -54,6 +54,11 @@ struct PlayerScreen: View {
                 }
             }
 
+            // Not on the buttons, which are gone once the controls fade.
+            PlayerKeys { press($0) }
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+
             // Catches taps and pointer movement over the picture.
             Color.clear
                 .contentShape(Rectangle())
@@ -298,7 +303,6 @@ struct PlayerScreen: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -345,23 +349,18 @@ struct PlayerScreen: View {
                 if playback.offersNextAndPrevious {
                     // Back to the start, or the list's entry before.
                     button("backward.end.fill", label: "Previous") { playback.skipToPrevious() }
-                        .keyboardShortcut(.leftArrow, modifiers: .command)
                         .disabled(!playback.canGoPrevious)
                         .opacity(playback.canGoPrevious ? 1 : 0.4)
                 }
                 button("gobackward.10", label: "Back 10 seconds") { playback.skip(by: .seconds(-10)) }
-                    .keyboardShortcut(.leftArrow, modifiers: [])
                 button(playback.isPaused ? "play.fill" : "pause.fill", label: playback.isPaused ? "Play" : "Pause", large: true) {
                     playback.togglePause()
                     revealControls()
                 }
-                .keyboardShortcut(.space, modifiers: [])
                 button("goforward.30", label: "Forward 30 seconds") { playback.skip(by: .seconds(30)) }
-                    .keyboardShortcut(.rightArrow, modifiers: [])
                 if playback.offersNextAndPrevious {
                     // The list's next entry, at once.
                     button("forward.end.fill", label: "Next") { playback.skipToNext() }
-                        .keyboardShortcut(.rightArrow, modifiers: .command)
                         .disabled(!playback.canGoNext)
                         .opacity(playback.canGoNext ? 1 : 0.4)
                 }
@@ -566,6 +565,23 @@ struct PlayerScreen: View {
         .fixedSize()
         .accessibilityLabel(label)
         .accessibilityValue(text ?? "")
+    }
+
+    /// A key of the keyboard does what its button does, when the button
+    /// could be pressed.
+    private func press(_ key: PlayerKey) {
+        if key == .close { return app.closePlayback() }
+        guard canControl else { return }
+        switch key {
+        case .playOrPause:
+            playback.togglePause()
+            revealControls()
+        case .back: playback.skip(by: .seconds(-10))
+        case .forward: playback.skip(by: .seconds(30))
+        case .previous: if playback.offersNextAndPrevious, playback.canGoPrevious { playback.skipToPrevious() }
+        case .next: if playback.offersNextAndPrevious, playback.canGoNext { playback.skipToNext() }
+        case .close: break
+        }
     }
 
     private var canControl: Bool {

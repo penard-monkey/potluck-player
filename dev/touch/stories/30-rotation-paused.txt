@@ -1,0 +1,21 @@
+# The iPad is turned while a film is paused, either way and back.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=6
+player=press
+player=paused
+mark
+rotate=landscape
+picture=16:9
+shot=on-its-side
+rotate=portrait
+picture=16:9
+shot=upright
+rotate=landscape-right
+picture=16:9
+player=paused
+moved=0
+player=press
+player=playing
+moving

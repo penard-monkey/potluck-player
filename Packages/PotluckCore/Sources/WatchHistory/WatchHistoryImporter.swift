@@ -261,17 +261,18 @@ public actor WatchHistoryImporter {
     ///
     /// A file holding several episodes gives an entry for each when the
     /// server has it as played. Stopped partway through, it gives one, for
-    /// the first episode, with the position in the file.
+    /// the first episode, with the position in the file. Played before and
+    /// stopped partway through again, the first has the position too.
     public static func entries(from state: RemoteEpisodePlayState) -> [(entry: WatchEntry, otherIDs: [MovieID])] {
         var isPlayed = state.isPlayed
         var position = max(0, state.position)
         guard isPlayed || position > 0 else { return [] }
         if let runtime = state.runtime, runtime > 0, position >= runtime * WatchEntry.playedFraction {
             isPlayed = true
+            position = 0
         }
-        if isPlayed { position = 0 }
 
-        func entry(_ id: MovieID) -> WatchEntry {
+        func entry(_ id: MovieID, at position: TimeInterval) -> WatchEntry {
             WatchEntry(
                 id: id,
                 position: position,
@@ -283,11 +284,11 @@ public actor WatchHistoryImporter {
         }
 
         let numbers = state.numbers
-        guard !numbers.isEmpty else { return [(entry(.unmatched(state.copyID)), [])] }
+        guard !numbers.isEmpty else { return [(entry(.unmatched(state.copyID), at: position), [])] }
         let shared = ShowMerger.sharedIDs(tmdbID: state.showTMDBID, tvdbID: state.showTVDBID, imdbID: state.showIMDBID)
         let shows = shared.isEmpty ? [ShowID.unmatched(state.showCopyID)] : shared
         return (isPlayed ? numbers : Array(numbers.prefix(1))).map { number in
-            (entry(.episode(number, of: shows[0])), shows.dropFirst().map { .episode(number, of: $0) })
+            (entry(.episode(number, of: shows[0]), at: number == numbers[0] ? position : 0), shows.dropFirst().map { .episode(number, of: $0) })
         }
     }
 }

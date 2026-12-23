@@ -1,0 +1,18 @@
+# The iPad is turned while a film plays, either way and back: the picture
+# always fills the screen's middle.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=6
+hidden
+picture=16:9
+shot=upright
+rotate=landscape
+picture=16:9
+shot=on-its-side
+rotate=portrait
+picture=16:9
+shot=upright-again
+rotate=landscape-right
+picture=16:9
+moving

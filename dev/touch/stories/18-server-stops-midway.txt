@@ -1,0 +1,15 @@
+# The server a film comes from stops while it plays: it goes on from the
+# other server that holds it.
+offline=b@18
+POTLUCK_REMOTES=127.0.0.1:8296:viewer:potluck-dev;127.0.0.1:8196:viewer:potluck-dev
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SEEK=25:400
+wait=8
+player=playing
+shot=before
+wait=30
+player=playing
+shot=after
+moving

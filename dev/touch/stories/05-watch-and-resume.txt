@@ -1,0 +1,29 @@
+# A film is started from its page, paused, moved about in with the time bar,
+# closed, and taken up again where it was left.
+POTLUCK_OPEN=Tears
+wait=7
+shot=page
+maybe=Mark as Unwatched
+wait=1
+text=Play
+wait=5
+player=playing
+player=press
+player=paused
+still
+scrub=thumb>0.5
+value
+shot=paused-halfway
+player=press
+player=playing
+moving
+player=playing
+button=Close
+wait=2
+shot=back-on-the-page
+expect=Resume from
+text=Resume from
+wait=5
+player=playing
+value
+shot=resumed

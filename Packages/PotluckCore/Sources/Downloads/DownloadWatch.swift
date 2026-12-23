@@ -40,7 +40,7 @@ public struct DownloadWatch: Sendable, Equatable {
     /// first one stopped partway through is what shows.
     public init(_ entries: [WatchEntry?], runtime: TimeInterval?) {
         isPlayed = !entries.isEmpty && entries.allSatisfy { $0?.isPlayed == true }
-        let stopped = entries.lazy.compactMap(\.self).first { !$0.isPlayed && $0.position > 0 }
+        let stopped = entries.lazy.compactMap(\.self).first { $0.position > 0 }
         position = stopped?.position ?? 0
         if let stopped, let length = stopped.duration ?? runtime, length > 0 {
             progress = min(1, stopped.position / length)

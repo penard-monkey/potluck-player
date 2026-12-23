@@ -1,0 +1,10 @@
+# The Search tab in a third of the screen, beside another app: the field is
+# there at once.
+POTLUCK_WINDOW=third
+POTLUCK_TAB=search
+wait=6
+shot=narrow
+field=Titles>steel
+wait=2
+expect=Tears of Steel
+shot=found

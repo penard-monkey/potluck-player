@@ -47,8 +47,7 @@ extension AppModel {
 
     /// Where playing an episode would carry on from, in seconds.
     func resumePosition(for episode: MergedEpisode) -> TimeInterval {
-        guard let entry = watchEntry(for: episode), !entry.isPlayed else { return 0 }
-        return entry.position
+        watchEntry(for: episode)?.position ?? 0
     }
 
     /// The episode to play next in a show, from the app's own history.
@@ -81,7 +80,8 @@ extension AppModel {
     /// changes, so screens read a saved list.
     func refreshContinueWatching() {
         let films: [ContinueItem] = entries.compactMap { entry in
-            guard let watch = watchEntry(for: entry.movie), !watch.isPlayed, watch.position > 0 else { return nil }
+            // Also one watched before: a place means partway through.
+            guard let watch = watchEntry(for: entry.movie), watch.position > 0 else { return nil }
             return .film(entry, watch)
         }
         let episodes: [ContinueItem] = showEntries.compactMap { show in

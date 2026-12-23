@@ -367,6 +367,19 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   thumb. A point as `x:y` in the window, above or below the bar, slows
   the drag (fine scrubbing).
 - The log says `Seek to <time>` when a seek is asked for.
+- `player=paused` and `player=playing` check the player's own button,
+  `moving` and `still` its time, `expect=<name>` that something shows;
+  `scripts/touch` lists every step.
+- **User stories**: `scripts/ipad-stories <simulators> <folder> [story …]`
+  plays the ones in `dev/touch/stories/` (a first launch, a server going
+  away, headphones unplugged, …), each with its steps, checks and
+  pictures. Two simulators share them out. Some take a dev server offline
+  for under two minutes and bring it back. Steps for what a person sees or
+  does with a keyboard: `picture=16:9` measures the film on the screen,
+  `awake` and `asleep` say whether the screen may sleep
+  (`POTLUCK_SCREEN_STATE=<file>`, which the runner sets), `key=`, `moved=30`,
+  `focused=<field>`, `front=<button>` (nothing covers it). Written for the
+  iPad: on an iPhone a tap can land on the keyboard over the form.
 - `button=<name>` taps a button by its accessibility label (`button=Picture
   in Picture`), `home` sends the app to the background (the home
   gesture; this is how automatic Picture in Picture is checked) and
@@ -375,7 +388,8 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   a Split View width on the iPad, beside a stand-in for the other app,
   with Split View's size class: a terminal cannot open Split View in a
   simulator. Menus can spill over the stand-in, which a real split would
-  not let them.
+  not let them. `full,15:third,20:half` changes it 15 and 20 seconds after
+  launch, as dragging the divider would.
 
 ## Apple TV
 
@@ -521,6 +535,16 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
   -configuration Debug … CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS=
   OTHER_CODE_SIGN_FLAGS=--options=runtime` (`codesign -dv` says
   `flags=0x10002(adhoc,runtime)`).
+- **mpv does not follow its layer's size by itself.** With this build
+  (moltenvk) it reads the size only when the video is set up again, so
+  after a turn or a resized window it went on drawing for the old one:
+  small, off centre, or off the screen. `MPVSurfaceView` says when its size
+  changes and `MPVCore.fit(to:)` has mpv set the video up again (a change
+  of `video-aspect-override` too small to see), until `osd-width` and
+  `osd-height` match. MoltenVK may give the layer its new size first, so
+  the view compares with the size it last gave, never the layer's.
+  `SurfaceSizeTests` and the stories 09, 26, 27 and 30 check it. VLC is
+  not covered by them.
 - **The linker setting `mpvFirst` in `Packages/PlayerKit/Package.swift`
   stays while both engines are built in.** VLCKit's library exports its own
   old FFmpeg; when both engines were one module, mpv was linked against it
@@ -675,7 +699,9 @@ ID and the account's (`RemoteID`), never an address.
   `[fd7a::1]:8096`, a browser's `…/web/#/home.html`); what it holds beyond a
   host wins over the other fields and is moved into them on a paste, on
   Return and on sending. The line under the fields says what it connects to.
-  `RemoteAddress.parse` reads it.
+  `RemoteAddress.parse` reads it. Port's keyboard on the iPad is the full
+  one at its numbers: the number pad there is a popover, whose first tap
+  outside only closes it.
 - **Plain http to the internet is refused before anything is sent**
   (`RemoteAddress.needsHTTPS`: http to an address of kind `.other`), by the
   form, the store and `RemoteConnection`, so no token goes there: the form
@@ -791,6 +817,45 @@ the Apple TV, where typing a password with the remote is slow.
   is what does it. Never approve codes on the virtual machine's or a real
   server.
 
+## Paused from outside
+
+The play/pause button, Now Playing and the Picture in Picture window show
+`PlaybackModel.phase`, which the app sets when it is asked to pause. The
+system also stops playback without asking: headphones unplugged, a call,
+Siri, an alarm, another app taking the sound.
+
+- **mpv is not told.** It plays its sound through an
+  `AVSampleBufferRenderSynchronizer`; the system sets that clock's rate to
+  zero, the picture stands still, and mpv (its `pause` and `core-idle`)
+  goes on calling itself playing. Until 0.9.0 the button did too.
+- **The engine says so**: `PlayerEvent.paused` (and `.resumed`, when an
+  AirPlay device's own remote starts it again). `MPVPlayer` watches its
+  clock (`watchTheClock`): stopped, with nothing mpv knows of to explain it
+  and the position standing still, it pauses mpv and sends the event. The
+  position creeps on for the two seconds of sound mpv is ahead by, so this
+  takes up to about three seconds. `AirPlayPlayer` compares AVPlayer's
+  `timeControlStatus` with what the app asked for.
+- **The system says so too, at once** (iPhone and iPad): `AirPlay` follows
+  `AVAudioSession`'s route changes and interruptions and gives them to the
+  playback as `SoundEvent`s; `SoundPolicy` (tested with `swift test`)
+  decides. A lost output pauses for good. An interruption pauses, and plays
+  on when it ends only if the system says so, the person has pressed
+  nothing meanwhile, and it is not a picture in the background. An AirPlay
+  device let go of is not a lost output: playback is handed back.
+- **The screen** stays on while something plays, loads, waits for a server
+  or counts down to the next entry (`PlaybackModel.keepScreenOn`, which
+  follows `phase`, `ending` and `isAudioOnly`), and may sleep once paused,
+  by whoever paused it, ended, failed or closed. Do not set it anywhere
+  else by hand. Stories 15, 16, 19 and 24 check it.
+- **VLC (debug builds) is not covered by the first**: it takes a pause
+  nobody asked for as the end of the stream.
+- **Trying it**: `POTLUCK_SYSTEM_PAUSE=15:unplug,25:interrupt,30:interruptionEnds`
+  (also `interruptionEndsForGood`, and `halt`, the clock alone) stops the
+  engine's clock from outside (`SystemPauseRehearsal`, debug builds) and
+  posts the system's notifications, since a simulator has no headphones or
+  calls. `SystemPauseTests` does the same to mpv. **Untried on a device**:
+  real headphones, calls and Siri.
+
 ## Picture in Picture
 
 On the iPhone and iPad (not the Mac, not the Apple TV), a film or episode
@@ -841,6 +906,16 @@ bar.
 - Tried in the iPad simulator only (button, home gesture, back to the
   app, an MKV through the conversion); not on a device.
 
+## The player's keys
+
+Space, the arrows, ⌘← and ⌘→ and Escape are `PlayerKeys`'s, a view that is
+there as long as the player is, never `keyboardShortcut`s on the buttons:
+those go when the controls fade, and iPadOS gives plain arrows to its focus
+system first. On the iPad they are `UIKeyCommand`s with priority over the
+system; Escape alone is a SwiftUI shortcut (the system hands it to no
+`UIKeyCommand`), and `pressesBegan` where a search behind the player takes
+that. The stories 11, 22, 23, 25 and 28 check them.
+
 ## Split View, Slide Over and Stage Manager
 
 The iPad app runs beside another app: there is no `UIRequiresFullScreen`,
@@ -881,7 +956,7 @@ with Next and Previous and with the countdown at the end of each entry.
   timer, and the quality lasts until the app quits (`sessionQuality`).
 - **Where**: buttons either side of the skips on the Mac, iPad and iPhone
   (narrower in a narrow window, so five fit a third of an iPad), ⌘← and
-  ⌘→ on the Mac; next and previous track in Now Playing (AirPods, the Lock
+  ⌘→ on a keyboard; next and previous track in Now Playing (AirPods, the Lock
   Screen, Control Center, the Mac's media keys) while there is a list; the
   Up Next tab of the Apple TV's panel. The Apple TV has no remote command
   for them: its app does not take Now Playing, and the remote's left and
@@ -1430,6 +1505,13 @@ In the app:
 - **"Continue Watching"** (`AppModel.continueWatching`) is the next episode
   of every started show (`NextEpisode`, from the app's history) and films
   stopped partway through, most recently watched first.
+- **Watched and stopped partway are not opposites**: watching a film or an
+  episode again keeps it watched and keeps the place (`isPlayed` with a
+  `position`), so it offers Resume and is in Continue Watching until it is
+  finished or marked. No schema change: the entry always held both. A
+  place the server has for something watched is imported too. Never hide
+  a place because `isPlayed` is true. A collection or show watched to the
+  end still starts over from its first.
 - A season with nothing online and an episode with no copy online are greyed
   out with the reason; marking watched works on an episode, a season or the
   whole show, and never writes to a server.
@@ -1526,7 +1608,8 @@ TV").
 - **Films, Shows and Search** are one grid (`LibraryScreen(scope:)`) with
   words, a Sort menu, and filters in an inspector beside it (a sheet on
   the iPhone). Search lists films and shows together and waits for words
-  or a filter.
+  or a filter. Its field is always there on the iPad (`searchPlacement`):
+  left alone, iPadOS folds it into a button when the iPad is upright.
 - **Pages**: a genre (from a title's genre buttons, a home row or the
   Genres list, with its own Sort menu for the session), a person (from the
   cast row or a director's or writer's name: their picture, their films and

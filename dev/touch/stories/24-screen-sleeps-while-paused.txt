@@ -1,0 +1,25 @@
+# The screen stays on while a film plays and may sleep while it is paused,
+# whoever paused it: the person, or unplugged headphones; and once the
+# player is closed.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_SYSTEM_PAUSE=30:unplug
+wait=9
+player=playing
+awake
+player=press
+player=paused
+asleep
+shot=paused
+player=press
+player=playing
+awake
+wait=14
+player=paused
+asleep
+player=press
+awake
+button=Close
+wait=1
+asleep

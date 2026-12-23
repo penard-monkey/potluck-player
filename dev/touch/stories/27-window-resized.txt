@@ -1,0 +1,17 @@
+# The app's part of the screen changes while a film plays, and while it is
+# paused, as when the divider beside another app is dragged.
+POTLUCK_WINDOW=full,17:320,38:500
+POTLUCK_OPEN=Test Pattern
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=1
+wait=6
+hidden
+picture=16:9
+wait=12
+picture=16:9@320
+shot=narrow
+player=press
+player=paused
+wait=20
+picture=16:9@500
+shot=wider-paused

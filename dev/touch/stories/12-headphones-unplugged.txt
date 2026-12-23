@@ -1,0 +1,14 @@
+# The headphones come out of the iPad while a film plays: it pauses, the
+# button says Play, and one press plays on (over the speaker).
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_SYSTEM_PAUSE=10:unplug
+wait=14
+player=paused
+still
+shot=unplugged
+player=press
+player=playing
+shot=playing-again
+moving

@@ -18,7 +18,7 @@ enum PlayRowFacts {
         var facts: [String] = []
         if let year { facts.append(String(year)) }
         if let runtime { facts.append(runtime.formattedAsLength) }
-        if let watch, !watch.isPlayed, watch.position > 0 {
+        if let watch, watch.position > 0 {
             facts.append("Stopped at \(Duration.seconds(watch.position).formattedAsTime)")
         }
         if watch?.isPlayed == true { facts.append("Watched") }
@@ -31,7 +31,7 @@ enum PlayRowFacts {
 
     /// How far through it is, from 0 to 1; nil unless stopped partway.
     static func progress(_ watch: WatchEntry?, runtime: TimeInterval?) -> Double? {
-        guard let watch, !watch.isPlayed, watch.position > 0, let length = watch.duration ?? runtime, length > 0 else { return nil }
+        guard let watch, watch.position > 0, let length = watch.duration ?? runtime, length > 0 else { return nil }
         return min(1, watch.position / length)
     }
 }

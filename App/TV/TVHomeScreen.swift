@@ -241,7 +241,7 @@ struct TVPosterCard: View {
                     if app.isFavourite(entry.movie) { FavouriteMark() }
                 }
                 .overlay(alignment: .bottom) {
-                    if let watch, !watch.isPlayed, watch.position > 0, let length = watch.duration ?? entry.movie.runtime,
+                    if let watch, watch.position > 0, let length = watch.duration ?? entry.movie.runtime,
                        length > 0
                     {
                         TVProgressBar(value: min(1, watch.position / length))

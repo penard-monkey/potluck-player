@@ -308,7 +308,7 @@ private struct TVEpisodeCard: View {
                     if isPlayed { TVWatchedMark() }
                 }
                 .overlay(alignment: .bottom) {
-                    if let watch, !watch.isPlayed, watch.position > 0,
+                    if let watch, watch.position > 0,
                        let length = watch.duration ?? merged.runtime, length > 0
                     {
                         TVProgressBar(value: min(1, watch.position / length))
@@ -363,7 +363,7 @@ private struct TVEpisodeCard: View {
     private func facts(_ merged: MergedEpisode, watch: WatchEntry?) -> String {
         var facts: [String] = []
         if let runtime = merged.runtime { facts.append(runtime.formattedAsLength) }
-        if let watch, !watch.isPlayed, watch.position > 0 {
+        if let watch, watch.position > 0 {
             facts.append("Stopped at \(Duration.seconds(watch.position).formattedAsTime)")
         }
         if watch?.isPlayed == true { facts.append("Watched") }
