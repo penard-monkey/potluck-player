@@ -367,6 +367,14 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   thumb. A point as `x:y` in the window, above or below the bar, slows
   the drag (fine scrubbing).
 - The log says `Seek to <time>` when a seek is asked for.
+- `player=paused` and `player=playing` check the player's own button,
+  `moving` and `still` its time, `expect=<name>` that something shows;
+  `scripts/touch` lists every step.
+- **User stories**: `scripts/ipad-stories <simulators> <folder> [story …]`
+  plays the ones in `dev/touch/stories/` (a first launch, a server going
+  away, headphones unplugged, …), each with its steps, checks and
+  pictures. Two simulators share them out. Some take a dev server offline
+  for under two minutes and bring it back.
 - `button=<name>` taps a button by its accessibility label (`button=Picture
   in Picture`), `home` sends the app to the background (the home
   gesture; this is how automatic Picture in Picture is checked) and
@@ -790,6 +798,40 @@ the Apple TV, where typing a password with the remote is slow.
   "Driving the app from a terminal"); `RemoteConnection.approveQuickConnect`
   is what does it. Never approve codes on the virtual machine's or a real
   server.
+
+## Paused from outside
+
+The play/pause button, Now Playing and the Picture in Picture window show
+`PlaybackModel.phase`, which the app sets when it is asked to pause. The
+system also stops playback without asking: headphones unplugged, a call,
+Siri, an alarm, another app taking the sound.
+
+- **mpv is not told.** It plays its sound through an
+  `AVSampleBufferRenderSynchronizer`; the system sets that clock's rate to
+  zero, the picture stands still, and mpv (its `pause` and `core-idle`)
+  goes on calling itself playing. Until 0.9.0 the button did too.
+- **The engine says so**: `PlayerEvent.paused` (and `.resumed`, when an
+  AirPlay device's own remote starts it again). `MPVPlayer` watches its
+  clock (`watchTheClock`): stopped, with nothing mpv knows of to explain it
+  and the position standing still, it pauses mpv and sends the event. The
+  position creeps on for the two seconds of sound mpv is ahead by, so this
+  takes up to about three seconds. `AirPlayPlayer` compares AVPlayer's
+  `timeControlStatus` with what the app asked for.
+- **The system says so too, at once** (iPhone and iPad): `AirPlay` follows
+  `AVAudioSession`'s route changes and interruptions and gives them to the
+  playback as `SoundEvent`s; `SoundPolicy` (tested with `swift test`)
+  decides. A lost output pauses for good. An interruption pauses, and plays
+  on when it ends only if the system says so, the person has pressed
+  nothing meanwhile, and it is not a picture in the background. An AirPlay
+  device let go of is not a lost output: playback is handed back.
+- **VLC (debug builds) is not covered by the first**: it takes a pause
+  nobody asked for as the end of the stream.
+- **Trying it**: `POTLUCK_SYSTEM_PAUSE=15:unplug,25:interrupt,30:interruptionEnds`
+  (also `interruptionEndsForGood`, and `halt`, the clock alone) stops the
+  engine's clock from outside (`SystemPauseRehearsal`, debug builds) and
+  posts the system's notifications, since a simulator has no headphones or
+  calls. `SystemPauseTests` does the same to mpv. **Untried on a device**:
+  real headphones, calls and Siri.
 
 ## Picture in Picture
 

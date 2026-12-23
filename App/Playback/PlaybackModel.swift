@@ -206,6 +206,8 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var unplayable: Set<CopyID> = []
     @ObservationIgnored private var lastMovement = ContinuousClock.now
     @ObservationIgnored private var isChangingCopy = false
+    /// What an unplugged headphone, a call or Siri does to this playback.
+    @ObservationIgnored private var soundPolicy = SoundPolicy()
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     /// Reads the events of the player in use.
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -488,17 +490,42 @@ final class PlaybackModel: Identifiable {
     // MARK: Controls
 
     func togglePause() {
+        soundPolicy.personChose()
         switch phase {
-        case .playing, .loading:
-            player.pause()
-            phase = .paused
-            report(isPaused: true)
-        case .paused:
-            player.resume()
-            phase = .playing
-            lastMovement = .now
-            screen.set(!isAudioOnly)
-            report(isPaused: false)
+        case .playing, .loading: pauseNow()
+        case .paused: resumeNow()
+        default: break
+        }
+    }
+
+    private func pauseNow() {
+        player.pause()
+        phase = .paused
+        report(isPaused: true)
+    }
+
+    private func resumeNow() {
+        #if os(iOS)
+        // A call or another app made it inactive when it took the sound.
+        if let problem = AirPlay.shared.keepSoundActive() { Log.playback("The audio session is not active (\(problem))") }
+        #endif
+        player.resume()
+        phase = .playing
+        lastMovement = .now
+        screen.set(!isAudioOnly)
+        report(isPaused: false)
+    }
+
+    /// The system took the sound from what plays, or gave it back.
+    private func soundChanged(_ event: SoundEvent) {
+        let action = soundPolicy.action(for: event, isPlaying: phase == .playing || phase == .loading, mayPlay: mayPlayHere)
+        switch action {
+        case .pause:
+            Log.playback(event == .outputLost ? "The headphones are gone: pausing" : "Something else took the sound: pausing")
+            pauseNow()
+        case .resume where phase == .paused:
+            Log.playback("The sound is back: playing on")
+            resumeNow()
         default:
             break
         }
@@ -745,6 +772,18 @@ final class PlaybackModel: Identifiable {
             }
             let isPaused = isPaused
             Task { [session] in await session?.progressed(to: newPosition, isPaused: isPaused) }
+
+        case .paused:
+            // The engine was stopped from outside and says so: whatever the
+            // reason, the button and the system show what is true.
+            guard phase == .playing || phase == .loading else { return }
+            Log.playback("The system stopped the playback: paused")
+            pauseNow()
+
+        case .resumed:
+            guard phase == .paused else { return }
+            Log.playback("Playing again, started from outside the app")
+            resumeNow()
 
         case .ended:
             guard phase != .ended else { return }
@@ -1245,6 +1284,16 @@ final class PlaybackModel: Identifiable {
         #endif
     }
 
+    /// Whether it may start by itself where the app is now: not a picture
+    /// in the background with no window to show it.
+    private var mayPlayHere: Bool {
+        #if os(iOS)
+        isAway || output != .here || UIApplication.shared.applicationState != .background
+        #else
+        true
+        #endif
+    }
+
     private var isInWindow: Bool {
         #if os(iOS)
         isInPictureInPicture
@@ -1438,6 +1487,7 @@ extension PlaybackModel {
         airPlay.onRouteChange = { mayHaveChosen in
             Self.airPlayListener?.airPlayRouteChanged(mayHaveChosen: mayHaveChosen)
         }
+        airPlay.onSoundEvent = { Self.airPlayListener?.soundChanged($0) }
         // A device is already chosen: the film goes straight to it.
         // Not when a speaker is chosen that only takes the sound, nor when
         // the picture is in the Picture in Picture window.
@@ -1458,6 +1508,7 @@ extension PlaybackModel {
         if Self.airPlayListener === self {
             Self.airPlayListener = nil
             AirPlay.shared.onRouteChange = nil
+            AirPlay.shared.onSoundEvent = nil
         }
     }
 

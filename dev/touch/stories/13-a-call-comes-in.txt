@@ -1,0 +1,20 @@
+# A call (or Siri, or an alarm) takes the sound: it pauses and shows so.
+# When the call ends it plays on by itself; after another app took the
+# sound for good, it stays paused until Play is pressed.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_SYSTEM_PAUSE=8:interrupt,20:interruptionEnds,32:interrupt,36:interruptionEndsForGood
+wait=12
+player=paused
+still
+shot=during-the-call
+wait=9
+player=playing
+shot=after-the-call
+wait=12
+player=paused
+still
+shot=taken-for-good
+player=press
+player=playing

@@ -1,0 +1,20 @@
+# Audio only, with the app in the background, when the headphones come out:
+# it stops, and says so when the app is opened again.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_QUALITY=audio
+POTLUCK_SYSTEM_PAUSE=20:unplug
+wait=10
+player=playing
+shot=audio-only
+home
+wait=14
+activate
+wait=2
+player=paused
+still
+shot=stopped
+player=press
+player=playing
+moving

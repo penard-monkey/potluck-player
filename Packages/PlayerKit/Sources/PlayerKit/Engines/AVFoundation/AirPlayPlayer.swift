@@ -63,6 +63,8 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     /// Whether `play` was asked for: false while only `prepare`d.
     private var wantsToPlay = false
     private var isReady = false
+    /// Whether AVPlayer was told to play this item.
+    private var hasStarted = false
     private var hasPlayed = false
     private var startAt: Duration = .zero
     private var legible: AVMediaSelectionGroup?
@@ -70,6 +72,8 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     public private(set) var rate = 1.0
     private var externalObservation: NSKeyValueObservation?
     private var statusObservation: NSKeyValueObservation?
+    private var controlObservation: NSKeyValueObservation?
+    private var controlCheck: Task<Void, Never>?
 
     /// `forPictureInPicture`: plays for Picture in Picture rather than for
     /// an AirPlay device; it then never sends to one.
@@ -84,6 +88,9 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         surface = layerView
         externalObservation = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.refreshSending() } }
+        }
+        controlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.controlChanged() } }
         }
         let observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 1), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.timePassed(time) }
@@ -115,7 +122,7 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     public func resume() {
         guard item != nil else { return }
         wantsToPlay = true
-        if isReady { player.play() }
+        if isReady { start() }
     }
 
     public func pause() {
@@ -258,6 +265,8 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         let hadItem = item != nil
         item = nil
         isReady = false
+        hasStarted = false
+        controlCheck?.cancel()
         hasPlayed = false
         legible = nil
         audible = nil
@@ -293,7 +302,38 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         continuation.yield(.tracksLoaded)
         onReady?()
         refreshSending()
-        if wantsToPlay { player.play() }
+        if wantsToPlay { start() }
+    }
+
+    private func start() {
+        hasStarted = true
+        player.play()
+    }
+
+    /// AVPlayer was paused or started: by the app, or by the system
+    /// (headphones unplugged, a call) or an AirPlay device's own remote,
+    /// which the app is then told of.
+    private func controlChanged() {
+        guard differsFromWhatWasAsked, let item else { return }
+        controlCheck?.cancel()
+        controlCheck = Task { [weak self] in
+            // At a stream's end AVPlayer pauses just before it says so.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self, self.item === item, self.differsFromWhatWasAsked else { return }
+            // An AirPlay device let go of: the app hands playback back.
+            if !self.isForPictureInPicture, !self.isSendingToDevice { return }
+            self.wantsToPlay.toggle()
+            self.continuation.yield(self.wantsToPlay ? .resumed : .paused)
+        }
+    }
+
+    private var differsFromWhatWasAsked: Bool {
+        guard item != nil, isReady, hasStarted else { return false }
+        switch player.timeControlStatus {
+        case .paused: return wantsToPlay
+        case .playing: return !wantsToPlay
+        default: return false
+        }
     }
 
     private func timePassed(_ time: CMTime) {

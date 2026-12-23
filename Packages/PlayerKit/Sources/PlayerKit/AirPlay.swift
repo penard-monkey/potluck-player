@@ -49,6 +49,11 @@ public final class AirPlay {
     /// listener, the playback in progress.
     @ObservationIgnored public var onRouteChange: ((_ mayHaveChosen: Bool) -> Void)?
 
+    /// Called when the system takes the sound from what plays, or gives it
+    /// back (iPhone and iPad). One listener, the playback in progress.
+    @ObservationIgnored public var onSoundEvent: ((SoundEvent) -> Void)?
+
+    @ObservationIgnored private var interruptionObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var routeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var externalObservation: NSKeyValueObservation?
 
@@ -84,8 +89,20 @@ public final class AirPlay {
         if routeObserver == nil {
             routeObserver = NotificationCenter.default.addObserver(
                 forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
-            ) { _ in
-                MainActor.assumeIsolated { AirPlay.shared.routeChanged() }
+            ) { note in
+                let lost = Self.lostTheOutput(note)
+                MainActor.assumeIsolated {
+                    AirPlay.shared.routeChanged()
+                    if lost { AirPlay.shared.onSoundEvent?(.outputLost) }
+                }
+            }
+        }
+        if interruptionObserver == nil {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { note in
+                guard let event = Self.interruption(note) else { return }
+                MainActor.assumeIsolated { AirPlay.shared.onSoundEvent?(event) }
             }
         }
         routeName = Self.currentRouteName()
@@ -128,6 +145,29 @@ public final class AirPlay {
         guard name != routeName else { return }
         routeName = name
         onRouteChange?(name != nil)
+    }
+
+    /// Whether what the sound went to is gone: headphones unplugged. An
+    /// AirPlay device let go of is `onRouteChange`'s, and plays on here.
+    private nonisolated static func lostTheOutput(_ note: Notification) -> Bool {
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
+        else { return false }
+        let before = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+        return before?.outputs.contains { $0.portType == .airPlay } != true
+    }
+
+    private nonisolated static func interruption(_ note: Notification) -> SoundEvent? {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw)
+        else { return nil }
+        switch type {
+        case .began: return .interrupted
+        case .ended:
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            return .interruptionEnded(mayResume: AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume))
+        @unknown default: return nil
+        }
     }
 
     private static func currentRouteName() -> String? {

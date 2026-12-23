@@ -25,6 +25,18 @@
 #     relaunch             the app quits for good and starts again
 #     wait=3               three seconds
 #     shot=name            a picture, <folder>/name.png
+#     expect=Play          fails unless something whose name starts so shows;
+#                          gone=Play fails if it does
+#     player=paused        fails unless the player's own button says Play;
+#                          player=playing, unless it says Pause;
+#                          player=press presses it
+#     moving, still        fails unless the time bar's time goes on, or stands
+#     text=Films           a tap on the first thing whose name starts so
+#     field=Host>localhost types into the field of that name
+#     key=space            a hardware keyboard's key: space, left, right,
+#                          escape or return
+#     rotate=landscape     turns the device; rotate=portrait turns it back
+#     swipe=up             swipes the screen; swipe=down the other way
 # NAME=value pairs are the app's launch requests (AGENTS.md), such as
 # POTLUCK_REMOTES and POTLUCK_OPEN; POTLUCK_TOUCH_ARGUMENTS holds launch
 # arguments, such as "-playerEngine vlc".

@@ -1,0 +1,16 @@
+# The film is on the TV over AirPlay (a pretend one) and is paused from
+# outside the app: the button follows, and Play plays on.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_AIRPLAY=Living Room TV
+POTLUCK_SYSTEM_PAUSE=15:halt
+wait=22
+expect=Playing on Living Room TV
+player=paused
+still
+shot=paused-on-tv
+player=press
+wait=2
+moving
+shot=playing-on-tv

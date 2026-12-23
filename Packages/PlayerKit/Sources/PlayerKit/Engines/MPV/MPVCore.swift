@@ -196,6 +196,15 @@ final class MPVCore: @unchecked Sendable {
         }
     }
 
+    /// Whether mpv takes itself to be playing: not paused, seeking,
+    /// waiting for data or between streams. Waits for mpv off the main
+    /// thread.
+    func believesItPlays() async -> Bool {
+        await withCheckedContinuation { continuation in
+            Self.cacheQueue.async { continuation.resume(returning: self.string("core-idle") == "no") }
+        }
+    }
+
     func set(_ property: String, _ value: String) {
         // Through the "set" command, so that this too never waits for mpv.
         command(["set", property, value])

@@ -1,0 +1,13 @@
+# The system stops the sound and says nothing of it: the button still
+# follows what the player does.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_SYSTEM_PAUSE=8:halt
+wait=15
+player=paused
+still
+shot=stopped
+player=press
+player=playing
+moving

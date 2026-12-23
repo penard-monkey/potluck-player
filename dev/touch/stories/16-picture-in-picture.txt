@@ -1,0 +1,21 @@
+# The home gesture while a film plays: it goes on in the Picture in Picture
+# window. It is stopped there from outside, and the button is right back in
+# the app.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_SYSTEM_PAUSE=22:unplug
+wait=9
+home
+wait=6
+shot=in-the-window
+wait=12
+shot=window-after-unplugging
+activate
+wait=4
+player=paused
+still
+shot=back-in-the-app
+player=press
+player=playing
+moving
