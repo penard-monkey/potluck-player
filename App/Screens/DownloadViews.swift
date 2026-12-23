@@ -1123,10 +1123,12 @@ private struct DownloadRow: View {
         }
     }
 
-    /// "Watched" or "Stopped at 12:34"; nil when it was not started.
+    /// "Watched", "Stopped at 12:34", or both when it is being watched
+    /// again; nil when it was not started.
     private func watchedText(_ watch: DownloadWatch) -> String? {
-        if watch.isPlayed { return "Watched" }
-        return watch.position > 0 ? "Stopped at \(Duration.seconds(watch.position).formattedAsTime)" : nil
+        let stopped = watch.position > 0 ? "Stopped at \(Duration.seconds(watch.position).formattedAsTime)" : nil
+        guard watch.isPlayed else { return stopped }
+        return stopped.map { "\($0) · Watched" } ?? "Watched"
     }
 
     private func stalled(_ text: String) -> some View {

@@ -30,6 +30,9 @@ public actor PlaybackSession {
     /// Every history ID the file counts for, `movieID` first. More than one
     /// only for a file holding several episodes.
     private let historyIDs: [MovieID]
+    /// Every ID the title played is known by: it may have been watched
+    /// before under another than it is kept under now.
+    private let otherIDs: [MovieID]
     private let mediaSourceID: String?
     private let runtime: TimeInterval?
 
@@ -66,6 +69,7 @@ public actor PlaybackSession {
         self.movieID = movie.id
         self.copyID = copy.id
         self.historyIDs = [movie.id]
+        self.otherIDs = movie.allIDs
         self.mediaSourceID = copy.sources.first?.id
         self.runtime = copy.runtime
         self.connection = connection
@@ -90,6 +94,7 @@ public actor PlaybackSession {
         self.movieID = episode.id
         self.copyID = copy.id
         self.historyIDs = episode.historyIDs(playing: copy)
+        self.otherIDs = episode.allIDs
         self.mediaSourceID = copy.sources.first?.id
         // The file's length, which for a file of several episodes is all
         // of them.
@@ -102,7 +107,7 @@ public actor PlaybackSession {
     /// Playback started at `position`. Returns whether the server was told.
     @discardableResult
     public func started(at position: Duration) async -> Bool {
-        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs)
+        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
         lastReport = .now
         let state = state(at: position, isPaused: false)
         return await tell { try await $0.send(Paths.reportPlaybackStart(state), timeout: $1) }
@@ -116,7 +121,7 @@ public actor PlaybackSession {
         guard due || isPaused != wasPaused else { return false }
         lastReport = .now
         wasPaused = isPaused
-        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs)
+        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
         let state = state(at: position, isPaused: isPaused)
         return await tell { try await $0.send(Paths.reportPlaybackProgress(state), timeout: $1) }
     }
@@ -126,7 +131,7 @@ public actor PlaybackSession {
     /// a server that has dropped cannot be, and that is fine.
     @discardableResult
     public func stopped(at position: Duration) async -> Bool {
-        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs)
+        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
         let stop = PlaybackStopInfo(
             itemID: copyID.itemID,
             mediaSourceID: mediaSourceID,

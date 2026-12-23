@@ -485,10 +485,11 @@ final class AppModel {
     }
 
     /// Where playing a title would carry on from, in seconds. Zero when it
-    /// was never started or was played to the end.
+    /// was never started or was played to the end. A title watched before
+    /// and stopped partway through again has a place too: finishing it, or
+    /// marking it either way, puts it back to zero.
     func resumePosition(for movie: MergedMovie) -> TimeInterval {
-        guard let entry = watchEntry(for: movie), !entry.isPlayed else { return 0 }
-        return entry.position
+        watchEntry(for: movie)?.position ?? 0
     }
 
     func setPlayed(_ isPlayed: Bool, for movie: MergedMovie) {

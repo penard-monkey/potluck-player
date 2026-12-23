@@ -119,7 +119,7 @@ struct CollectionScreen: View {
                 HStack(spacing: 12) { buttons(next, in: collection, summary: summary) }
                 VStack(alignment: .leading, spacing: 12) { buttons(next, in: collection, summary: summary) }
             }
-            .playAtMenuForPictures(file: PlayableFile(next.film)) { app.play(next.film, in: collection) }
+            .playAtMenuForPictures(file: PlayableFile(next.film)) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
             if summary.playableCount == 0 {
                 Label("Nothing in this collection can be played now: no server holding it is online.", systemImage: "wifi.slash")
                     .font(.callout)
@@ -144,7 +144,8 @@ struct CollectionScreen: View {
         _ next: CollectionSummary.Next, in collection: LibraryIndex.Collection, summary: CollectionSummary
     ) -> some View {
         Button {
-            app.play(next.film, in: collection)
+            // All watched: it says so, and starts over.
+            app.play(next.film, in: collection, fromBeginning: next.kind == .again)
         } label: {
             Label(next.buttonTitle, systemImage: "play.fill")
                 .lineLimit(1)
@@ -157,7 +158,7 @@ struct CollectionScreen: View {
         // Held, the sizes to play at until the app quits.
         .contextMenu {
             if next.film.isPlayable {
-                PlayAtItems(file: PlayableFile(next.film)) { app.play(next.film, in: collection) }
+                PlayAtItems(file: PlayableFile(next.film)) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
             }
         }
 

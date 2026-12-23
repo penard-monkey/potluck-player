@@ -102,10 +102,13 @@ public actor WatchHistoryStore {
     /// Remembers where playback of a film has got to.
     ///
     /// Past nine tenths of the film it counts as played, and the next play
-    /// starts from the beginning.
+    /// starts from the beginning. One played before stays played, also when
+    /// that was kept under another of its IDs (`otherIDs`).
     @discardableResult
-    public func record(position: TimeInterval, duration: TimeInterval?, for id: MovieID) -> WatchEntry {
-        let previous = saved[id]
+    public func record(
+        position: TimeInterval, duration: TimeInterval?, for id: MovieID, otherIDs: [MovieID] = []
+    ) -> WatchEntry {
+        let previous = entry(for: [id] + otherIDs)
         let length = duration ?? previous?.duration
         var entry = WatchEntry(
             id: id,
@@ -154,13 +157,20 @@ public actor WatchHistoryStore {
     /// `ids` are the history IDs of every episode in the file, the one being
     /// played first (`MergedEpisode.historyIDs(playing:)`). The position is
     /// kept under the first. Once the file counts as played, every episode
-    /// in it does.
+    /// in it does, and none keeps a place in it. `otherIDs` are the first
+    /// one's own, as for a film.
     @discardableResult
-    public func record(position: TimeInterval, duration: TimeInterval?, forEpisodes ids: [MovieID]) -> WatchEntry? {
+    public func record(
+        position: TimeInterval, duration: TimeInterval?, forEpisodes ids: [MovieID], otherIDs: [MovieID] = []
+    ) -> WatchEntry? {
         guard let first = ids.first else { return nil }
-        let entry = record(position: position, duration: duration, for: first)
-        if entry.isPlayed {
-            let rest = ids.dropFirst().filter { saved[$0]?.isPlayed != true || saved[$0]?.origin != .app }
+        let entry = record(position: position, duration: duration, for: first, otherIDs: otherIDs)
+        // Only at its end: played before and started again, or partway
+        // through, says nothing of the rest.
+        if entry.isPlayed, entry.position == 0, position > 0 {
+            let rest = ids.dropFirst().filter {
+                saved[$0]?.isPlayed != true || saved[$0]?.origin != .app || saved[$0]?.position != 0
+            }
             setPlayed(true, for: Array(rest))
         }
         return entry

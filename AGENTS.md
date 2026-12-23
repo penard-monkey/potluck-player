@@ -1488,6 +1488,13 @@ In the app:
 - **"Continue Watching"** (`AppModel.continueWatching`) is the next episode
   of every started show (`NextEpisode`, from the app's history) and films
   stopped partway through, most recently watched first.
+- **Watched and stopped partway are not opposites**: watching a film or an
+  episode again keeps it watched and keeps the place (`isPlayed` with a
+  `position`), so it offers Resume and is in Continue Watching until it is
+  finished or marked. No schema change: the entry always held both. A
+  place the server has for something watched is imported too. Never hide
+  a place because `isPlayed` is true. A collection or show watched to the
+  end still starts over from its first.
 - A season with nothing online and an episode with no copy online are greyed
   out with the reason; marking watched works on an episode, a season or the
   whole show, and never writes to a server.
