@@ -1189,7 +1189,7 @@ which keeps its styling).
   themselves, but MPEG-TS has none: AirPlay asks for MP4 segments for
   these files. Downloads are one MP4 and keep it. The "Potluck Shape" films
   (dev/README.md) and `PictureShapeTests` in PlayerKit check it; the dev
-  servers use x264, so the story 34 alone would not have shown it.
+  servers use x264, so the story 38 alone would not have shown it.
 - **The setting is per kind of network**, in the servers screen beside the
   languages (`PlaybackSettings.quality(for:)`, from `RemoteAddress.network`
   of the address in use): at home Original, away (Tailscale or the
