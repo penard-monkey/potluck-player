@@ -613,6 +613,15 @@ private struct AddressesScreen: View {
 }
 
 private extension View {
+    #if !os(macOS)
+    /// The iPad shows a number pad in a popover, and the first tap outside
+    /// a popover only closes it: tapping the next field did nothing. Its
+    /// whole keyboard, opened at the numbers, has no such thing.
+    static var portKeyboard: UIKeyboardType {
+        UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad
+    }
+    #endif
+
     /// A field for addresses and names: no capitals, no corrections.
     func plainEntry(numeric: Bool = false) -> some View {
         #if os(macOS)
@@ -620,7 +629,7 @@ private extension View {
         #else
         autocorrectionDisabled()
             .textInputAutocapitalization(.never)
-            .keyboardType(numeric ? .numberPad : .URL)
+            .keyboardType(numeric ? Self.portKeyboard : .URL)
         #endif
     }
 }

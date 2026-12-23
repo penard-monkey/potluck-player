@@ -1,6 +1,6 @@
 # A new iPad: the app is opened for the first time, a server's address and
-# account are typed in, and its films show. The number pad of Port floats,
-# and the first tap anywhere else only closes it.
+# account are typed in, and its films show. One tap goes from any field to
+# any other.
 fresh
 wait=3
 expect=No servers yet
@@ -13,9 +13,20 @@ wait=1
 field=192.168>127.0.0.1
 field=8096>8196
 expect=Sign In with Quick Connect
-shot=number-pad
-text=Or with a Password
-wait=1
+shot=port-keyboard
+enter=Name
+focused=Name
+shot=on-to-the-name
+enter=8196
+focused=8196
+enter=Optional
+focused=Optional
+enter=8196
+enter=127.0.0.1
+focused=127.0.0.1
+enter=8196
+enter=Password
+focused=Password
 field=Name>viewer
 field=Password>potluck-dev
 shot=form-filled

@@ -699,7 +699,9 @@ ID and the account's (`RemoteID`), never an address.
   `[fd7a::1]:8096`, a browser's `…/web/#/home.html`); what it holds beyond a
   host wins over the other fields and is moved into them on a paste, on
   Return and on sending. The line under the fields says what it connects to.
-  `RemoteAddress.parse` reads it.
+  `RemoteAddress.parse` reads it. Port's keyboard on the iPad is the full
+  one at its numbers: the number pad there is a popover, whose first tap
+  outside only closes it.
 - **Plain http to the internet is refused before anything is sent**
   (`RemoteAddress.needsHTTPS`: http to an address of kind `.other`), by the
   form, the store and `RemoteConnection`, so no token goes there: the form
