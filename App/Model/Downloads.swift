@@ -427,6 +427,22 @@ struct LaunchEpisodeDownload: Equatable {
 }
 
 extension AppModel {
+    /// Plays a finished download whose title is no longer in the library,
+    /// from its file, with what was noted when it was downloaded. History is
+    /// kept under the name it was downloaded with, and nothing follows it.
+    func playOnItsOwn(_ download: Download) {
+        // "S1 E3 · Name" gives the episode's name; the number is in its ID.
+        let name = download.detail.map { detail in
+            detail.firstRange(of: " · ").map { String(detail[$0.upperBound...]) } ?? detail
+        }
+        guard let entry = download.entryOnItsOwn(episodeTitle: name) else { return }
+        Log.app("Playing a download whose title is not in the library")
+        switch entry {
+        case let .film(film): play(film)
+        case let .episode(episode, show): play(episode, of: show)
+        }
+    }
+
     // MARK: What of the downloads is watched
 
     /// The names a download's film or episodes are kept under in history,

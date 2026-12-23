@@ -1832,6 +1832,12 @@ written to a server.
   catalog knows and, with the title gone from the library, under the ID it
   was downloaded with, so it needs no server online. A file of several
   episodes counts as watched once all of them are.
+- **A download whose title has left the library still plays**, from its
+  file (`Download.entryOnItsOwn` in the core, `AppModel.playOnItsOwn`): a
+  stand-in film or episode made from what the download kept, with no
+  server's copy to go to, its history under the ID it was downloaded
+  with. Nothing follows it: a film plays alone, an episode in a show of
+  its own, so Next is greyed and the player closes at the end.
 - **A download's menu** (held, and on the iPhone and iPad a swipe from the
   left) has Go to Film or Go to Show and Mark as Watched; a show's and a
   season's menu have Go to Show and Mark Episodes as Watched, for the
