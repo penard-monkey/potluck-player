@@ -1,0 +1,20 @@
+# A playlist plays on the TV (a pretend one) with the app in the background.
+# The next film is a download whose server has gone, which the TV cannot
+# fetch: Next goes to the one after it, on the server still there.
+offline=a@30
+POTLUCK_DOWNLOAD=Subtitle Names@original
+POTLUCK_PLAYLIST=Night;Big Buck;Subtitle Names;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_AIRPLAY=Living Room TV
+POTLUCK_PRESS=80:next
+wait=24
+ontv=Big Buck Bunny
+home
+wait=85
+activate
+wait=1
+ontv=Elephants Dream
+player=playing
+moving
+shot=stepped-over

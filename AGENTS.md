@@ -513,7 +513,13 @@ worktrees run --slot gate -- scripts/tv-remote 'Apple TV 4K (4th generation)' \
   in the engine picker. `PlaybackModel` hands over to it when a device takes
   the picture and back when it is let go of; it plays the server's converted
   version (`RemoteConnection.airPlayStreamURL`), since the TV fetches it
-  itself. Not on the Apple TV. `POTLUCK_AIRPLAY='Living Room TV'` (and
+  itself. **A download is sent as a server's copy of the same title**, when
+  one is online (`PlaybackModel.onlineCopy`), and its file plays again when
+  the picture is handed back or that server stops with no other left. With
+  none online the AirPlay button is hidden (`offersAirPlay`); with a device
+  already chosen it then plays here, except a file AVPlayer opens (MP4),
+  which is given to AVPlayer as before. Not on the Apple TV.
+  `POTLUCK_AIRPLAY='Living Room TV'` (and
   `POTLUCK_AIRPLAY_AT=15:40`) pretends a device in a debug build; never cast
   to a real receiver on the network without asking its owner.
   docs/player-engines.md, "AirPlay".
@@ -903,6 +909,10 @@ bar.
   picture that comes back (`PlaybackModel.mayPlayHere`,
   `handBack(unseen:)`; stories 31 and 32, with the pretend device).
   **Untried on a device**: a real TV with the iPad locked.
+- **No window while on an AirPlay device**, as with audio only: it is let
+  go of and made again when the picture is handed back
+  (`windowNeedChanged`). An armed one opened as the app left, and the
+  list went on in it instead of on the TV.
 - **The log** says when the window opens and closes and which engine
   plays; `Picture in Picture did not open (<domain> <code>)` gives the
   system's reason. A layer with nothing in it is refused
@@ -967,14 +977,19 @@ with Next and Previous and with the countdown at the end of each entry.
   for them: its app does not take Now Playing, and the remote's left and
   right stay the 10 and 30 second skips.
 - **Away from the player** (iPhone, iPad) `EntryChange`, in the core, says
-  how the list goes on. **Audio only in the background or locked**, and
-  **Picture in Picture**: an entry's end starts the next at once, with no
-  countdown, and Next and Previous work (Lock Screen, headphones). An
+  how the list goes on. **Audio only or an AirPlay device with the app in
+  the background or locked**, and **Picture in Picture**: an entry's end
+  starts the next at once, with no countdown, and Next and Previous work (Lock Screen, headphones). An
   entry that cannot be played is stepped over there, since nobody sees the
-  message; in front the player still says so and stops. **Anything else in
-  the background** (a picture without the window, which is paused, or
-  AirPlay) waits until the app is in front, and so does a window whose
-  next entry is a download AVPlayer cannot open with no server online. The
+  message; in front the player still says so and stops. **On an AirPlay
+  device in the background** a download no server online holds is stepped
+  over too (`PlaybackModel.nextStep`), since the device cannot fetch it; when
+  nothing else is left, the list waits there for the app. The next entry
+  goes to the same device even if the system names none between two streams
+  (`Carryover.wasOnDevice`), and is paused here if it does not take the
+  picture. **A picture in the background without the window**, which is
+  paused, waits until the app is in front, and so does a window whose next
+  entry is a download AVPlayer cannot open with no server online. The
   window's own controls have no next or previous. The sleep timer's "end
   of this" stops there as it does in front.
 - **The silence between two entries is the danger**: in the background the
@@ -989,10 +1004,12 @@ with Next and Previous and with the countdown at the end of each entry.
   network, and a download with a picture plays its sound (mpv made in the
   background has its picture off) until the app is in front.
 - Tried in the iPad simulator, in the background by the home gesture, on
-  mpv and VLC, streams and downloads. The simulator suspends nothing and
+  mpv and VLC, streams and downloads, and with the pretend AirPlay device
+  (stories 34 and 35). The simulator suspends nothing and
   has no lock: **untried on a device** are a locked screen, the Lock
-  Screen's and headphones' buttons, a slow server between entries, and
-  another app's sound coming back in the gap.
+  Screen's and headphones' buttons, a slow server between entries, a real
+  TV going from one entry to the next with the iPad locked, and another
+  app's sound coming back in the gap.
 - The log says the entry's number and the list's length, never a title.
 - `POTLUCK_PRESS=12:next,24:previous` presses them, that many seconds
   after playback starts; `POTLUCK_FROM_COLLECTION=Blender` with
@@ -1112,8 +1129,8 @@ which keeps its styling).
   and tried again after `subtitleRetryInterval` (ten minutes). The file
   is not fetched again.
 - Played from a download, they go to the engine with the file
-  (`DownloadsModel.subtitles(for:)`). AirPlay is not offered from a
-  download, and Picture in Picture shows none of them (AVPlayer).
+  (`DownloadsModel.subtitles(for:)`). AirPlay and Picture in Picture show
+  none of them (AVPlayer).
 - **Encodings: Jellyfin hands every text subtitle over as UTF-8**
   (12.4, tried with the dev film "Subtitle Encodings": UTF-8 with and
   without BOM, UTF-16, Windows-1252 and -1251, KOI8-R, Big5, GBK,
@@ -1747,7 +1764,7 @@ written to a server.
   `PlaybackModel` plays the file through the same engines, with a
   `PlaybackSession` that has no connection: history is kept as usual and
   no server is told. If the file does not play, a server's copy takes over.
-  AirPlay is not offered from a download.
+  An AirPlay device gets a server's copy instead (see "Playback engines").
 - **On the iPhone and iPad, every remaining segment is handed to the
   background session when the app leaves the front**
   (`DownloadManager.setQueuesAhead`, from the scene going inactive, not

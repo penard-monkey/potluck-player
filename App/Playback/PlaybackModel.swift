@@ -88,6 +88,10 @@ final class PlaybackModel: Identifiable {
         /// An AirPlay route is chosen that did not take the picture (a
         /// speaker): the next entry is not offered to it again.
         var staysHere = false
+        /// The picture was on an AirPlay device. In the background the next
+        /// entry goes to it even if the system names no device just then,
+        /// between two streams.
+        var wasOnDevice = false
     }
 
     let item: Item
@@ -140,7 +144,11 @@ final class PlaybackModel: Identifiable {
         didSet { keepScreenOn() }
     }
     private(set) var output: Output = .here {
-        didSet { if output != oldValue { pictureInPictureStateChanged() } }
+        didSet {
+            guard output != oldValue else { return }
+            windowNeedChanged()
+            pictureInPictureStateChanged()
+        }
     }
     #if os(iOS)
     /// Whether the picture is in the Picture in Picture window.
@@ -183,7 +191,7 @@ final class PlaybackModel: Identifiable {
     private(set) var isAudioOnly = false {
         didSet {
             guard isAudioOnly != oldValue else { return }
-            audioOnlyChanged()
+            windowNeedChanged()
             // Nothing to watch: the screen may sleep, or the device lock.
             keepScreenOn()
         }
@@ -251,13 +259,14 @@ final class PlaybackModel: Identifiable {
     /// Where they are kept while this plays: removed when it ends.
     @ObservationIgnored private let subtitlesFolder = FileManager.default.temporaryDirectory
         .appending(path: "Subtitles-\(UUID().uuidString)", directoryHint: .isDirectory)
-    @ObservationIgnored private var isPlayingLocal = false
+    private var isPlayingLocal = false
     @ObservationIgnored private let screen = ScreenAwake()
     /// Between `begin()` and `finish()`.
     @ObservationIgnored private var isRunning = false
     /// The entry before this one played the sound alone (`Carryover`).
     @ObservationIgnored private let followsAudioOnly: Bool
     @ObservationIgnored private let staysHere: Bool
+    @ObservationIgnored private let followsDevice: Bool
 
     init(
         item: Item, startAt: Duration, player: any Player, app: AppModel, carrying carryover: Carryover = Carryover(),
@@ -269,6 +278,7 @@ final class PlaybackModel: Identifiable {
         trackOverride = carryover.tracks
         followsAudioOnly = carryover.isAudioOnly
         staysHere = carryover.staysHere
+        followsDevice = carryover.wasOnDevice
         // Until its stream is chosen, which says for sure.
         isAudioOnly = carryover.isAudioOnly
         switch item {
@@ -298,7 +308,7 @@ final class PlaybackModel: Identifiable {
     var carryover: Carryover {
         Carryover(
             rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer,
-            isAudioOnly: isAudioOnly, staysHere: isAudioOnly && output == .here
+            isAudioOnly: isAudioOnly, staysHere: isAudioOnly && output == .here, wasOnDevice: isOnDevice
         )
     }
 
@@ -333,7 +343,8 @@ final class PlaybackModel: Identifiable {
             },
         ]
         Task {
-            if let localFile {
+            // An AirPlay device is given a server's copy, not the download.
+            if let localFile, !(isOnDevice && firstCopy != nil) {
                 #if os(iOS)
                 // A download AVPlayer cannot open is left for a server's
                 // copy while the picture is in the window.
@@ -419,19 +430,7 @@ final class PlaybackModel: Identifiable {
         logName = app.logName(copy.remoteID)
         conversion = stream.isConverted ? (connection, playSessionID) : nil
         isAudioOnly = stream.level == .audioOnly
-        let session: PlaybackSession
-        switch (item, copy) {
-        case let (.episode(entry, _), .episode(file)):
-            session = PlaybackSession(
-                episode: entry.episode, copy: file, connection: connection, history: app.history,
-                playSessionID: playSessionID, isConverted: stream.isConverted
-            )
-        case let (.film(entry), .film(file)):
-            session = PlaybackSession(
-                movie: entry.movie, copy: file, connection: connection, history: app.history,
-                playSessionID: playSessionID, isConverted: stream.isConverted
-            )
-        default:
+        guard let session = makeSession(for: copy, on: connection, playSessionID: playSessionID, isConverted: stream.isConverted) else {
             fail("This file could not be played.")
             return
         }
@@ -447,6 +446,26 @@ final class PlaybackModel: Identifiable {
         player.play(stream.url, from: position, subtitles: stream.subtitles)
         let start = position
         Task { await session.started(at: start) }
+    }
+
+    /// The session that saves the place and tells the copy's server.
+    private func makeSession(
+        for copy: Copy, on connection: RemoteConnection, playSessionID: String, isConverted: Bool
+    ) -> PlaybackSession? {
+        switch (item, copy) {
+        case let (.episode(entry, _), .episode(file)):
+            PlaybackSession(
+                episode: entry.episode, copy: file, connection: connection, history: app.history,
+                playSessionID: playSessionID, isConverted: isConverted
+            )
+        case let (.film(entry), .film(file)):
+            PlaybackSession(
+                movie: entry.movie, copy: file, connection: connection, history: app.history,
+                playSessionID: playSessionID, isConverted: isConverted
+            )
+        default:
+            nil
+        }
     }
 
     /// Plays the downloaded file. History is kept as for a server's copy,
@@ -809,7 +828,7 @@ final class PlaybackModel: Identifiable {
             Log.playback("\(logItem) played to the end")
             phase = .ended
             #if os(iOS)
-            if sitting != nil, isAudioOnly || isInPictureInPicture { BackgroundTime.shared.begin() }
+            if sitting != nil, isAudioOnly || isInPictureInPicture || isOnDevice { BackgroundTime.shared.begin() }
             #endif
             // The very end counts as played whatever the catalog's length.
             let saving = Task { [session, position, duration, history = app.history, ids = historyIDs] in
@@ -953,6 +972,13 @@ final class PlaybackModel: Identifiable {
                 log: "Carrying on from \(logFrom) to \(logTo)"
             )
             await start(next)
+        } else if isOnDevice, localFile != nil {
+            // The TV had a server's copy; the download is still here.
+            Log.playback("No other copy online for the AirPlay device; carrying on from the download")
+            show("\(from) stopped responding. Carrying on from your download.", log: "\(logFrom) stopped responding")
+            #if !os(tvOS)
+            await handBack(unseen: !isOnScreen)
+            #endif
         } else if dropped.isEmpty {
             fail("This file could not be played.")
         } else {
@@ -1181,7 +1207,8 @@ final class PlaybackModel: Identifiable {
         countdownTask?.cancel()
         Task {
             // Looked up again: its server may have gone since the offer.
-            if let fresh = app.playlistCatalog.current(next), fresh.isPlayable, let index = sitting.queue.index(of: next) {
+            if let fresh = app.playlistCatalog.current(next), fresh.isPlayable, change(to: fresh) != .whenInFront,
+               let index = sitting.queue.index(of: next) {
                 await app.playOn(from: self, with: fresh, in: sitting.moving(to: index, from: item, having: historyIDs))
             } else if !offerNext() {
                 app.closePlayback()
@@ -1231,9 +1258,7 @@ final class PlaybackModel: Identifiable {
     /// one has ended. Its place is saved as when the player closes.
     func skipToNext() {
         guard offersNextAndPrevious, let sitting = currentSitting else { return }
-        let step = sitting.queue.step(
-            after: sitting.index, covered: sitting.covered.union(historyIDs), current: app.playlistCatalog.current
-        )
+        let step = nextStep(in: sitting)
         guard let index = step.next, let entry = step.entry else {
             show(step.skipped.isEmpty
                 ? "This is the last \(sitting.entryName) in \(sitting.listName)."
@@ -1250,7 +1275,7 @@ final class PlaybackModel: Identifiable {
     func skipToPrevious() {
         guard offersNextAndPrevious, let sitting = currentSitting else { return }
         switch sitting.queue.back(
-            from: sitting.index, at: positionForPrevious, playing: Set(historyIDs), current: app.playlistCatalog.current
+            from: sitting.index, at: positionForPrevious, playing: Set(historyIDs), current: { self.stateForDevice($0) }
         ) {
         case .restart:
             Log.playback("Previous: back to the start")
@@ -1264,6 +1289,27 @@ final class PlaybackModel: Identifiable {
                 ? "This is the first \(sitting.entryName) in \(sitting.listName)."
                 : "Nothing before this in \(sitting.listName) can be played now.")
         }
+    }
+
+    /// The list's next entry that can be played where the person is. On an
+    /// AirPlay device in the background, what only this device can play (a
+    /// download no server online holds) is stepped over; with nothing else
+    /// left, it is the next one, and waits for the app.
+    private func nextStep(in sitting: PlaybackSitting) -> PlaybackQueue.Step {
+        let covered = sitting.covered.union(historyIDs)
+        if isOnDevice, !isOnScreen {
+            let step = sitting.queue.step(after: sitting.index, covered: covered) { self.stateForDevice($0) }
+            if step.next != nil { return step }
+        }
+        return sitting.queue.step(after: sitting.index, covered: covered, current: app.playlistCatalog.current)
+    }
+
+    /// An entry as it is now, or nil when the AirPlay device in use with
+    /// the app in the background cannot show it.
+    private func stateForDevice(_ entry: Item) -> Item? {
+        let now = app.playlistCatalog.current(entry)
+        guard isOnDevice, !isOnScreen else { return now }
+        return now.flatMap { $0.serversCopy == nil ? nil : $0 }
     }
 
     /// False, with a word in the log, when `entry` cannot start where the
@@ -1286,7 +1332,8 @@ final class PlaybackModel: Identifiable {
         }
         return EntryChange(
             place: place, soundAlone: isAudioOnly && output == .here, inWindow: isInPictureInPicture,
-            windowCanShow: isInPictureInPicture && pictureInPictureCanShow(entry)
+            windowCanShow: isInPictureInPicture && pictureInPictureCanShow(entry),
+            onDevice: isOnDevice, deviceCanShow: entry.serversCopy != nil
         )
         #else
         return .countdown
@@ -1294,12 +1341,23 @@ final class PlaybackModel: Identifiable {
     }
 
     /// Whether this plays with nobody looking at the player: the sound
-    /// alone in the background, or the picture in the window.
+    /// alone or an AirPlay device in the background, or the picture in the
+    /// window.
     private var isAway: Bool {
         #if os(iOS)
-        isInPictureInPicture || (isAudioOnly && output == .here && UIApplication.shared.applicationState == .background)
+        isInPictureInPicture || (((isAudioOnly && output == .here) || isOnDevice) && !isOnScreen)
         #else
         false
+        #endif
+    }
+
+    /// Whether the stream goes to an AirPlay device, or was started for one
+    /// that has not taken the picture yet.
+    private var isOnDevice: Bool {
+        #if os(tvOS)
+        false
+        #else
+        output != .here && player is AirPlayPlayer
         #endif
     }
 
@@ -1334,9 +1392,7 @@ final class PlaybackModel: Identifiable {
     /// follows this one: a lone film, a special, the last of the list.
     private func offerNext() -> Bool {
         guard let sitting = currentSitting else { return false }
-        let step = sitting.queue.step(
-            after: sitting.index, covered: sitting.covered.union(historyIDs), current: app.playlistCatalog.current
-        )
+        let step = nextStep(in: sitting)
         let skipped = step.skipped
         guard let next = step.entry else {
             guard let first = skipped.first else { return false }
@@ -1387,6 +1443,12 @@ final class PlaybackModel: Identifiable {
                     try? await Task.sleep(for: .seconds(1))
                     left -= 1
                 case .whenInFront:
+                    // Offered in front, and left for the background since:
+                    // the AirPlay device may have another it can show.
+                    if let sitting = self.currentSitting, let other = self.nextStep(in: sitting).entry, other.allIDs != next.allIDs {
+                        _ = self.offerNext()
+                        return
+                    }
                     if !saidWaiting { Log.playback("The next entry waits until the app is in front") }
                     saidWaiting = true
                     #if os(iOS)
@@ -1430,6 +1492,17 @@ final class PlaybackModel: Identifiable {
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
             if !Task.isCancelled { self?.notice = nil }
+        }
+    }
+}
+
+extension PlaylistEntry {
+    /// The copy a server would play it from now; nil when no server holding
+    /// it answers, downloaded or not.
+    fileprivate var serversCopy: PlaybackModel.Copy? {
+        switch self {
+        case let .film(entry): entry.nearestCopy.map(PlaybackModel.Copy.film)
+        case let .episode(entry, _): entry.nearestCopy.map(PlaybackModel.Copy.episode)
         }
     }
 }
@@ -1495,7 +1568,34 @@ extension PlaybackModel {
 /// reached. When the device is let go of, it is handed back to the
 /// everyday engine. A device that never takes the picture (a speaker, or
 /// "this Mac" chosen again) changes nothing.
+///
+/// The device fetches its stream from a server, so for a download it is
+/// given a server's copy of the same title, when one is online, and the
+/// download plays again once it is handed back.
 extension PlaybackModel {
+    /// Whether the player shows the AirPlay button: not for a download no
+    /// server online holds.
+    var offersAirPlay: Bool {
+        !isPlayingLocal || output != .here || onlineCopy != nil
+    }
+
+    /// The copy a server would play this from now.
+    private var onlineCopy: Copy? {
+        (app.playlistCatalog.current(item) ?? item).serversCopy
+    }
+
+    /// Containers AVPlayer opens as they are.
+    private static let playableContainers: Set<String> = ["mp4", "m4v", "mov"]
+
+    fileprivate static func avPlayerOpens(_ container: String?) -> Bool {
+        guard let container else { return false }
+        return container.lowercased().split(separator: ",").contains { playableContainers.contains(String($0)) }
+    }
+
+    fileprivate static func avPlayerOpens(_ file: URL) -> Bool {
+        playableContainers.contains(file.pathExtension.lowercased())
+    }
+
     /// How long a device has to take the picture before it counts as not
     /// taking it.
     private static let airPlayPatience: Duration = .seconds(10)
@@ -1515,7 +1615,11 @@ extension PlaybackModel {
         // A device is already chosen: the film goes straight to it.
         // Not when a speaker is chosen that only takes the sound, nor when
         // the picture is in the Picture in Picture window.
-        guard airPlay.isRouted, !staysHere, !(player is AirPlayPlayer) else { return }
+        guard airPlay.isRouted || (followsDevice && !isOnScreen), !staysHere, !(player is AirPlayPlayer) else { return }
+        if let localFile, firstCopy == nil, !Self.avPlayerOpens(localFile) {
+            Log.playback("An AirPlay device is chosen, and no server online holds this download: playing it here")
+            return
+        }
         Log.playback("An AirPlay device is chosen; starting there")
         player.stop()
         let sender = AirPlayPlayer()
@@ -1550,7 +1654,8 @@ extension PlaybackModel {
     /// Readies the stream for the device that may have been chosen, and
     /// hands over once it has taken the picture.
     private func offerToAirPlay() async {
-        guard let copy, phase == .playing || phase == .paused, !isChangingCopy,
+        let before = self.copy?.id
+        guard let copy = self.copy ?? (isPlayingLocal ? onlineCopy : nil), phase == .playing || phase == .paused, !isChangingCopy,
               let connection = try? await app.store.connection(for: copy.remoteID),
               let url = connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
         else { return }
@@ -1561,7 +1666,7 @@ extension PlaybackModel {
         let sending = await waitUntilSending(sender)
         guard candidate === sender else { return }
         candidate = nil
-        guard sending, copy.id == self.copy?.id, phase == .playing || phase == .paused else {
+        guard sending, before == self.copy?.id, phase == .playing || phase == .paused else {
             sender.stop()
             output = .here
             Log.playback("No AirPlay device took the picture; playing on here")
@@ -1570,6 +1675,7 @@ extension PlaybackModel {
 
         let wasPaused = isPaused
         player.stop()
+        if isPlayingLocal { leaveDownload(for: copy, on: connection) }
         // The device fetches its own stream: the conversion this screen
         // played, if any, is over, and there is no quality to choose.
         if let leaving = conversion {
@@ -1591,6 +1697,25 @@ extension PlaybackModel {
         output = .airPlay(AirPlay.shared.deviceName)
         Log.playback("Sending to an AirPlay device from \(logName) at \(position.formattedAsTime)")
         warnIfOutOfReach(connection.address)
+    }
+
+    /// The device plays `copy` in place of the download, whose file stays
+    /// for when it is handed back.
+    private func leaveDownload(for copy: Copy, on connection: RemoteConnection) {
+        let leaving = session
+        let reached = position
+        let session = makeSession(for: copy, on: connection, playSessionID: UUID().uuidString, isConverted: false)
+        self.session = session
+        Task {
+            await leaving?.stopped(at: reached)
+            await session?.started(at: reached)
+        }
+        isPlayingLocal = false
+        streamSubtitles = []
+        self.copy = copy
+        streamAddress = connection.address
+        serverName = app.serverName(copy.remoteID)
+        logName = app.logName(copy.remoteID)
     }
 
     /// After starting straight on a device: if it has not taken the picture
@@ -1646,7 +1771,7 @@ extension PlaybackModel {
     /// Paused when nobody would see it: `unseen`, a device let go of with
     /// the app in the background, or still there now.
     fileprivate func handBack(unseen: Bool = false) async {
-        guard player is AirPlayPlayer, let local = Engine.makePlayer() else { return }
+        guard let sender = player as? AirPlayPlayer, let local = Engine.makePlayer() else { return }
         let wasPaused = isPaused
         player.stop()
         #if os(iOS)
@@ -1656,11 +1781,19 @@ extension PlaybackModel {
         if rate != 1 { local.setRate(rate) }
         output = .here
         listen(to: local)
-        if isPlayingLocal, let localFile {
+        if let localFile, isPlayingLocal || !sender.isForPictureInPicture {
             Log.playback("Playing here again from the download at \(position.formattedAsTime)")
-            phase = .loading
-            lastMovement = .now
-            local.play(localFile, from: position, subtitles: streamSubtitles)
+            if isPlayingLocal {
+                phase = .loading
+                lastMovement = .now
+                local.play(localFile, from: position, subtitles: streamSubtitles)
+            } else {
+                // The device played a server's copy of it.
+                let reached = position
+                if let leaving = session { Task { await leaving.stopped(at: reached) } }
+                session = nil
+                startLocal(localFile)
+            }
             if wasPaused || staysPaused(unseen: unseen) { local.pause(); phase = .paused }
             return
         }
@@ -1741,14 +1874,6 @@ extension PlaybackModel {
     /// How long the AVPlayer has to open the stream.
     private static let pictureInPicturePatience: Duration = .seconds(20)
 
-    /// Containers AVPlayer opens as they are.
-    private static let playableContainers: Set<String> = ["mp4", "m4v", "mov"]
-
-    private static func avPlayerOpens(_ container: String?) -> Bool {
-        guard let container else { return false }
-        return container.lowercased().split(separator: ",").contains { playableContainers.contains(String($0)) }
-    }
-
     /// Whether the player's button can open the window now.
     var canEnterPictureInPicture: Bool {
         guard pictureInPicture != nil, output == .here, !isInPictureInPicture, !isAudioOnly else { return false }
@@ -1766,19 +1891,11 @@ extension PlaybackModel {
         pictureInPicture?.start()
     }
 
-    fileprivate static func avPlayerOpens(_ file: URL) -> Bool {
-        playableContainers.contains(file.pathExtension.lowercased())
-    }
-
     /// Whether the window can go on to `entry`: from a server, which
     /// converts what AVPlayer does not open, or from a download AVPlayer
     /// opens.
     fileprivate func pictureInPictureCanShow(_ entry: Item) -> Bool {
-        let isOnline = switch entry {
-        case let .film(film): film.nearestCopy != nil
-        case let .episode(episode, _): episode.nearestCopy != nil
-        }
-        return isOnline || app.downloads.file(for: entry.allIDs).map(Self.avPlayerOpens) == true
+        entry.serversCopy != nil || app.downloads.file(for: entry.allIDs).map(Self.avPlayerOpens) == true
     }
 
     /// Once the entry gone on to plays, or waits for a server, the app
@@ -1817,11 +1934,11 @@ extension PlaybackModel {
         Log.playback("Engine: AVPlayer, for Picture in Picture; the window stays open")
     }
 
-    /// The sound alone has no window: the system opened an armed one as
-    /// the app went even with automatic opening turned off. It comes back
-    /// with the picture.
-    fileprivate func audioOnlyChanged() {
-        if isAudioOnly {
+    /// The sound alone has no window, nor has a picture on an AirPlay
+    /// device: the system opened an armed one as the app went even with
+    /// automatic opening turned off. It comes back with the picture.
+    fileprivate func windowNeedChanged() {
+        if isAudioOnly || isOnDevice {
             guard !isInPictureInPicture, let window = pictureInPicture else { return }
             window.invalidate()
             pictureInPicture = nil
@@ -1831,7 +1948,7 @@ extension PlaybackModel {
     }
 
     fileprivate func setUpPictureInPicture() {
-        guard PictureInPicture.isSupported, pictureInPicture == nil, !isAudioOnly else { return }
+        guard PictureInPicture.isSupported, pictureInPicture == nil, !isAudioOnly, !isOnDevice else { return }
         let window = PictureInPicture()
         connect(window)
         pictureInPicture = window
@@ -2004,7 +2121,7 @@ extension PlaybackModel {
         Log.playback(restored ? "Picture in Picture closed for the full player" : "Picture in Picture closed")
         // Closed with its button: playback pauses, as in other apps.
         if !restored { pause() }
-        if isAudioOnly { audioOnlyChanged() }
+        if isAudioOnly { windowNeedChanged() }
         guard let sender = player as? AirPlayPlayer, sender.isForPictureInPicture else {
             pictureInPictureStateChanged()
             return
@@ -2063,6 +2180,6 @@ extension PlaybackModel {
 extension PlaybackModel {
     fileprivate func pictureInPictureStateChanged() {}
     fileprivate func settledInBackground() {}
-    fileprivate func audioOnlyChanged() {}
+    fileprivate func windowNeedChanged() {}
 }
 #endif

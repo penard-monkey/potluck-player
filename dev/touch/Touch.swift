@@ -164,6 +164,14 @@ final class Touch: XCTestCase {
                     keepPicture("failed")
                     return XCTFail("\(step): \(isThere ? "it is there" : "it is not there")")
                 }
+            case "ontv":
+                // ontv=Tears of Steel fails unless the player says that it
+                // plays on an AirPlay device, and that title.
+                let named = NSPredicate(format: "label BEGINSWITH[c] 'Playing on ' AND label CONTAINS[c] %@", String(value))
+                guard app.descendants(matching: .any).matching(named).firstMatch.waitForExistence(timeout: 8) else {
+                    keepPicture("failed")
+                    return XCTFail("\(step): it is not there")
+                }
             case "player":
                 // player=paused or player=playing: what the player's own
                 // button says; player=press presses it.

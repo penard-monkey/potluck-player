@@ -6,7 +6,7 @@
 
 /// How one sitting goes from an entry of its list to another, given where
 /// the person is: looking at the player, listening with the device locked,
-/// or watching the Picture in Picture window.
+/// watching the Picture in Picture window, or watching a TV over AirPlay.
 public enum EntryChange: Sendable, Equatable {
     /// The app is in front: when an entry ends, the next is offered with a
     /// countdown. Next and Previous go at once.
@@ -33,14 +33,19 @@ public enum EntryChange: Sendable, Equatable {
     ///     the background.
     ///   - inWindow: the picture is in the Picture in Picture window.
     ///   - windowCanShow: that window can show the entry to go to.
-    public init(place: Place, soundAlone: Bool, inWindow: Bool, windowCanShow: Bool) {
+    ///   - onDevice: the picture is on an AirPlay device, which plays on
+    ///     with the app in the background.
+    ///   - deviceCanShow: that device can show the entry to go to.
+    public init(
+        place: Place, soundAlone: Bool, inWindow: Bool, windowCanShow: Bool, onDevice: Bool, deviceCanShow: Bool
+    ) {
         self = if inWindow {
             windowCanShow ? .atOnce : .whenInFront
         } else {
             switch place {
             case .inFront: .countdown
-            case .inactive: soundAlone ? .countdown : .whenInFront
-            case .background: soundAlone ? .atOnce : .whenInFront
+            case .inactive: soundAlone || onDevice ? .countdown : .whenInFront
+            case .background: soundAlone || (onDevice && deviceCanShow) ? .atOnce : .whenInFront
             }
         }
     }

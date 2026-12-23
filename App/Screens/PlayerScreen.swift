@@ -336,7 +336,7 @@ struct PlayerScreen: View {
                     .accessibilityLabel("Picture in Picture")
                 }
                 #endif
-                AirPlayButton()
+                if playback.offersAirPlay { AirPlayButton() }
                 extras
             }
             .padding(.horizontal)
