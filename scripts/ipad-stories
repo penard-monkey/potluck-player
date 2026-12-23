@@ -109,6 +109,13 @@ def play(story, simulator, pictures):
             timer.cancel()
             timer.join()
             subprocess.run([ROOT / "dev/servers", "online", offline[0]], capture_output=True)
+            # Jellyfin takes a few seconds to answer again, and the next story
+            # (or another session) needs it.
+            for _ in range(30):
+                status = subprocess.run([ROOT / "dev/servers", "status"], capture_output=True, text=True).stdout
+                if any(l.startswith(offline[0] + " ") and " online " in l for l in status.splitlines()):
+                    break
+                time.sleep(1)
     output = result.stdout + result.stderr
     (folder / "output.log").write_text(output)
     problems = re.findall(r"error: .*? : (.*)", output)

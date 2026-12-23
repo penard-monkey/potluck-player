@@ -1,0 +1,15 @@
+# A film is downloaded, the server goes away, and the film plays from the
+# iPad, with the app started again meanwhile.
+offline=a@28
+POTLUCK_OPEN=Subtitle Names
+POTLUCK_DOWNLOAD=Subtitle Names@original
+wait=16
+expect=Downloaded
+shot=downloaded
+wait=12
+text=Play
+wait=6
+player=playing
+expect=From your downloads
+moving
+shot=playing-offline

@@ -20,6 +20,7 @@ final class Touch: XCTestCase {
             app.launchEnvironment[name] = value
         }
         app.launchArguments = (environment["POTLUCK_TOUCH_ARGUMENTS"] ?? "").split(separator: " ").map(String.init)
+        XCUIDevice.shared.orientation = .portrait
         app.launch()
 
         // Not its first window, which can be an empty one.
@@ -64,7 +65,7 @@ final class Touch: XCTestCase {
             // The controls hide by themselves: a tap that comes just then
             // hides them again.
             for _ in 0 ..< 4 {
-                if !app.sliders.firstMatch.exists { point("0.5:0.2")?.tap() }
+                if !app.sliders.firstMatch.exists { point("0.12:0.2")?.tap() }
                 guard app.sliders.firstMatch.waitForExistence(timeout: 2) else { continue }
                 let middle = app.frame.midY
                 if let button = app.buttons.matching(named).allElementsBoundByIndex.first(where: {
@@ -161,7 +162,7 @@ final class Touch: XCTestCase {
             case "moving", "still":
                 // Whether the time bar's time goes on, over three seconds.
                 let bar = app.sliders.firstMatch
-                if !bar.exists { point("0.5:0.2")?.tap() }
+                if !bar.exists { point("0.12:0.2")?.tap() }
                 guard bar.waitForExistence(timeout: 5) else { return XCTFail("\(step): no time bar") }
                 let before = bar.value as? String
                 Thread.sleep(forTimeInterval: 3)
@@ -172,14 +173,22 @@ final class Touch: XCTestCase {
                     keepPicture("failed")
                     return XCTFail("\(step): the time bar \(moves ? "moves" : "stands still")")
                 }
+            case "maybe":
+                // For what an earlier run may have left behind.
+                let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", String(value))).firstMatch
+                if button.waitForExistence(timeout: 3) { button.tap() }
             case "text":
                 // text=Big Buck Bunny taps the first thing of that name.
                 let named = NSPredicate(format: "label BEGINSWITH[c] %@", String(value))
-                let found = app.descendants(matching: .any).matching(named).firstMatch
-                guard found.waitForExistence(timeout: 8) else {
+                let all = app.descendants(matching: .any).matching(named)
+                guard all.firstMatch.waitForExistence(timeout: 8) else {
                     keepPicture("failed")
                     return XCTFail("Nothing named \"\(value)\"")
                 }
+                // The one in front, when a page behind has one too: buttons
+                // before the texts and groups that hold them.
+                let buttons = app.buttons.matching(named).allElementsBoundByIndex
+                let found = (buttons + all.allElementsBoundByIndex).first(where: \.isHittable) ?? all.firstMatch
                 if found.isHittable { found.tap() } else {
                     found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 }
@@ -187,7 +196,9 @@ final class Touch: XCTestCase {
             case "field":
                 // field=Host>127.0.0.1 types into the field of that name.
                 let parts = value.split(separator: ">", maxSplits: 1).map(String.init)
-                let named = NSPredicate(format: "label BEGINSWITH[c] %@ OR placeholderValue BEGINSWITH[c] %@", parts[0], parts[0])
+                let named = NSPredicate(
+                    format: "label BEGINSWITH[c] %@ OR placeholderValue BEGINSWITH[c] %@ OR value == %@", parts[0], parts[0], parts[0]
+                )
                 let types: [XCUIElementQuery] = [app.searchFields, app.textFields, app.secureTextFields]
                 guard parts.count == 2, app.wait(for: .runningForeground, timeout: 5),
                       let field = types.map({ $0.matching(named).firstMatch }).first(where: { $0.waitForExistence(timeout: 3) })
@@ -196,6 +207,10 @@ final class Touch: XCTestCase {
                     return XCTFail("No field for \"\(step)\"")
                 }
                 field.tap()
+                // Named by what it holds: typed over.
+                if field.value as? String == parts[0] {
+                    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: parts[0].count))
+                }
                 field.typeText(parts[1])
                 Thread.sleep(forTimeInterval: 0.6)
             case "key":

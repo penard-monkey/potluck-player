@@ -1,0 +1,20 @@
+# The iPad is turned while a film plays, and back.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=9
+player=playing
+shot=upright
+rotate=landscape
+player=playing
+shot=on-its-side
+moving
+wait=4
+shot=on-its-side-later
+player=press
+shot=on-its-side-paused
+player=press
+rotate=portrait
+player=playing
+shot=upright-again
+moving

@@ -1,0 +1,28 @@
+# A new iPad: the app is opened for the first time, a server's address and
+# account are typed in, and its films show. The number pad of Port floats,
+# and the first tap anywhere else only closes it.
+fresh
+wait=3
+expect=No servers yet
+shot=empty-library
+text=Add a Server
+wait=1
+shot=servers-sheet
+text=Add a Server
+wait=1
+field=192.168>127.0.0.1
+field=8096>8196
+expect=Sign In with Quick Connect
+shot=number-pad
+text=Or with a Password
+wait=1
+field=Name>viewer
+field=Password>potluck-dev
+shot=form-filled
+text=Add Server
+wait=6
+shot=after-signing-in
+tree
+button=Done
+expect=Recently Added Films
+shot=library

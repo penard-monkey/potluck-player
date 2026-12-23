@@ -1,0 +1,14 @@
+# A film of a collection ends: the next one is offered with a countdown and
+# starts by itself.
+POTLUCK_FROM_COLLECTION=Blender
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SEEK=5:588
+wait=17
+expect=Starts in
+shot=countdown
+wait=14
+player=playing
+shot=next-film
+moving

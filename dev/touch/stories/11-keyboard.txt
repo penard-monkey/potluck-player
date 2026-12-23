@@ -1,0 +1,19 @@
+# With a keyboard, the controls showing: space pauses and plays, Escape
+# closes the player.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=8
+player=playing
+key=space
+player=paused
+still
+shot=paused-with-space
+key=space
+player=playing
+moving
+player=playing
+key=escape
+wait=1
+gone=Time
+shot=closed

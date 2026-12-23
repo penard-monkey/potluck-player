@@ -1,0 +1,15 @@
+# A lone film is played to its end: the player closes by itself and the
+# film's page shows it as watched.
+POTLUCK_OPEN=Test Pattern
+wait=7
+maybe=Mark as Unwatched
+expect=Mark as Watched
+text=Play
+wait=4
+player=press
+scrub=thumb>0.9
+player=press
+wait=14
+gone=Time
+expect=Mark as Unwatched
+shot=after-the-end

@@ -1,0 +1,15 @@
+# The app in a third of the screen, beside another: the film's controls fit
+# and work.
+POTLUCK_WINDOW=third
+POTLUCK_FROM_COLLECTION=Blender
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=9
+player=press
+player=paused
+shot=paused-in-a-third
+tree
+button=More
+wait=1
+shot=more-menu

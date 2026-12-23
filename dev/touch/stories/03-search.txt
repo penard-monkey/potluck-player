@@ -1,0 +1,15 @@
+# Looking for a film by a part of its name, then for one that is not there.
+# Upright, the search field opens from the button at the top right.
+POTLUCK_TAB=search
+wait=6
+tap=0.97:0.04
+wait=1
+field=Titles>steel
+wait=2
+expect=Tears of Steel
+shot=found
+tree
+field=Titles>zzz
+wait=2
+gone=Tears of Steel
+shot=nothing-found

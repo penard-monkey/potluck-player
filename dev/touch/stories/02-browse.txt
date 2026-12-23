@@ -1,0 +1,17 @@
+# Looking around the merged catalog: Home, the grid of films, a film held
+# by two servers, a genre and a collection.
+wait=6
+expect=Recently Added Films
+shot=home
+text=Films
+wait=2
+shot=films
+text=Big Buck Bunny
+wait=2
+shot=film-on-two-servers
+tree
+text=Collections
+wait=1
+text=Blender Open Movies
+wait=2
+shot=collection

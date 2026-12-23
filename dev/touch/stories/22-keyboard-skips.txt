@@ -1,0 +1,18 @@
+# With a keyboard, the right arrow skips 30 seconds forward, as the button
+# on the screen does. The film is at about 1:18 when paused.
+# (The arrow does nothing, on 0.9.0.)
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=8
+player=press
+player=paused
+value
+button=Forward 30 seconds
+value
+expect=1:4
+shot=after-the-button
+key=right
+value
+shot=after-the-arrow
+expect=2:1

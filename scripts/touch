@@ -31,6 +31,7 @@
 #                          player=playing, unless it says Pause;
 #                          player=press presses it
 #     moving, still        fails unless the time bar's time goes on, or stands
+#     maybe=Name           as button, only when it is there
 #     text=Films           a tap on the first thing whose name starts so
 #     field=Host>localhost types into the field of that name
 #     key=space            a hardware keyboard's key: space, left, right,

@@ -1,0 +1,20 @@
+# Another language for the sound, and subtitles, while a film plays.
+POTLUCK_OPEN=Languages
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=20
+wait=9
+player=press
+button=Sound and Subtitles
+wait=1
+shot=menu
+tree
+text=Spanish
+wait=1
+button=Sound and Subtitles
+wait=1
+shot=menu-after
+text=Off
+player=press
+player=playing
+moving
+shot=playing
