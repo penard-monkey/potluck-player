@@ -31,6 +31,7 @@ import pathlib
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -45,6 +46,18 @@ BUNDLE = "com.penard.potluckplayer"
 servers_in_use = threading.Condition()
 playing = 0
 alone = False
+
+
+# XCUITest now and then loses track of the app's animations when the iPad is
+# turned, and from then on waits a minute before every step, with the app
+# working all the while (seen as often with the app of 0.9.0). Such a run says
+# nothing about the app, so the story is played again, and the line says so.
+STALLED = "App animations complete notification not received"
+TRIES = 6
+
+
+class Stalled(Exception):
+    pass
 
 
 def build(simulator):
@@ -75,7 +88,7 @@ def read(path):
     return requests, steps, offline, fresh
 
 
-def play(story, simulator, pictures):
+def play(story, simulator, pictures, may_stall):
     requests, steps, offline, fresh = read(story)
     folder = pictures / story.stem
     shutil.rmtree(folder, ignore_errors=True)
@@ -103,9 +116,25 @@ def play(story, simulator, pictures):
             [ROOT / "dev/servers", "offline", offline[0]], capture_output=True))
         timer.start()
     try:
-        result = subprocess.run([
-            "xcodebuild", "test-without-building", "-xctestrun", runs[-1], "-destination", f"id={simulator}",
-        ], env=environment, capture_output=True, text=True, timeout=300)
+        log = folder / "output.log"
+        with log.open("w") as output:
+            run = subprocess.Popen([
+                "xcodebuild", "test-without-building", "-xctestrun", runs[-1], "-destination", f"id={simulator}",
+            ], env=environment, stdout=output, stderr=subprocess.STDOUT)
+        began = time.monotonic()
+        while run.poll() is None:
+            time.sleep(1)
+            stalled = STALLED in log.read_text(errors="replace")
+            if (stalled and not may_stall) or time.monotonic() - began > (900 if may_stall else 300):
+                run.send_signal(signal.SIGINT)
+                try:
+                    run.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    run.kill()
+                    run.wait()
+                if stalled and not may_stall:
+                    raise Stalled
+                raise TimeoutError("the story took too long")
     finally:
         if offline:
             timer.cancel()
@@ -118,10 +147,8 @@ def play(story, simulator, pictures):
                 if any(l.startswith(offline[0] + " ") and " online " in l for l in status.splitlines()):
                     break
                 time.sleep(1)
-    output = result.stdout + result.stderr
-    (folder / "output.log").write_text(output)
-    problems = re.findall(r"error: .*? : (.*)", output)
-    return result.returncode == 0, problems
+    problems = re.findall(r"error: .*? : (.*)", log.read_text(errors="replace"))
+    return run.returncode == 0, problems
 
 
 def work(simulator, stories, pictures, results):
@@ -138,7 +165,14 @@ def work(simulator, stories, pictures, results):
             alone = needs_alone
         began = time.monotonic()
         try:
-            passed, problems = play(story, simulator, pictures)
+            for turn in range(1, TRIES + 1):
+                try:
+                    passed, problems = play(story, simulator, pictures, may_stall=turn == TRIES)
+                    break
+                except Stalled:
+                    pass
+            if turn > 1:
+                problems = [*problems, f"(played {turn} times: XCUITest stalled)"]
         except Exception as error:  # a story that hangs is a failed story
             passed, problems = False, [str(error)[:200]]
         finally:
