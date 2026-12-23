@@ -246,6 +246,9 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             },
         ]
         player.allowsExternalPlayback = !isForPictureInPicture
+        // On a TV the film plays on with the app in the background or the
+        // device locked. By itself, a player shown in a layer may pause.
+        player.audiovisualBackgroundPlaybackPolicy = isForPictureInPicture ? .automatic : .continuesIfPossible
         #if os(iOS)
         player.usesExternalPlaybackWhileExternalScreenIsActive = !isForPictureInPicture
         #endif

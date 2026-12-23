@@ -897,7 +897,12 @@ bar.
   template's Info only (YAML merge in `project.yml`; the Apple TV's
   Info.plist is unchanged). Without the window, going to the background
   pauses playback; being only inactive (Split View, Control Center, a
-  notification) does not.
+  notification) does not. A film on an AirPlay device plays on in the
+  background and with the device locked (the TV fetches its own stream);
+  a device let go of there leaves it paused here, since nobody sees the
+  picture that comes back (`PlaybackModel.mayPlayHere`,
+  `handBack(unseen:)`; stories 31 and 32, with the pretend device).
+  **Untried on a device**: a real TV with the iPad locked.
 - **The log** says when the window opens and closes and which engine
   plays; `Picture in Picture did not open (<domain> <code>)` gives the
   system's reason. A layer with nothing in it is refused
