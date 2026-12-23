@@ -142,7 +142,8 @@ struct ShowDetailScreen: View {
                 nextButton(next, in: entry)
             }
 
-            HStack(spacing: 20) {
+            // On two lines or more where one is too narrow for them all.
+            FlowLayout(spacing: 20) {
                 Button {
                     app.setPlayed(!isWatched, for: entry.episodes)
                 } label: {
@@ -267,7 +268,6 @@ struct ShowDetailScreen: View {
     private func episodes(_ entry: ShowEntry, next: NextEpisode?) -> some View {
         if let season = shownSeason(entry, next: next) {
             let list = episodes(of: season, in: entry)
-            let allWatched = !list.isEmpty && list.allSatisfy { app.watchEntry(for: $0.episode)?.isPlayed == true }
 
             VStack(alignment: .leading, spacing: 12) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -282,29 +282,17 @@ struct ShowDetailScreen: View {
                     }
                 }
 
-                HStack {
-                    Text(summary(of: list))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if season != Self.unnumbered {
-                        let choice = EpisodeDownloadChoice(selection: .season(season), name: name(ofSeason: season))
-                        EpisodeDownloadMenu(show: entry, episodes: list, choices: [choice], noun: "Season", request: $downloadRequest)
-                            .font(.callout)
-                            .popover(isPresented: picturing("season")) {
-                                menuItems(entry, episodes: list, choices: [choice])
-                            }
+                // On one line when it fits, else the count above the buttons.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        seasonCount(list)
+                        Spacer()
+                        seasonButtons(season, list: list, in: entry).fixedSize()
                     }
-                    if season != Self.unnumbered {
-                        AddToPlaylistMenu(ids: entry.show.playlistItemIDs(season: season))
-                            .fixedSize()
-                            .font(.callout)
+                    VStack(alignment: .leading, spacing: 10) {
+                        seasonCount(list)
+                        FlowLayout(spacing: 16) { seasonButtons(season, list: list, in: entry) }
                     }
-                    Button(allWatched ? "Mark Season as Unwatched" : "Mark Season as Watched") {
-                        app.setPlayed(!allWatched, for: list)
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.callout)
                 }
 
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -315,6 +303,33 @@ struct ShowDetailScreen: View {
                 }
             }
         }
+    }
+
+    private func seasonCount(_ list: [EpisodeEntry]) -> some View {
+        Text(summary(of: list))
+            .font(.callout)
+            .foregroundStyle(.secondary)
+    }
+
+    /// What can be done with the whole season shown.
+    @ViewBuilder
+    private func seasonButtons(_ season: Int, list: [EpisodeEntry], in entry: ShowEntry) -> some View {
+        let allWatched = !list.isEmpty && list.allSatisfy { app.watchEntry(for: $0.episode)?.isPlayed == true }
+        Group {
+            if season != Self.unnumbered {
+                let choice = EpisodeDownloadChoice(selection: .season(season), name: name(ofSeason: season))
+                EpisodeDownloadMenu(show: entry, episodes: list, choices: [choice], noun: "Season", request: $downloadRequest)
+                    .popover(isPresented: picturing("season")) {
+                        menuItems(entry, episodes: list, choices: [choice])
+                    }
+                AddToPlaylistMenu(ids: entry.show.playlistItemIDs(season: season))
+            }
+            Button(allWatched ? "Mark Season as Unwatched" : "Mark Season as Watched") {
+                app.setPlayed(!allWatched, for: list)
+            }
+            .buttonStyle(.borderless)
+        }
+        .font(.callout)
     }
 
     // MARK: Downloading a season or the show

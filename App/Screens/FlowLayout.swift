@@ -7,6 +7,8 @@
 import SwiftUI
 
 /// Lays its views out left to right, starting a new line when one is full.
+/// A view wider than a whole line (a long label in large type) gets the
+/// line's width, so its text wraps between words.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
@@ -22,12 +24,17 @@ struct FlowLayout: Layout {
         for line in arrange(subviews, width: bounds.width) {
             var x = bounds.minX
             for index in line.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                let size = Self.size(of: subviews[index], in: bounds.width)
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
             y += line.height + spacing
         }
+    }
+
+    private static func size(of subview: LayoutSubview, in width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        return ideal.width <= width ? ideal : subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 
     private struct Line {
@@ -40,7 +47,7 @@ struct FlowLayout: Layout {
         var lines: [Line] = []
         var line = Line()
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+            let size = Self.size(of: subviews[index], in: width)
             let needed = line.indices.isEmpty ? size.width : line.width + spacing + size.width
             if needed > width, !line.indices.isEmpty {
                 lines.append(line)

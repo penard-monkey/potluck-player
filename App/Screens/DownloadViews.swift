@@ -178,7 +178,7 @@ struct DownloadButton: View {
             }
         }
         .menuStyle(.button)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .help(download == nil ? "Download at 1080p; hold for other sizes" : DownloadState.text(download!))
         // The sound languages the menu offers, once per copy.
         .task(id: target.copy?.id) { await app.downloads.loadSoundLanguages(of: target.copy) }
@@ -305,7 +305,7 @@ struct EpisodeDownloadMenu: View {
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .task(id: sampleCopy?.id) { await app.downloads.loadSoundLanguages(of: sampleCopy) }
         .help(choices.count == 1 ? "Download the \(noun.lowercased()) at 1080p; hold for other sizes" : "Download episodes of the show")
     }

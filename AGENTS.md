@@ -1624,9 +1624,13 @@ TV").
   All as Watched, and Download All (not on the TV). Shows in a collection
   follow as posters, and are in none of these.
 - **The film to play next** is the core's (`CollectionSummary`, from the
-  app's history alone): the one stopped partway most recently, else the
-  first not watched, else the first again. As with episodes it is given
+  app's history alone): the one stopped partway most recently, watched
+  before or not, else the first not watched, else the first again. As with episodes it is given
   even when it cannot be played now, and the page says why.
+- **A page's buttons go in a `FlowLayout`**, never a plain `HStack`: on an
+  iPhone or in a third of an iPad they take a second line, and one wider
+  than a line in large type wraps between words. A menu in one may not be
+  `.fixedSize()` across, or it cannot.
 - **More Like This** on a title's page is `LibraryIndex.related(to:)` in
   the `Search` module: shared genres first, then shared people and
   collections, then the same kind, then the audience score.
