@@ -15,5 +15,5 @@ moving
 player=playing
 key=escape
 wait=1
-gone=Time
+front=Resume from
 shot=closed

@@ -1,0 +1,24 @@
+# While watching, the controls faded: the arrows skip, and Escape closes.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=8
+mark
+hidden
+key=right
+key=right
+wait=1
+moved=60
+shot=after-two-arrows
+mark
+hidden
+key=left
+key=left
+key=left
+wait=1
+moved=-30
+hidden
+key=escape
+wait=1
+front=Resume from
+shot=closed

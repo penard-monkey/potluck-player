@@ -193,6 +193,7 @@ targets:
           - Screens/CollectionScreen.swift
           - Screens/PlayRow.swift
           - Screens/PlayerScreen.swift
+          - Screens/PlayerKeys.swift
           - Screens/TimeBar.swift
           - Screens/ServersScreen.swift
           - Screens/LanguagesScreen.swift

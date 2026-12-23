@@ -899,6 +899,16 @@ bar.
 - Tried in the iPad simulator only (button, home gesture, back to the
   app, an MKV through the conversion); not on a device.
 
+## The player's keys
+
+Space, the arrows, ⌘← and ⌘→ and Escape are `PlayerKeys`'s, a view that is
+there as long as the player is, never `keyboardShortcut`s on the buttons:
+those go when the controls fade, and iPadOS gives plain arrows to its focus
+system first. On the iPad they are `UIKeyCommand`s with priority over the
+system; Escape alone is a SwiftUI shortcut (the system hands it to no
+`UIKeyCommand`), and `pressesBegan` where a search behind the player takes
+that. The stories 11, 22, 23, 25 and 28 check them.
+
 ## Split View, Slide Over and Stage Manager
 
 The iPad app runs beside another app: there is no `UIRequiresFullScreen`,
@@ -939,7 +949,7 @@ with Next and Previous and with the countdown at the end of each entry.
   timer, and the quality lasts until the app quits (`sessionQuality`).
 - **Where**: buttons either side of the skips on the Mac, iPad and iPhone
   (narrower in a narrow window, so five fit a third of an iPad), ⌘← and
-  ⌘→ on the Mac; next and previous track in Now Playing (AirPods, the Lock
+  ⌘→ on a keyboard; next and previous track in Now Playing (AirPods, the Lock
   Screen, Control Center, the Mac's media keys) while there is a list; the
   Up Next tab of the Apple TV's panel. The Apple TV has no remote command
   for them: its app does not take Now Playing, and the remote's left and
