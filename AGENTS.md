@@ -1606,7 +1606,8 @@ TV").
 - **Films, Shows and Search** are one grid (`LibraryScreen(scope:)`) with
   words, a Sort menu, and filters in an inspector beside it (a sheet on
   the iPhone). Search lists films and shows together and waits for words
-  or a filter.
+  or a filter. Its field is always there on the iPad (`searchPlacement`):
+  left alone, iPadOS folds it into a button when the iPad is upright.
 - **Pages**: a genre (from a title's genre buttons, a home row or the
   Genres list, with its own Sort menu for the session), a person (from the
   cast row or a director's or writer's name: their picture, their films and
