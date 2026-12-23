@@ -897,7 +897,12 @@ bar.
   template's Info only (YAML merge in `project.yml`; the Apple TV's
   Info.plist is unchanged). Without the window, going to the background
   pauses playback; being only inactive (Split View, Control Center, a
-  notification) does not.
+  notification) does not. A film on an AirPlay device plays on in the
+  background and with the device locked (the TV fetches its own stream);
+  a device let go of there leaves it paused here, since nobody sees the
+  picture that comes back (`PlaybackModel.mayPlayHere`,
+  `handBack(unseen:)`; stories 31 and 32, with the pretend device).
+  **Untried on a device**: a real TV with the iPad locked.
 - **The log** says when the window opens and closes and which engine
   plays; `Picture in Picture did not open (<domain> <code>)` gives the
   system's reason. A layer with nothing in it is refused
@@ -1510,8 +1515,10 @@ In the app:
   `position`), so it offers Resume and is in Continue Watching until it is
   finished or marked. No schema change: the entry always held both. A
   place the server has for something watched is imported too. Never hide
-  a place because `isPlayed` is true. A collection or show watched to the
-  end still starts over from its first.
+  a place because `isPlayed` is true: a collection's Play and a show's next
+  episode resume one stopped partway even when everything is watched. With
+  no place left, a collection or show watched to the end starts over from
+  its first.
 - A season with nothing online and an episode with no copy online are greyed
   out with the reason; marking watched works on an episode, a season or the
   whole show, and never writes to a server.
@@ -1624,9 +1631,14 @@ TV").
   All as Watched, and Download All (not on the TV). Shows in a collection
   follow as posters, and are in none of these.
 - **The film to play next** is the core's (`CollectionSummary`, from the
-  app's history alone): the one stopped partway most recently, else the
-  first not watched, else the first again. As with episodes it is given
-  even when it cannot be played now, and the page says why.
+  app's history alone): the one stopped partway most recently, watched
+  before or not, else the first not watched, else the first again. As with
+  episodes it is given even when it cannot be played now, and the page says
+  why.
+- **A page's buttons go in a `FlowLayout`**, never a plain `HStack`: on an
+  iPhone or in a third of an iPad they take a second line, and one wider
+  than a line in large type wraps between words. A menu in one may not be
+  `.fixedSize()` across, or it cannot.
 - **More Like This** on a title's page is `LibraryIndex.related(to:)` in
   the `Search` module: shared genres first, then shared people and
   collections, then the same kind, then the audience score.
@@ -1823,6 +1835,12 @@ written to a server.
   catalog knows and, with the title gone from the library, under the ID it
   was downloaded with, so it needs no server online. A file of several
   episodes counts as watched once all of them are.
+- **A download whose title has left the library still plays**, from its
+  file (`Download.entryOnItsOwn` in the core, `AppModel.playOnItsOwn`): a
+  stand-in film or episode made from what the download kept, with no
+  server's copy to go to, its history under the ID it was downloaded
+  with. Nothing follows it: a film plays alone, an episode in a show of
+  its own, so Next is greyed and the player closes at the end.
 - **A download's menu** (held, and on the iPhone and iPad a swipe from the
   left) has Go to Film or Go to Show and Mark as Watched; a show's and a
   season's menu have Go to Show and Mark Episodes as Watched, for the

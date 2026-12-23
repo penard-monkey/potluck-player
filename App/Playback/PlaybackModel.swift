@@ -1303,11 +1303,16 @@ final class PlaybackModel: Identifiable {
         #endif
     }
 
-    /// Whether it may start by itself where the app is now: not a picture
-    /// in the background with no window to show it.
+    /// Whether it may play where the app is now: not a picture in the
+    /// background with no window and no AirPlay device to show it.
     private var mayPlayHere: Bool {
+        isAway || output != .here || isOnScreen
+    }
+
+    /// False with another app in front or the device locked.
+    private var isOnScreen: Bool {
         #if os(iOS)
-        isAway || output != .here || UIApplication.shared.applicationState != .background
+        UIApplication.shared.applicationState != .background
         #else
         true
         #endif
@@ -1624,19 +1629,23 @@ extension PlaybackModel {
                 self.output = .airPlay(AirPlay.shared.deviceName)
                 return
             }
+            // Noted now: the app may be suspended before it hands back.
+            let isUnseen = !self.isOnScreen
             // A moment without a device can be AVPlayer changing streams.
             self.airPlayTask?.cancel()
             self.airPlayTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled, let self, self.player === sender, !sender.isSendingToDevice else { return }
                 Log.playback("The AirPlay device was let go of")
-                await self.handBack()
+                await self.handBack(unseen: isUnseen)
             }
         }
     }
 
     /// Carries on here, on the everyday engine, from the position reached.
-    fileprivate func handBack() async {
+    /// Paused when nobody would see it: `unseen`, a device let go of with
+    /// the app in the background, or still there now.
+    fileprivate func handBack(unseen: Bool = false) async {
         guard player is AirPlayPlayer, let local = Engine.makePlayer() else { return }
         let wasPaused = isPaused
         player.stop()
@@ -1652,7 +1661,7 @@ extension PlaybackModel {
             phase = .loading
             lastMovement = .now
             local.play(localFile, from: position, subtitles: streamSubtitles)
-            if wasPaused { local.pause(); phase = .paused }
+            if wasPaused || staysPaused(unseen: unseen) { local.pause(); phase = .paused }
             return
         }
         // While waiting for a server, the next copy starts on this player.
@@ -1674,10 +1683,19 @@ extension PlaybackModel {
         phase = .loading
         lastMovement = .now
         local.play(url, from: position, subtitles: stream.subtitles)
-        if wasPaused {
+        if wasPaused || staysPaused(unseen: unseen) {
             local.pause()
             phase = .paused
         }
+    }
+
+    /// Whether playback handed back to this device waits for the person:
+    /// a picture that came back with the app in the background. The sound
+    /// alone plays on there.
+    private func staysPaused(unseen: Bool) -> Bool {
+        guard !mayPlayHere || (unseen && !isAudioOnly) else { return false }
+        Log.playback("In the background: paused here")
+        return true
     }
 
     /// The device fetches the stream from the server itself, and a TV is
@@ -2017,15 +2035,23 @@ extension PlaybackModel {
     /// The app went to the background. Without the window, playback
     /// pauses; the system opens the window, when it does, as the app goes.
     /// The sound alone plays on (the `audio` background mode), with the
-    /// lock screen's and the headphones' controls.
+    /// lock screen's and the headphones' controls, and so does a film on
+    /// an AirPlay device, which fetches its own stream.
     func enteredBackground() {
         if isAudioOnly, output == .here {
             Log.playback("In the background with audio only: playing on")
             return
         }
+        if case .airPlay = output {
+            Log.playback("In the background, sending to an AirPlay device: playing on")
+            return
+        }
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
-            guard let self, !self.isInPictureInPicture, !self.isAudioOnly, UIApplication.shared.applicationState == .background else { return }
+            // A device chosen just before: whether it takes the picture
+            // shows in a few seconds.
+            while case .connecting = self?.output { try? await Task.sleep(for: .milliseconds(250)) }
+            guard let self, !self.mayPlayHere else { return }
             if self.phase == .playing || self.phase == .loading {
                 Log.playback("In the background without Picture in Picture: pausing")
                 self.pause()

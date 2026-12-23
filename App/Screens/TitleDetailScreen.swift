@@ -108,7 +108,8 @@ struct TitleDetailScreen: View {
                 }
             }
 
-            HStack(spacing: 20) {
+            // On two lines or more where one is too narrow for them all.
+            FlowLayout(spacing: 20) {
                 Button {
                     app.setPlayed(watch?.isPlayed != true, for: movie)
                 } label: {

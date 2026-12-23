@@ -92,12 +92,28 @@ import WatchHistory
         #expect(summary.next?.position == 90)
     }
 
-    @Test func allWatchedStartsOverEvenWithOneBeingWatchedAgain() {
-        let summary = Self.summary((1 ... 4).map { Self.entry($0, position: $0 == 2 ? 50 : 0, played: true, at: Double($0)) })
+    @Test func allWatchedStartsOver() {
+        let summary = Self.summary((1 ... 4).map { Self.entry($0, played: true, at: Double($0)) })
         #expect(summary.isWatched)
         #expect(summary.next?.number == 1)
         #expect(summary.next?.kind == .again)
         #expect(summary.next?.position == 0)
+    }
+
+    @Test func aWatchedFilmStoppedPartwayAgainIsResumed() {
+        let all = Self.summary((1 ... 4).map { Self.entry($0, position: $0 == 2 ? 50 : 0, played: true, at: Double($0)) })
+        #expect(all.isWatched)
+        #expect(all.watchedCount == 4)
+        #expect(all.next?.number == 2)
+        #expect(all.next?.kind == .resume)
+        #expect(all.next?.position == 50)
+        // Also before a film not watched yet, and the latest of several.
+        let some = Self.summary([
+            Self.entry(1, position: 20, played: true, at: 3), Self.entry(2, position: 40, at: 5), Self.entry(3, position: 60, played: true, at: 9),
+        ])
+        #expect(some.next?.number == 3)
+        #expect(some.next?.kind == .resume)
+        #expect(some.watchedCount == 2)
     }
 
     @Test func nextIsGivenThoughNoServerHoldingItIsOnline() {

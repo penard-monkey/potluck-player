@@ -280,7 +280,7 @@ private struct FilmsDownloadMenu: View {
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .task(id: sampleCopy?.id) { await app.downloads.loadSoundLanguages(of: sampleCopy) }
         .help("Download every film at 1080p; hold for other sizes")
     }

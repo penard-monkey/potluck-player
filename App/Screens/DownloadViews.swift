@@ -178,7 +178,7 @@ struct DownloadButton: View {
             }
         }
         .menuStyle(.button)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .help(download == nil ? "Download at 1080p; hold for other sizes" : DownloadState.text(download!))
         // The sound languages the menu offers, once per copy.
         .task(id: target.copy?.id) { await app.downloads.loadSoundLanguages(of: target.copy) }
@@ -305,7 +305,7 @@ struct EpisodeDownloadMenu: View {
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .task(id: sampleCopy?.id) { await app.downloads.loadSoundLanguages(of: sampleCopy) }
         .help(choices.count == 1 ? "Download the \(noun.lowercased()) at 1080p; hold for other sizes" : "Download episodes of the show")
     }
@@ -642,7 +642,8 @@ private struct DownloadCard: View {
     }
 }
 
-/// A download's film or episode in the catalog, when it is still there.
+/// A download's film or episode in the catalog, when it is still there. A
+/// finished one plays either way: with its title gone, from its file alone.
 @MainActor
 private struct DownloadedTitle {
     let download: Download
@@ -668,7 +669,15 @@ private struct DownloadedTitle {
             if download.isDone { app.play(film) } else { goToPage(in: app) }
         } else if let (entry, show) = episode {
             if download.isDone { app.play(entry, of: show) } else { goToPage(in: app) }
+        } else if canPlay(in: app) {
+            app.playOnItsOwn(download)
         }
+    }
+
+    /// Whether the file can be played. While the library loads, it is not
+    /// known yet whether the title is in it.
+    func canPlay(in app: AppModel) -> Bool {
+        download.isDone && (film != nil || episode != nil || app.hasLoadedLibrary)
     }
 
     var pageTitle: String {
@@ -757,7 +766,7 @@ private struct DownloadActions: View {
         let found = DownloadedTitle(download, in: app)
         switch download.state {
         case .done:
-            if found.film != nil || found.episode != nil {
+            if found.canPlay(in: app) {
                 Button("Play", systemImage: "play.fill") { found.open(in: app) }
             }
         case .paused, .failed:

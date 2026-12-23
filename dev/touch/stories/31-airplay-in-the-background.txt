@@ -1,0 +1,19 @@
+# The film is on the TV over AirPlay (a pretend one) and the app is left:
+# the TV plays on, and the app shows it when it is opened again.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_AIRPLAY=Living Room TV
+wait=14
+expect=Playing on Living Room TV
+player=playing
+mark
+home
+wait=15
+activate
+wait=1
+expect=Playing on Living Room TV
+moved=14
+player=playing
+moving
+shot=still-on-tv

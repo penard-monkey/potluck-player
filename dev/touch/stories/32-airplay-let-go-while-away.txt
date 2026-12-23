@@ -1,0 +1,21 @@
+# The TV is let go of while the app is in the background: nobody sees the
+# picture that comes back to the iPad, so it is paused there, and plays on
+# from its place.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=60
+POTLUCK_AIRPLAY=Living Room TV
+POTLUCK_AIRPLAY_AT=5:25
+wait=20
+expect=Playing on Living Room TV
+home
+wait=20
+activate
+wait=3
+gone=Playing on Living Room TV
+player=paused
+still
+player=press
+player=playing
+moving
+shot=here-again
