@@ -63,16 +63,21 @@ final class Touch: XCTestCase {
         func middleButton() -> (label: String, tap: () -> Void)? {
             /// Read in one go: the controls hide by themselves, also while
             /// one is being looked for.
-            func find(in element: any XCUIElementSnapshot, middle: CGFloat) -> (any XCUIElementSnapshot)? {
+            /// The nearest to the middle: the page behind the player may
+            /// have a Play of its own near it.
+            func find(in element: any XCUIElementSnapshot, middle: CGPoint) -> (any XCUIElementSnapshot)? {
+                func distance(_ found: any XCUIElementSnapshot) -> CGFloat {
+                    hypot(found.frame.midX - middle.x, found.frame.midY - middle.y)
+                }
                 if element.elementType == .button, ["Play", "Pause"].contains(element.label),
-                   abs(element.frame.midY - middle) < 60, element.frame.height > 50 { return element }
-                return element.children.lazy.compactMap { find(in: $0, middle: middle) }.first
+                   abs(element.frame.midY - middle.y) < 60, element.frame.height > 50 { return element }
+                return element.children.compactMap { find(in: $0, middle: middle) }.min { distance($0) < distance($1) }
             }
             for _ in 0 ..< 4 {
                 // A tap that comes just as they hide hides them again.
                 if !app.sliders.firstMatch.exists { point("0.12:0.2")?.tap() }
                 guard app.sliders.firstMatch.waitForExistence(timeout: 2), let all = try? app.snapshot(),
-                      let button = find(in: all, middle: all.frame.midY)
+                      let button = find(in: all, middle: CGPoint(x: all.frame.midX, y: all.frame.midY))
                 else { continue }
                 let at = CGVector(dx: button.frame.midX - all.frame.minX, dy: button.frame.midY - all.frame.minY)
                 return (button.label, { app.coordinate(withNormalizedOffset: .zero).withOffset(at).tap() })

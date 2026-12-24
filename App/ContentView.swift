@@ -53,8 +53,9 @@ struct ContentView: View {
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
-            .onChange(of: hasSidebar) { _, hasSidebar in
-                if !hasSidebar, [.genres, .collections, .playlists, .downloads].contains(app.tab) { app.tab = .home }
+            // Never a tab that is not there: pages would open on it unseen.
+            .onChange(of: !hasSidebar && AppTab.inSidebarOnly.contains(app.tab), initial: true) { _, isMissing in
+                if isMissing { app.tab = .home }
             }
             .newPlaylistPrompt()
             .sheet(isPresented: $app.showsServers) { ServersScreen() }

@@ -22,6 +22,9 @@ enum AppTab: String, CaseIterable, Hashable {
     case home, films, shows, genres, collections, playlists, search
     /// Not on the Apple TV, which has no downloads.
     case downloads
+
+    /// Those the tab bar of an iPhone or a narrow iPad window leaves out.
+    static let inSidebarOnly: Set<AppTab> = [.genres, .collections, .playlists, .downloads]
 }
 
 /// Grids that keep their own filters and order between launches.
