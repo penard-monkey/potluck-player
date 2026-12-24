@@ -24,6 +24,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     private(set) var audioTracks: [PlayerTrack] = []
     private(set) var chapters: [PlayerChapter] = []
     private(set) var rate = 1.0
+    private(set) var volume = 1.0
+    private(set) var nightMode = false
 
     private let surfaceView = MPVSurfaceView()
     var surface: PlatformView { surfaceView }
@@ -87,6 +89,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
 
     init() {
         (events, continuation) = AsyncStream.makeStream()
+        // In place before mpv's first sound.
+        _ = MPVSound.shared
         core = MPVCore(layer: surfaceView.metalLayer) { [weak self] signal in
             // The main queue keeps mpv's events in the order they happened.
             DispatchQueue.main.async {
@@ -231,6 +235,24 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         // mpv keeps the speed from one stream to the next, and keeps the
         // pitch while it is not 1 (its "audio-pitch-correction").
         core?.set("speed", String(rate))
+    }
+
+    func setVolume(_ volume: Double) {
+        self.volume = volume
+        // Not mpv's own volume: see `MPVSound`.
+        MPVSound.shared.setGain(PlayerVolume.gain(volume))
+    }
+
+    let offersNightMode = true
+
+    func setNightMode(_ isOn: Bool) {
+        let changes = isOn != nightMode
+        nightMode = isOn
+        MPVSound.shared.setNightMode(isOn)
+        // Almost two seconds of sound are queued as they were. Going to the
+        // very place it is at lets go of them, so the change is heard now.
+        guard changes, isLoaded, !isWaitingForFrame else { return }
+        Task { await seek(to: position) }
     }
 
     /// The shape mpv shows the picture in, width over height. Waits for mpv.

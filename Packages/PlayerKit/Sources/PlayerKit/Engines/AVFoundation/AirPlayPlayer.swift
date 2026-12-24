@@ -70,6 +70,7 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     private var legible: AVMediaSelectionGroup?
     private var audible: AVMediaSelectionGroup?
     public private(set) var rate = 1.0
+    public private(set) var volume = 1.0
     private var externalObservation: NSKeyValueObservation?
     private var statusObservation: NSKeyValueObservation?
     private var controlObservation: NSKeyValueObservation?
@@ -171,6 +172,15 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         if player.rate != 0 { player.rate = Float(rate) }
     }
 
+    /// Only for Picture in Picture: an AirPlay device has a volume of its
+    /// own. Night mode is not to be had here: AVPlayer lets nobody at the
+    /// sound of a stream (HLS), so the default (none) stands.
+    public func setVolume(_ volume: Double) {
+        guard isForPictureInPicture else { return }
+        self.volume = volume
+        player.volume = Float(PlayerVolume.gain(volume))
+    }
+
     /// AVFoundation's options of one kind, with their languages.
     private func tracks(in group: AVMediaSelectionGroup?, fallback: String) -> [PlayerTrack] {
         guard let group, let item else { return [] }
@@ -245,6 +255,9 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
                 MainActor.assumeIsolated { self?.failed(error) }
             },
         ]
+        // The AVPlayer is shared: what Picture in Picture was turned down
+        // to is not for a device.
+        player.volume = Float(PlayerVolume.gain(volume))
         player.allowsExternalPlayback = !isForPictureInPicture
         // On a TV the film plays on with the app in the background or the
         // device locked. By itself, a player shown in a layer may pause.
