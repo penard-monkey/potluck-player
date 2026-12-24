@@ -72,7 +72,8 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     /// The size the person asked for.
     public let quality: DownloadQuality
     /// The size being downloaded: the one asked for, or the original when
-    /// the file is not larger than it. Set once a copy is chosen.
+    /// the file is not larger than it. Set once a copy is chosen, or before
+    /// when the file is known (`expect`).
     public var resolvedQuality: DownloadQuality?
     /// The sound a converted download keeps. Nil means
     /// `DownloadSound.myLanguages`, and is what lists saved before it read
@@ -89,6 +90,11 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     /// in lists saved before it existed.
     public var otherEpisodes: [MovieID]?
     public var mediaSourceID: String?
+    /// The picture size of the file it comes from, when the server says:
+    /// what tells which of a title's versions has the better picture. Nil
+    /// in lists saved before a title could have several.
+    public var sourceWidth: Int?
+    public var sourceHeight: Int?
     /// The length of the film or of the file, when known.
     public var runtime: TimeInterval?
     public var state: State
@@ -155,6 +161,15 @@ public struct Download: Codable, Sendable, Identifiable, Equatable {
     mutating func chose(_ copy: DownloadCopy) {
         copyID = copy.id
         mediaSourceID = copy.mediaSourceID
+        sourceWidth = copy.video?.width
+        sourceHeight = copy.video?.height
+        cover(copy)
+    }
+
+    /// Notes what asking `copy` for it would give, before it starts: the
+    /// size it comes out as, and for an episode the others in the file.
+    public mutating func expect(_ copy: DownloadCopy) {
+        resolvedQuality = copy.resolved(quality)
         cover(copy)
     }
 

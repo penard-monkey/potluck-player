@@ -21,6 +21,10 @@ public struct KeptPlaylist: Codable, Sendable, Equatable, Identifiable {
     /// the person removed on its own does not come back; taken out of the
     /// playlist and added again, it does.
     var handled: [PlaylistItemID: Set<MovieID>] = [:]
+    /// The person asked for everything at this size, titles here at another
+    /// included. Only for what the playlist holds when it is asked: gone
+    /// once that is queued, so nothing is fetched a second time by itself.
+    var asksForEveryTitle: Bool?
 
     public var id: PlaylistID { playlist }
 
@@ -72,8 +76,16 @@ public actor KeptPlaylists {
     /// queued yet: `pickUp` does that, for what it holds now as for what is
     /// added later. Kept already, it starts over at the new size; what is
     /// downloaded stays as it is.
-    public func keep(_ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound = .myLanguages) {
-        kept[playlist] = KeptPlaylist(playlist: playlist, quality: quality, sound: sound)
+    ///
+    /// `scope` is for what it holds now: whether titles here at another size
+    /// are fetched at this one too. What comes later is only ever fetched
+    /// when the device has no version of it.
+    public func keep(
+        _ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, scope: DownloadScope = .missing
+    ) {
+        var new = KeptPlaylist(playlist: playlist, quality: quality, sound: sound)
+        if scope == .everyTitle { new.asksForEveryTitle = true }
+        kept[playlist] = new
         changed()
     }
 
@@ -107,8 +119,12 @@ public actor KeptPlaylists {
             var after = before
             let new = after.takeNew(items: items, rows: catalog.rows(for: items))
             guard after != before else { continue }
+            after.asksForEveryTitle = nil
             if !new.isEmpty {
-                let batch = PlaylistBatch(new, at: before.quality, sound: before.sound, existing: await existing(), detail: detail)
+                let batch = PlaylistBatch(
+                    new, at: before.quality, sound: before.sound, existing: await existing(),
+                    scope: before.asksForEveryTitle == true ? .everyTitle : .missing, detail: detail
+                )
                 if !batch.isEmpty { await queue(batch) }
             }
             // Noted once queued, so that nothing is lost if the app stops in

@@ -61,6 +61,7 @@ public struct EpisodeBatch: Sendable {
 
     public let show: ShowID
     public let quality: DownloadQuality
+    public let scope: DownloadScope
     public let planned: [Planned]
     /// Episodes chosen that need nothing: downloaded, on their way, or in
     /// a file holding several that is.
@@ -81,14 +82,17 @@ public struct EpisodeBatch: Sendable {
 
     /// Plans downloading `selection` of `show` at `quality`.
     ///
-    /// `existing` is every download on the device. `detail` names an
-    /// episode for the list ("S1 E3 · Name"); `isPlayed` and `next` are the
-    /// app's history, for `.unwatched`.
+    /// `existing` is every download on the device, and `scope` says whether
+    /// an episode there at another size or with other sound is asked for
+    /// too. `detail` names an episode for the list ("S1 E3 · Name");
+    /// `isPlayed` and `next` are the app's history, for `.unwatched`.
     public init(
         _ selection: EpisodeSelection,
         of show: ShowEntry,
         at quality: DownloadQuality,
+        sound: DownloadSound = .myLanguages,
         existing: [Download],
+        scope: DownloadScope = .missing,
         isPlayed: (EpisodeEntry) -> Bool = { _ in false },
         next: EpisodeNumber? = nil,
         detail: (EpisodeEntry) -> String? = { _ in nil },
@@ -96,28 +100,28 @@ public struct EpisodeBatch: Sendable {
     ) {
         self.show = show.id
         self.quality = quality
+        self.scope = scope
         let chosen = selection.episodes(in: show, isPlayed: isPlayed, next: next)
-        var covered = Set(existing.flatMap(\.historyIDs))
+        var there = DownloadsThere(existing, scope: scope, sound: sound)
         var planned: [Planned] = []
         var alreadyThere = 0
         for (index, episode) in chosen.enumerated() {
             let ids = episode.episode.allIDs
-            if ids.contains(where: covered.contains) {
+            let copy = episode.nearestCopy ?? episode.episode.copies.first
+            let source = copy.map(DownloadCopy.init)
+            if there.has(ids, at: source?.resolved(quality) ?? quality) {
                 alreadyThere += 1
                 continue
             }
-            let copy = episode.nearestCopy ?? episode.episode.copies.first
-            let source = copy.map(DownloadCopy.init)
             var download = Download(
-                item: .episode(episode.id, show: show.id), title: show.show.title, detail: detail(episode),
-                quality: quality, runtime: copy?.runtime ?? episode.episode.runtime,
+                item: .episode(episode.id, show: show.id).joining(existing, ids: ids), title: show.show.title, detail: detail(episode),
+                quality: quality, sound: sound, runtime: copy?.runtime ?? episode.episode.runtime,
                 // A moment apart, so the list keeps their order.
                 addedAt: now.addingTimeInterval(Double(index) / 1000)
             )
             // A file's other episodes come with it.
-            if let source { download.cover(source) }
-            covered.formUnion(download.historyIDs)
-            covered.formUnion(ids)
+            if let source { download.expect(source) }
+            there.plan(download, ids)
             planned.append(Planned(episode: episode, download: download, estimatedBytes: Self.estimate(source, episode: episode, at: quality)))
         }
         self.planned = planned
@@ -149,11 +153,20 @@ public struct EpisodeDownloadState: Sendable, Equatable {
     public let stopped: Int
     /// Every download that holds an episode of the set.
     public let downloadIDs: Set<UUID>
-    /// Those not finished.
+    /// Those not finished, further versions of a title already here included.
     public let unfinishedIDs: Set<UUID>
+    /// Which sizes are on the device, the best first, and how many of the
+    /// set each has: "1080p: 4, 480p: 10".
+    public let versions: [VersionCount]
     /// How far the unfinished ones have come together, from 0 to 1, when
     /// any is under way.
     public let progress: Double?
+
+    /// How many of the set are on the device at one size.
+    public struct VersionCount: Sendable, Equatable {
+        public let quality: DownloadQuality
+        public let titles: Int
+    }
 
     public init(of episodes: [EpisodeEntry], in downloads: [Download]) {
         self.init(ofTitles: episodes.map(\.episode.allIDs), in: downloads)
@@ -169,21 +182,25 @@ public struct EpisodeDownloadState: Sendable, Equatable {
         self.episodes = episodes.count
         var downloaded = 0, active = 0, stopped = 0
         var ids = Set<UUID>(), unfinished = Set<UUID>()
-        var progressed: [Double] = []
+        // Of titles with nothing on the device yet, which is what the count
+        // and the progress are about.
+        var coming = Set<UUID>()
+        var sizes: [DownloadQuality: Int] = [:]
         for episode in episodes {
             let holding = downloads.filter { $0.covers(episode) }
+            let waited = holding.filter { !$0.isDone }
             ids.formUnion(holding.map(\.id))
-            if holding.contains(where: \.isDone) {
+            unfinished.formUnion(waited.map(\.id))
+            for quality in Set(holding.filter(\.isDone).map(\.effectiveQuality)) { sizes[quality, default: 0] += 1 }
+            if waited.count < holding.count {
                 downloaded += 1
-                continue
+            } else if !waited.isEmpty {
+                coming.formUnion(waited.map(\.id))
+                if waited.contains(where: \.state.isActive) { active += 1 } else { stopped += 1 }
             }
-            guard let download = holding.first else { continue }
-            unfinished.insert(download.id)
-            if download.state.isActive { active += 1 } else { stopped += 1 }
         }
-        for download in downloads where unfinished.contains(download.id) {
-            progressed.append(download.progress ?? 0)
-        }
+        let progressed = downloads.filter { coming.contains($0.id) }.map { $0.progress ?? 0 }
+        versions = DownloadQuality.bestFirst.compactMap { quality in sizes[quality].map { VersionCount(quality: quality, titles: $0) } }
         self.downloaded = downloaded
         self.active = active
         self.stopped = stopped
@@ -196,81 +213,4 @@ public struct EpisodeDownloadState: Sendable, Equatable {
     public var isEmpty: Bool { downloadIDs.isEmpty }
     /// True when every episode is on the device.
     public var isComplete: Bool { episodes > 0 && downloaded == episodes }
-}
-
-/// The downloads list grouped for the screen: each film on its own, each
-/// show's episodes under it by season, in episode order.
-public enum DownloadGroup: Sendable, Identifiable {
-    case film(Download)
-    case show(ShowDownloads)
-
-    public struct ShowDownloads: Sendable, Identifiable {
-        public let show: ShowID
-        /// The show's title as it was when downloaded.
-        public let title: String
-        public let seasons: [Season]
-
-        public var id: String { show.rawValue }
-        public var downloads: [Download] { seasons.flatMap(\.downloads) }
-    }
-
-    public struct Season: Sendable, Identifiable {
-        /// Nil for episodes with no number.
-        public let number: Int?
-        public let downloads: [Download]
-
-        public var id: Int { number ?? -1 }
-    }
-
-    public var id: String {
-        switch self {
-        case let .film(download): download.id.uuidString
-        case let .show(show): show.id
-        }
-    }
-
-    /// The newest download in it, for ordering.
-    var latest: Date {
-        switch self {
-        case let .film(download): download.addedAt
-        case let .show(show): show.downloads.map(\.addedAt).max() ?? .distantPast
-        }
-    }
-
-    /// Groups `downloads`: the group with the newest download first; within
-    /// a show, seasons in order (specials first, episodes with no number
-    /// last) and episodes in order.
-    public static func grouped(_ downloads: [Download]) -> [DownloadGroup] {
-        var groups: [DownloadGroup] = []
-        var shows: [ShowID: [Download]] = [:]
-        var showOrder: [ShowID] = []
-        for download in downloads {
-            switch download.item {
-            case .film:
-                groups.append(.film(download))
-            case let .episode(_, show):
-                if shows[show] == nil { showOrder.append(show) }
-                shows[show, default: []].append(download)
-            }
-        }
-        for show in showOrder {
-            let episodes = shows[show] ?? []
-            let bySeason = Dictionary(grouping: episodes) { $0.item.historyID.episode?.number.season }
-            let seasons = bySeason.keys.sorted { ($0 ?? Int.max) < ($1 ?? Int.max) }.map { number in
-                Season(number: number, downloads: (bySeason[number] ?? []).sorted(by: Self.episodeOrder))
-            }
-            let title = episodes.max(by: { $0.addedAt < $1.addedAt })?.title ?? ""
-            groups.append(.show(ShowDownloads(show: show, title: title, seasons: seasons)))
-        }
-        return groups.sorted { $0.latest > $1.latest }
-    }
-
-    private static func episodeOrder(_ a: Download, _ b: Download) -> Bool {
-        switch (a.item.historyID.episode?.number, b.item.historyID.episode?.number) {
-        case let (x?, y?): x < y
-        case (_?, nil): true
-        case (nil, _?): false
-        case (nil, nil): a.addedAt < b.addedAt
-        }
-    }
 }

@@ -26,6 +26,9 @@ public enum DownloadQuality: String, Codable, Sendable, CaseIterable, Identifiab
     /// What a download is made at unless the person picks another.
     public static let standard = DownloadQuality.p1080
 
+    /// The file as it is, then the conversions by size, then sound alone.
+    public static let bestFirst: [DownloadQuality] = [.original, .p1080, .p720, .p480, .audio]
+
     public var id: String { rawValue }
 
     /// The streaming level a size is made at.

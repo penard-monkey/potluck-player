@@ -113,7 +113,7 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
         await runner.segmentEnded(label.id, index: index, parts: label.parts, task: task.taskIdentifier, .finished(file))
     }
 
-    /// Adds a download and starts it when its turn comes. An item already
+    /// Adds a download and starts it when its turn comes. A version already
     /// downloaded or on its way is returned as it is.
     @discardableResult
     public func download(
@@ -126,11 +126,11 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     }
 
     /// Adds several downloads in order, as one request (a season, a whole
-    /// show), and starts them in turn. Those whose item already has a
-    /// download give that one instead.
+    /// show), and starts them in turn. Those whose item already has that
+    /// version, or with the scope `.missing` any, give that one instead.
     @discardableResult
-    public func download(_ downloads: [Download]) async -> [Download] {
-        let added = await store.add(downloads)
+    public func download(_ downloads: [Download], scope: DownloadScope = .everyTitle) async -> [Download] {
+        let added = await store.add(downloads, scope: scope)
         await runner.pump()
         return added
     }
@@ -545,6 +545,7 @@ extension DownloadManager {
                 return
             }
             let quality = copy.resolved(download.quality)
+            if quality == .original, await dropIfThere(id, copy: copy, quality: quality) { return }
             // The subtitles come beside the file, from the same copy, and
             // never hold it up.
             if download.subtitlesCopyID != copy.id {
@@ -555,6 +556,26 @@ extension DownloadManager {
             } else {
                 await beginSegments(download, copy: copy, connection: connection, quality: quality)
             }
+        }
+
+        /// Takes a download off the list when another, finished one already
+        /// is what it would give: only now, with the copy and its sound
+        /// known, is it certain (a size that comes out as the original, or
+        /// "Spanish" beside "My Languages" that took the Spanish track). The
+        /// same file is never kept twice. True when it was.
+        func dropIfThere(_ id: UUID, copy: DownloadCopy, quality: DownloadQuality, soundLanguage: String? = nil) async -> Bool {
+            guard var download = await store.download(id) else { return false }
+            download.cover(copy)
+            let twin = await store.all.first { other in
+                other.id != id && other.isDone && other.isSameFile(as: quality, soundLanguage: soundLanguage)
+                    && download.historyIDs.allSatisfy(other.historyIDs.contains)
+                    && FileManager.default.fileExists(atPath: store.fileURL(of: other).path)
+            }
+            guard let twin else { return false }
+            await stopForRemoval(id)
+            await store.remove(id)
+            log("Download \(Self.label(id)) not needed: \(Self.label(twin.id)) is the same file")
+            return true
         }
 
         private func beginFile(_ download: Download, copy: DownloadCopy, connection: RemoteConnection) async {
