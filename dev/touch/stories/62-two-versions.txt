@@ -3,6 +3,8 @@
 POTLUCK_DOWNLOAD=Shape - Wide@original;Shape - Wide@480p;Shape - Wide@audio;Shape - Wide@480p
 POTLUCK_TAB=downloads
 wait=45
+# On an iPhone, Downloads is a page of its own behind the home row.
+maybe=See All
 gone=On Their Way
 expect=3 versions
 shot=poster

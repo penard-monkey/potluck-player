@@ -3,6 +3,8 @@
 data=stand-in-show
 POTLUCK_TAB=downloads
 wait=12
+# On an iPhone, Downloads is a page of its own behind the home row.
+maybe=See All
 expect=On Their Way
 expect=6 episodes
 shot=downloads

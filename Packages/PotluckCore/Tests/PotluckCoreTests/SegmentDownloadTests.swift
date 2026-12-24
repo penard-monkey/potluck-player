@@ -586,6 +586,32 @@ final class HLSStub: @unchecked Sendable {
         #expect((0 ..< 4).allSatisfy { hls.requests[$0] == 1 })
     }
 
+    @Test func pausingAConversionLetsTheNextOneStart() async throws {
+        let folder = Fixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let paused = Mutex(false)
+        let gate = StubServer.Gate()
+        defer { gate.open() }
+        let hls = HLSStub("segments-pause-next") { index, attempt in
+            index >= 4 && attempt == 1 && !paused.withLock({ $0 }) ? .held(HLSStub.bytes(of: index), gate: gate) : nil
+        }
+        let sources = StandInSources([Fixtures.a: hls.server])
+        sources.setOnline([copy(Fixtures.a)])
+        let manager = manager(sources, folder: folder)
+        await manager.start()
+        let first = await manager.download(Self.film, title: "Film", quality: .p720)
+        let second = await manager.download(.film(MovieID(rawValue: "tmdb:45745")), title: "Second", quality: .p720)
+        let third = await manager.download(.film(MovieID(rawValue: "tmdb:133701")), title: "Third", quality: .p720)
+        _ = await wait(in: manager.store) { ($0.segmentsDone ?? 0) >= 4 }
+
+        // The first two together: the second does not start in between.
+        paused.withLock { $0 = true }
+        await manager.pause([first.id, second.id])
+        _ = try #require(await wait(in: manager.store) { $0.id == third.id && $0.state == .done })
+        #expect(await manager.store.all.map(\.state) == [.paused, .paused, .done])
+        #expect(await manager.store.download(second.id)?.segmentsDone == nil)
+    }
+
     @Test func pausingEverythingKeepsTheSegmentsAndHoldsAcrossALaunch() async throws {
         let folder = Fixtures.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

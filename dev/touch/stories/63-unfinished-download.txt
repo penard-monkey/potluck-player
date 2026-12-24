@@ -3,6 +3,8 @@
 POTLUCK_DOWNLOAD=Large File@720p;Shape - Wide@original
 POTLUCK_TAB=downloads
 wait=20
+# On an iPhone, Downloads is a page of its own behind the home row.
+maybe=See All
 expect=On Their Way
 expect=Potluck Awkward - Large File
 shot=on-its-way

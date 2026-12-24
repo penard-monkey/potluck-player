@@ -119,7 +119,7 @@ final class DownloadsModel {
         if #available(iOS 26.0, *) {
             let manager = manager
             continued = ContinuedDownloads { ids in
-                Task { for id in ids { await manager.pause(id) } }
+                Task { await manager.pause(ids) }
             }
         }
         #endif
@@ -431,7 +431,7 @@ final class DownloadsModel {
 
     /// Pauses several downloads: a show's.
     func pause(_ ids: Set<UUID>) {
-        Task { for id in ids { await manager.pause(id) } }
+        Task { await manager.pause(ids) }
     }
 
     /// Resumes several paused downloads: a show's, in the list's order.

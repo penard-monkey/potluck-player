@@ -143,7 +143,12 @@ public final class DownloadManager: NSObject, @unchecked Sendable {
     /// already handed over stay with the session.
     public func setQueuesAhead(_ queuesAhead: Bool) async { await runner.setQueuesAhead(queuesAhead) }
 
-    public func pause(_ id: UUID) async { await runner.pause(id) }
+    /// Pauses a download. The next in the queue takes its turn.
+    public func pause(_ id: UUID) async { await runner.pause([id]) }
+
+    /// Pauses several downloads at once (a season's), so that none of them
+    /// starts as the one before it stops.
+    public func pause(_ ids: Set<UUID>) async { await runner.pause(ids) }
 
     /// Resumes a paused download, or tries a failed one again.
     public func resume(_ id: UUID) async { await runner.resume(id) }
@@ -776,17 +781,21 @@ extension DownloadManager {
             for (task, _) in tasks.values { task.cancel() }
         }
 
-        func pause(_ id: UUID) async {
-            dropAdopted(id)
+        func pause(_ ids: Set<UUID>) async {
             // Marked before the first suspension, so an end arriving in the
             // meantime is taken as the pause and not as a failure to retry.
-            if var attempt = running[id] {
-                attempt.isPausing = true
-                running[id] = attempt
+            for id in ids {
+                dropAdopted(id)
+                running[id]?.isPausing = true
             }
-            await store.update(id) { $0.pause() }
-            await halt(id)
-            log("Download \(Self.label(id)) paused")
+            await store.updateAll { if ids.contains($0.id) { $0.pause() } }
+            for id in ids {
+                await halt(id)
+                log("Download \(Self.label(id)) paused")
+            }
+            // A conversion gives its turn up here; an original as its
+            // transfer ends.
+            await pump()
         }
 
         func pauseAll() async {
