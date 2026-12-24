@@ -20,6 +20,9 @@ Besides launch requests a story may say:
                      simulators you booted yourself.
     offline=a@20     20 seconds after the story starts, take dev server a
                      offline, until the story ends. Other sessions notice.
+    data=carried-over  start with the files of dev/touch/data/carried-over in
+                     the app's data folder. Its files.txt names films to put
+                     there too: each is server a's Big Buck Bunny.
     lines starting with #  what the story is
 
 It needs the dev servers up. It builds the app first (--built: does not);
@@ -39,6 +42,9 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 STORIES = ROOT / "dev/touch/stories"
+DATA = ROOT / "dev/touch/data"
+# The dev servers' films, which dev/servers keeps for every checkout.
+MEDIA = pathlib.Path(os.environ.get("POTLUCK_DEV_HOME", pathlib.Path.home() / ".local/share/potluck-player-dev")) / "media"
 PRODUCTS = ROOT / ".build/xcode/Build/Products"
 SERVERS = "127.0.0.1:8196:viewer:potluck-dev;127.0.0.1:8296:viewer:potluck-dev"
 BUNDLE = "com.penard.potluckplayer"
@@ -70,13 +76,15 @@ def build(simulator):
 
 
 def read(path):
-    requests, steps, offline, fresh = {}, [], None, False
+    requests, steps, offline, fresh, data = {}, [], None, False, None
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         if line == "fresh":
             fresh = True
+        elif line.startswith("data="):
+            data = line.removeprefix("data=")
         elif line.startswith("offline="):
             server, after = line.removeprefix("offline=").split("@")
             offline = (server, float(after))
@@ -85,11 +93,20 @@ def read(path):
             requests[name] = value
         else:
             steps.append(line)
-    return requests, steps, offline, fresh
+    return requests, steps, offline, fresh, data
+
+
+def lay_out(prepared, data):
+    """Copies a prepared data folder, and a film for each file it names."""
+    shutil.copytree(prepared, data, dirs_exist_ok=True, ignore=shutil.ignore_patterns("files.txt"))
+    film = next((MEDIA / "a").glob("Big Buck Bunny*/*.mp4"))
+    for line in (prepared / "files.txt").read_text().splitlines():
+        if line and not line.startswith("#"):
+            shutil.copyfile(film, data / line)
 
 
 def play(story, simulator, pictures, may_stall):
-    requests, steps, offline, fresh = read(story)
+    requests, steps, offline, fresh, prepared = read(story)
     folder = pictures / story.stem
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -103,6 +120,8 @@ def play(story, simulator, pictures, may_stall):
     requests.setdefault("POTLUCK_DATA_DIR", str(data))
     requests.setdefault("POTLUCK_DEBUG_BUTTON", "hidden")
     data.mkdir(parents=True, exist_ok=True)
+    if prepared:
+        lay_out(DATA / prepared, data)
     requests.setdefault("POTLUCK_SCREEN_STATE", str(data / "screen-state"))
     environment = dict(os.environ)
     for name, value in requests.items():

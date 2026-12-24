@@ -25,7 +25,8 @@ struct PlayRow<Picture: View>: View {
     let isPlayed: Bool
     /// How far through it is, when it was stopped partway.
     let progress: Double?
-    let download: Download?
+    /// Its downloaded versions, and those on their way: the best first.
+    let downloads: [Download]
     let pictureWidth: CGFloat
     let play: () -> Void
     let setPlayed: (Bool) -> Void
@@ -54,8 +55,8 @@ struct PlayRow<Picture: View>: View {
                         HStack(spacing: 6) {
                             Text(facts)
                                 .multilineTextAlignment(.leading)
-                            if let download {
-                                Label(download.isDone ? "Downloaded" : DownloadState.text(download), systemImage: download.isDone ? "arrow.down.circle.fill" : "arrow.down.circle")
+                            if let text = DownloadState.text(ofVersions: downloads) {
+                                Label(text, systemImage: downloads.contains(where: \.isDone) ? "arrow.down.circle.fill" : "arrow.down.circle")
                                     .labelStyle(.titleAndIcon)
                             }
                         }

@@ -1,0 +1,27 @@
+# The downloads 0.9.3 left are all there after the update: the finished ones
+# play, the paused one is resumed, the failed one is removed.
+data=carried-over
+POTLUCK_TAB=downloads
+wait=12
+expect=On Their Way
+expect=Elephants Dream
+expect=Paused
+expect=Potluck Lost Film
+expect=Big Buck Bunny
+expect=Potluck Test Show
+expect=3 episodes
+shot=downloads
+button=Resume All
+wait=12
+gone=Paused
+shot=resumed
+text=Potluck Test Show
+expect=Season 1
+expect=S1 E1
+expect=S1 E3
+shot=show
+text=S1 E1
+wait=4
+expect=From your downloads
+player=playing
+shot=playing

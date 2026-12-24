@@ -379,7 +379,9 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   plays the ones in `dev/touch/stories/` (a first launch, a server going
   away, headphones unplugged, …), each with its steps, checks and
   pictures. Two simulators share them out. Some take a dev server offline
-  for under two minutes and bring it back. Steps for what a person sees or
+  for under two minutes and bring it back. `data=<folder>` starts one with
+  the files of `dev/touch/data/<folder>` as the app's data (0.9.3's
+  downloads, a stand-in show). Steps for what a person sees or
   does with a keyboard: `picture=16:9` measures the film on the screen,
   `awake` and `asleep` say whether the screen may sleep
   (`POTLUCK_SCREEN_STATE=<file>`, which the runner sets), `key=`, `moved=30`,
@@ -1177,7 +1179,7 @@ which keeps its styling).
   and tried again after `subtitleRetryInterval` (ten minutes). The file
   is not fetched again.
 - Played from a download, they go to the engine with the file
-  (`DownloadsModel.subtitles(for:)`). AirPlay and Picture in Picture show
+  (`DownloadsModel.subtitles(of:)`). AirPlay and Picture in Picture show
   none of them (AVPlayer).
 - **Encodings: Jellyfin hands every text subtitle over as UTF-8**
   (12.4, tried with the dev film "Subtitle Encodings": UTF-8 with and
@@ -1747,6 +1749,41 @@ written to a server.
   one at a time, and keeps `DownloadStore` up to date. States: queued,
   downloading, paused (by the person), waiting (no server holding it is
   online; started again by itself), done, failed.
+- **The section is the library's own look** (`App/Screens/DownloadsScreen.swift`;
+  the menus that start a download are in `DownloadViews.swift`): what is on
+  its way in rows at the top (four, then Show All), gone when nothing is;
+  then Films and Shows as poster grids of what is on the device
+  (`DownloadGroup`), with "1080p", "2 versions" or "6 episodes" under each.
+  A poster opens the page of what is downloaded of it
+  (`Route.downloadedFilm`, `.downloadedShow`): only what is here or on its
+  way, each version to play or remove by itself, with the way to the title's
+  own page and to another version. The home row's posters open it too.
+- **A title may have several versions**, each a `Download` of its own with
+  its file and subtitles (`DownloadVersions.swift`). A version is the size it
+  comes out as (`effectiveQuality`) and its sound; the original keeps every
+  track, so there is one. Asking for one that is there gives it back
+  (`DownloadStore.add`). Only with the copy and its sound known, as a
+  download starts, is it certain what it gives: one that would be the file a
+  finished version already is leaves the list then
+  (`Runner.dropIfThere`), so no file is kept twice.
+- **Play takes the best** by one rule, `versionToPlay` in the core: the
+  better picture (the file's size, or the conversion's when smaller), then
+  the original before a conversion, the larger conversion, the sound earlier
+  in the person's languages, the newer; Audio Only only when it is all there
+  is. **A version played from its row plays that once and is not
+  remembered** (`AppModel.play(_ version:)`): the page marks the one that
+  "Plays First". `PlaybackModel` holds the one version it started with
+  (`localVersion`), so that file, subtitles and sound alone always belong
+  together. The place in a film is the title's, shared by its versions.
+- **Any version counts as downloaded for several titles at once** (a season,
+  a show, a collection, a playlist): `DownloadScope.missing`. When some are
+  here in another version, the question offers both, with the count and size
+  of each: the missing ones, or every title at that size (`.everyTitle`).
+  A kept playlist never fetches a second version by itself: every title is
+  only for what it holds when the person asks (`asksForEveryTitle`).
+- **Downloads from before versions (0.9.3) load as they are**:
+  `CarriedOverDownloadTests` has its files as it wrote them. Fields added to
+  `Download` or `KeptPlaylist` are optional, always.
 - **Original is the file as it is** (`/Videos/<id>/stream?static=true`),
   with ranges, so a paused or dropped download carries on from where it
   was when the same copy is back at the same address.
@@ -1756,7 +1793,7 @@ written to a server.
   "Audio only" under "Quality": about 90 MB an hour, one MP4 whose tiny
   picture is never shown, its subtitles kept beside it as for the others;
   played from the device, it shows the poster and plays on in the
-  background like the stream, `DownloadsModel.isAudioOnly`). Its segments are 30 seconds
+  background like the stream). Its segments are 30 seconds
   (`RemoteConnection.downloadSegmentLength`; the player's stay at 6), and
   in the front one is on its way at a time; each is kept in `<id>.parts/`
   as it arrives, with `parts.json` saying which copy, size and segment
@@ -1779,7 +1816,7 @@ written to a server.
   a batch passes it to every episode, each taking it where it has it. It
   is kept on the `Download` as `sound` (`DownloadSound`, absent in a list
   from before, meaning My Languages), and the language fetched as
-  `soundLanguage`, which the Downloads list shows ("Spanish sound") when
+  `soundLanguage`, which a version's row shows ("Spanish sound") when
   the file had several. `parts.json` keeps the stream index and language
   (`SegmentParts.audioIndex`, `audioLanguage`): segments on disk carry on
   only with the same sound (the same index on the same copy; the same
@@ -1881,15 +1918,15 @@ written to a server.
   the last 8 seconds, not an average since the start, and after 15
   seconds with no bytes the download is stalled. Each row of the
   Downloads page says the speed and the time left, or "Stalled: nothing
-  for …"; the page's first section has the total (or "Stalled" when
+  for …"; the heading over them has the total (or "Stalled" when
   every download is). `DownloadManager.speeds()` gives it, asked each
   second by `DownloadsModel` while anything downloads; it is never saved.
   Tests set the clock (`clock:`), never wait. To see a stall,
   `dev/servers offline a --hang` for half a minute during a download of
   "Large File" at 720p, then bring it back.
 - **Pause All and Resume All** on the Downloads page
-  (`DownloadManager.pauseAll`, `resumeAll`); a show's menu in the list
-  pauses and resumes its episodes. Pausing keeps what each has (resume
+  (`DownloadManager.pauseAll`, `resumeAll`); a show's and a season's
+  menu pauses and resumes its episodes. Pausing keeps what each has (resume
   data, segments on disk), and nothing paused starts again by itself: not
   at a relaunch, not when the background session wakes the app. Resume
   All puts them back in the list's order, which is the queue's; failed
@@ -1909,11 +1946,12 @@ written to a server.
   over the length, never more than the file) and warned when that is more
   than the space left. `EpisodeDownloadState` gives the season's and the
   show's state ("4 of 10 Downloaded"), with Cancel Downloads (unfinished)
-  and Remove Downloads (all). The Downloads list groups episodes under
-  their show and season (`DownloadGroup`).
-- **What is watched, on the Downloads page**: a tick or a bar on the
-  poster with "Watched" or "Stopped at …", and "2 of 5 watched" for a show
-  and for a season, of the episodes on the device (`DownloadWatch` and
+  and Remove Downloads (all); a title here in two versions counts once. The
+  show's downloaded page has its episodes by season (`DownloadGroup`).
+- **What is watched, in Downloads**: a tick or a bar on the poster (a
+  show's bar is how many of its episodes here are watched), "Watched" or
+  "Stopped at …" on the film's downloaded page and an episode's row, and
+  "2 of 5 watched" for a show and for a season, of the episodes on the device (`DownloadWatch` and
   `DownloadWatchCount` in the core, `AppModel.watch(of:)`). It is the app's
   history, the entry the title's page shows, looked up under every ID the
   catalog knows and, with the title gone from the library, under the ID it
@@ -1925,17 +1963,17 @@ written to a server.
   server's copy to go to, its history under the ID it was downloaded
   with. Nothing follows it: a film plays alone, an episode in a show of
   its own, so Next is greyed and the player closes at the end.
-- **A download's menu** (held, and on the iPhone and iPad a swipe from the
-  left) has Go to Film or Go to Show and Mark as Watched; a show's and a
-  season's menu have Go to Show and Mark Episodes as Watched, for the
-  episodes listed only. Go to Show opens the page at the season
+- **A download's menu** (held, on a poster or a row) has Go to Film or Go
+  to Show, Mark as Watched and Download Another Version; a show's and a
+  season's have Go to Show, Mark Episodes as Watched, for the episodes
+  listed only, and pausing, resuming, cancelling and removing them. Go to Show opens the page at the season
   (`Route.season`), on the navigation of the tab on show, as other links
   do. A title no longer in the library says so on its row, and Go to is
   disabled with the reason.
 - **All of a collection's films** (Download All on its page) are planned
   by `FilmBatch`, in the collection's order, with the same question first;
-  both batches are a `DownloadBatch`. In the Downloads list they are films
-  like any other.
+  both batches are a `DownloadBatch`. In Downloads they are films like any
+  other.
 - **A playlist, kept downloaded** (the Download menu on its page, not on
   the TV): a tap asks for 1080p, held for the other sizes. `PlaylistBatch`
   plans every film and episode the playlist plays (`PlaybackQueue`, so a

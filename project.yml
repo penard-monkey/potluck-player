@@ -201,6 +201,7 @@ targets:
           - Screens/PlaylistScreens.swift
           # No downloads on the Apple TV.
           - Screens/DownloadViews.swift
+          - Screens/DownloadsScreen.swift
           - Model/Downloads.swift
           - Debug/DebugMenu.swift
           - Debug/DevServers.swift
@@ -271,6 +272,10 @@ targets:
     platform: iOS
     sources:
       - path: dev/touch
+        # Read by scripts/ipad-stories, never by the runner.
+        excludes:
+          - data
+          - stories
     dependencies:
       - target: PotluckPlayer
     settings:

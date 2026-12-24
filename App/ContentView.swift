@@ -117,6 +117,8 @@ private struct RouteScreen: View {
         case .collections: CollectionsScreen()
         case .recentlyAdded, .newEpisodes: TitleListScreen(route: route)
         case .downloads: DownloadsScreen()
+        case let .downloadedFilm(id): DownloadedFilmScreen(id: id)
+        case let .downloadedShow(id): DownloadedShowScreen(id: id)
         case .playlists: PlaylistsScreen()
         case let .playlist(id): PlaylistScreen(id: id)
         }

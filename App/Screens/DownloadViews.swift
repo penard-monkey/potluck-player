@@ -17,11 +17,37 @@ enum DownloadTarget {
     case film(LibraryEntry)
     case episode(EpisodeEntry, of: ShowEntry)
 
-    @MainActor func download(in downloads: DownloadsModel) -> Download? {
+    /// Its versions, downloaded or on their way: the best first.
+    @MainActor func versions(in downloads: DownloadsModel) -> [Download] {
         switch self {
-        case let .film(entry): downloads.download(for: entry)
-        case let .episode(episode, _): downloads.download(for: episode)
+        case let .film(entry): downloads.versions(for: entry)
+        case let .episode(episode, _): downloads.versions(for: episode)
         }
+    }
+
+    /// The page of what is downloaded of it.
+    var downloadedPage: Route {
+        switch self {
+        case let .film(entry): .downloadedFilm(entry.id)
+        case let .episode(_, show): .downloadedShow(show.id)
+        }
+    }
+
+    /// The languages its file has sound in, when there are several and its
+    /// server has said.
+    @MainActor func soundLanguages(in downloads: DownloadsModel) -> [String] {
+        copy.flatMap { downloads.soundLanguages[$0.id] } ?? []
+    }
+
+    /// The sound a size can still be downloaded with: what the menu offers,
+    /// without the versions already here or on their way. Empty when there
+    /// is nothing left to ask for at that size.
+    @MainActor func soundsLeft(at quality: DownloadQuality, in downloads: DownloadsModel) -> [DownloadSound] {
+        let versions = versions(in: downloads)
+        let resolved = copy?.resolved(quality) ?? quality
+        let sounds: [DownloadSound] = quality == .original
+            ? [.myLanguages] : [.myLanguages] + soundLanguages(in: downloads).map(DownloadSound.language)
+        return sounds.filter { sound in !versions.contains { $0.isVersion(resolved, sound: sound) } }
     }
 
     @MainActor func start(at quality: DownloadQuality, sound: DownloadSound = .myLanguages, in downloads: DownloadsModel) {
@@ -99,56 +125,131 @@ extension DownloadQuality {
 /// The original keeps every track, so it asks nothing.
 struct DownloadSizeItem: View {
     let title: String
-    let quality: DownloadQuality
-    /// The file's sound languages, as tags, when it has several.
-    let languages: [String]
+    /// The sound to choose from: one asks nothing.
+    let sounds: [DownloadSound]
     let start: (DownloadSound) -> Void
 
+    init(title: String, sounds: [DownloadSound], start: @escaping (DownloadSound) -> Void) {
+        self.title = title
+        self.sounds = sounds
+        self.start = start
+    }
+
+    /// `languages` are the files' sound languages, as tags, when they have
+    /// several.
+    init(title: String, quality: DownloadQuality, languages: [String], start: @escaping (DownloadSound) -> Void) {
+        self.init(
+            title: title, sounds: quality == .original ? [.myLanguages] : [.myLanguages] + languages.map(DownloadSound.language),
+            start: start
+        )
+    }
+
     var body: some View {
-        if languages.isEmpty || quality == .original {
+        if sounds == [.myLanguages] {
             Button(title) { start(.myLanguages) }
         } else {
             Menu(title) {
                 Section("Sound") {
-                    Button("My Languages") { start(.myLanguages) }
-                    ForEach(languages, id: \.self) { tag in
-                        Button(TrackLanguage.name(of: tag)) { start(.language(tag)) }
+                    ForEach(sounds, id: \.self) { sound in
+                        Button(Self.name(sound)) { start(sound) }
                     }
+                }
+            }
+        }
+    }
+
+    static func name(_ sound: DownloadSound) -> String {
+        switch sound {
+        case .myLanguages: "My Languages"
+        case let .language(tag): TrackLanguage.name(of: tag)
+        }
+    }
+}
+
+/// "Download" in a menu: what can be done with each version there is, and
+/// the sizes there are not.
+struct DownloadMenuItems: View {
+    @Environment(AppModel.self) private var app
+    let target: DownloadTarget
+    /// False on the page of what is downloaded, which it would lead to.
+    var leadsToDownloads = true
+
+    var body: some View {
+        let versions = target.versions(in: app.downloads)
+        if versions.count == 1 {
+            Section(DownloadState.versionLine(versions[0])) { DownloadVersionActions(download: versions[0]) }
+        } else {
+            ForEach(versions) { version in
+                Menu(DownloadState.versionLine(version)) { DownloadVersionActions(download: version) }
+            }
+        }
+        DownloadSizesMenu(target: target)
+        if leadsToDownloads, !versions.isEmpty {
+            Button("Show in Downloads", systemImage: "square.grid.2x2") { app.openDownloaded(target.downloadedPage) }
+        }
+    }
+}
+
+/// The sizes a title can still be downloaded at, in a menu of their own:
+/// "Download", or "Download Another Version" once there is one.
+struct DownloadSizesMenu: View {
+    @Environment(AppModel.self) private var app
+    let target: DownloadTarget
+
+    var body: some View {
+        if offeredSizes.contains(where: { !target.soundsLeft(at: $0, in: app.downloads).isEmpty }) {
+            Menu(
+                target.versions(in: app.downloads).isEmpty ? "Download" : "Download Another Version",
+                systemImage: "arrow.down.circle"
+            ) {
+                DownloadSizes(target: target)
+            }
+        }
+    }
+}
+
+/// Those sizes themselves.
+struct DownloadSizes: View {
+    @Environment(AppModel.self) private var app
+    let target: DownloadTarget
+
+    var body: some View {
+        ForEach(offeredSizes) { quality in
+            let sounds = target.soundsLeft(at: quality, in: app.downloads)
+            if !sounds.isEmpty {
+                DownloadSizeItem(title: target.label(for: quality, in: app), sounds: sounds) { sound in
+                    target.start(at: quality, sound: sound, in: app.downloads)
                 }
             }
         }
     }
 }
 
-/// "Download" in a menu: the sizes, or what can be done with the download
-/// there is.
-struct DownloadMenuItems: View {
+/// What can be done with one version from a title's own menu.
+struct DownloadVersionActions: View {
     @Environment(AppModel.self) private var app
-    let target: DownloadTarget
+    let download: Download
 
     var body: some View {
         let downloads = app.downloads
-        if let download = target.download(in: downloads) {
-            switch download.state {
-            case .done:
-                Button("Remove Download", systemImage: "trash", role: .destructive) { downloads.remove(download) }
-            case .paused, .failed:
-                Button("Resume Download", systemImage: "arrow.down.circle") { downloads.resume(download) }
-                Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(download) }
-            case .queued, .downloading, .waiting:
-                Button("Pause Download", systemImage: "pause.circle") { downloads.pause(download) }
-                Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(download) }
-            }
-        } else {
-            let languages = target.copy.flatMap { downloads.soundLanguages[$0.id] } ?? []
-            Menu("Download", systemImage: "arrow.down.circle") {
-                ForEach(offeredSizes) { quality in
-                    DownloadSizeItem(title: target.label(for: quality, in: app), quality: quality, languages: languages) { sound in
-                        target.start(at: quality, sound: sound, in: downloads)
-                    }
-                }
-            }
+        switch download.state {
+        case .done:
+            Button("Remove Download", systemImage: "trash", role: .destructive) { downloads.remove(download) }
+        case .paused, .failed:
+            Button("Resume Download", systemImage: "arrow.down.circle") { downloads.resume(download) }
+            Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(download) }
+        case .queued, .downloading, .waiting:
+            Button("Pause Download", systemImage: "pause.circle") { downloads.pause(download) }
+            Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(download) }
         }
+    }
+}
+
+extension AppModel {
+    /// Opens the page of what is downloaded of a title, or goes back to it
+    /// when it is the page before this one.
+    func openDownloaded(_ page: Route) {
+        if path.count >= 2, path[path.count - 2] == page { path.removeLast() } else { path.append(page) }
     }
 }
 
@@ -162,17 +263,19 @@ struct DownloadButton: View {
     @State private var showsItems = false
 
     var body: some View {
-        let download = target.download(in: app.downloads)
+        // One on its way first: it is what there is to follow.
+        let versions = target.versions(in: app.downloads)
+        let download = versions.first { !$0.isDone } ?? versions.first
         Menu {
             DownloadMenuItems(target: target)
         } label: {
-            label(download)
+            label(download, count: versions.count(where: \.isDone))
         } primaryAction: {
             if let download {
                 switch download.state {
                 case .paused, .failed: app.downloads.resume(download)
                 case .queued, .downloading, .waiting: app.downloads.pause(download)
-                case .done: break
+                case .done: app.openDownloaded(target.downloadedPage)
                 }
             } else {
                 target.start(at: .standard, in: app.downloads)
@@ -180,16 +283,21 @@ struct DownloadButton: View {
         }
         .menuStyle(.button)
         .fixedSize(horizontal: false, vertical: true)
-        .help(download == nil ? "Download at 1080p; hold for other sizes" : DownloadState.text(download!))
+        .help(download.map(DownloadState.versionLine) ?? "Download at 1080p; hold for other sizes")
         // The sound languages the menu offers, once per copy.
         .task(id: target.copy?.id) { await app.downloads.loadSoundLanguages(of: target.copy) }
         #if DEBUG
         .popover(isPresented: $showsItems) {
-            let languages = target.copy.flatMap { app.downloads.soundLanguages[$0.id] } ?? []
+            let languages = target.soundLanguages(in: app.downloads)
             List {
-                Section("Download") {
-                    ForEach(offeredSizes) { quality in
-                        Button(target.label(for: quality, in: app)) { target.start(at: quality, in: app.downloads) }
+                ForEach(versions) { version in
+                    Section(DownloadState.versionLine(version)) { DownloadVersionActions(download: version) }
+                }
+                Section(versions.isEmpty ? "Download" : "Download Another Version") {
+                    ForEach(offeredSizes.filter { !target.soundsLeft(at: $0, in: app.downloads).isEmpty }) { quality in
+                        Button(target.label(for: quality, in: app)) {
+                            target.start(at: quality, sound: target.soundsLeft(at: quality, in: app.downloads)[0], in: app.downloads)
+                        }
                     }
                 }
                 if !languages.isEmpty {
@@ -215,10 +323,11 @@ struct DownloadButton: View {
     }
 
     @ViewBuilder
-    private func label(_ download: Download?) -> some View {
+    private func label(_ download: Download?, count: Int) -> some View {
         if let download {
             switch download.state {
-            case .done: Label("Downloaded", systemImage: "checkmark.circle.fill")
+            case .done:
+                Label(count > 1 ? "Downloaded, \(count) Versions" : "Downloaded", systemImage: "checkmark.circle.fill")
             case .paused: Label("Paused", systemImage: "pause.circle")
             case .failed: Label("Download Failed", systemImage: "exclamationmark.circle")
             case .waiting: Label("Waiting", systemImage: "wifi.slash")
@@ -254,14 +363,37 @@ struct EpisodeDownloadRequest: Identifiable {
     }
 
     let id = UUID()
-    let batch: any DownloadBatch
-    /// The sound the converted episodes keep.
-    var sound: DownloadSound = .myLanguages
     /// What was asked for, for the question: "Season 1", "All Episodes".
     let name: String
-    var noun = Noun.episode
+    let noun: Noun
     /// The playlist it downloads, which is then kept downloaded at the size.
-    var playlist: PlaylistID?
+    let playlist: PlaylistID?
+    /// The titles with no version here: any version counts as downloaded.
+    let missing: any DownloadBatch
+    /// Every title that lacks this very version, when that is more: some are
+    /// here at another size or with other sound.
+    let everyTitle: (any DownloadBatch)?
+    /// The sound the converted ones keep.
+    let sound: DownloadSound
+
+    /// `plan` works out what is asked for with each scope.
+    init(
+        name: String, noun: Noun = .episode, sound: DownloadSound = .myLanguages, playlist: PlaylistID? = nil,
+        plan: (DownloadScope) -> any DownloadBatch
+    ) {
+        self.name = name
+        self.noun = noun
+        self.sound = sound
+        self.playlist = playlist
+        missing = plan(.missing)
+        let all = plan(.everyTitle)
+        everyTitle = all.count > missing.count ? all : nil
+    }
+
+    /// What there is to add: the missing titles, then all of them.
+    var offers: [any DownloadBatch] {
+        (missing.isEmpty ? [] : [missing]) + (everyTitle.map { [$0] } ?? [])
+    }
 }
 
 /// One way of choosing episodes to download, with its name in the menu.
@@ -294,6 +426,8 @@ struct EpisodeDownloadMenu: View {
         let state = app.downloads.state(of: episodes)
         let languages = sampleCopy.flatMap { app.downloads.soundLanguages[$0.id] } ?? []
         Group {
+            // With all of it here, a tap has nothing to add by itself: the
+            // menu says what is here and offers the other sizes.
             if choices.count == 1, !state.isComplete {
                 Menu {
                     EpisodeDownloadItems(show: show, state: state, choices: choices, languages: languages, request: $request)
@@ -355,11 +489,11 @@ struct EpisodeDownloadItems: View {
     @Binding var request: EpisodeDownloadRequest?
 
     var body: some View {
-        if !state.isComplete {
-            ForEach(choices, id: \.name) { choice in
-                if choices.count == 1 {
-                    Section("Download \(choice.name)") { sizes(for: choice) }
-                } else {
+        if choices.count == 1 {
+            Section(DownloadState.heading("Download \(choices[0].name)", state)) { sizes(for: choices[0]) }
+        } else {
+            Section(DownloadState.heading("Download", state)) {
+                ForEach(choices, id: \.name) { choice in
                     Menu("Download \(choice.name)", systemImage: "arrow.down.circle") { sizes(for: choice) }
                 }
             }
@@ -379,9 +513,9 @@ struct EpisodeDownloadItems: View {
         _ choice: EpisodeDownloadChoice, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, show: ShowEntry,
         app: AppModel, request: Binding<EpisodeDownloadRequest?>
     ) {
-        request.wrappedValue = EpisodeDownloadRequest(
-            batch: app.downloadPlan(choice.selection, of: show, at: quality), sound: sound, name: choice.name
-        )
+        request.wrappedValue = EpisodeDownloadRequest(name: choice.name, sound: sound) {
+            app.downloadPlan(choice.selection, of: show, at: quality, sound: sound, scope: $0)
+        }
     }
 }
 
@@ -444,16 +578,16 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
             isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
             presenting: shown
         ) { asked in
-            if let playlist = asked.playlist {
-                Button(asked.batch.isEmpty ? "Keep Downloaded" : "Download \(asked.noun.counted(asked.batch.count).capitalized)") {
-                    app.keepDownloaded(playlist, at: asked.batch.quality, sound: asked.sound)
-                }
-                Button("Cancel", role: .cancel) {}
-            } else if asked.batch.isEmpty {
+            if asked.offers.isEmpty, asked.playlist == nil {
                 Button("OK") {}
             } else {
-                Button("Download \(asked.noun.counted(asked.batch.count).capitalized)") {
-                    app.downloads.queue(asked.batch, sound: asked.sound)
+                // A playlist with nothing missing can be kept all the same.
+                if asked.missing.isEmpty, asked.playlist != nil {
+                    Button("Keep Downloaded") { start(asked.missing, of: asked) }
+                }
+                ForEach(asked.offers.indices, id: \.self) { index in
+                    let batch = asked.offers[index]
+                    Button(buttonTitle(batch, of: asked)) { start(batch, of: asked) }
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -462,51 +596,89 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
         }
     }
 
+    private func start(_ batch: any DownloadBatch, of asked: EpisodeDownloadRequest) {
+        if let playlist = asked.playlist {
+            app.keepDownloaded(playlist, at: batch.quality, sound: asked.sound, scope: batch.scope)
+        } else {
+            app.downloads.queue(batch)
+        }
+    }
+
+    /// "Download 3 Episodes"; with both to choose from, "Download 3 Missing
+    /// Episodes" and "Download All 10 at 1080p".
+    private func buttonTitle(_ batch: any DownloadBatch, of asked: EpisodeDownloadRequest) -> String {
+        let titles = asked.noun.counted(batch.count).capitalized
+        guard asked.everyTitle != nil else { return "Download \(titles)" }
+        if batch.scope == .everyTitle {
+            return asked.missing.isEmpty ? "Download \(titles) at \(batch.quality.name)" : "Download All \(batch.count) at \(batch.quality.name)"
+        }
+        return "Download \(batch.count) Missing \((batch.count == 1 ? asked.noun.rawValue : asked.noun.rawValue + "s").capitalized)"
+    }
+
     private func title(_ asked: EpisodeDownloadRequest) -> String {
-        if asked.playlist != nil, asked.batch.isEmpty { return "Keep \(asked.name) Downloaded?" }
-        return asked.batch.isEmpty ? "Nothing to Download" : "Download \(asked.name)?"
+        if asked.offers.isEmpty { return asked.playlist == nil ? "Nothing to Download" : "Keep \(asked.name) Downloaded?" }
+        return "Download \(asked.name)?"
     }
 
     private func message(_ asked: EpisodeDownloadRequest) -> String {
-        let batch = asked.batch
-        let later = "What is added to the playlist later downloads at \(batch.quality.name) too, on this device."
-        if batch.isEmpty, asked.playlist != nil {
-            return "Every title is already downloaded or on its way.\n\(later)"
-        }
-        if batch.isEmpty {
-            return batch.alreadyThere > 0
+        let quality = asked.missing.quality
+        let later = "What is added to the playlist later downloads at \(quality.name) too, on this device."
+        guard let first = asked.offers.first else {
+            if asked.playlist != nil { return "Every title is already downloaded or on its way.\n\(later)" }
+            return asked.missing.alreadyThere > 0
                 ? "Every \(asked.noun.rawValue) is already downloaded or on its way."
                 : "There are no \(asked.noun.rawValue)s to download."
         }
-        let size = batch.quality.name
-        let titles = asked.noun.counted(batch.count)
         var lines: [String] = []
-        if batch.estimatedBytes > 0 {
-            var bytes = "about \(batch.estimatedBytes.formatted(.byteCount(style: .file)))"
-            if batch.unknownSizes > 0 { bytes += ", and \(batch.unknownSizes) of unknown size" }
-            lines.append("\(titles) at \(size), \(bytes).")
+        if let every = asked.everyTitle {
+            // How many of them are here in another version.
+            let another = every.count - asked.missing.count
+            if !asked.missing.isEmpty {
+                lines.append("Missing: \(size(asked.missing, of: asked)).")
+                lines.append("All at \(quality.name): \(size(every, of: asked)).")
+            } else {
+                lines.append("\(size(every, of: asked).prefix(1).uppercased() + size(every, of: asked).dropFirst()) at \(quality.name).")
+            }
+            lines.append(another == 1
+                ? "1 is already here in another version, which stays."
+                : "\(another) are already here in another version, which stays.")
         } else {
-            lines.append("\(titles) at \(size).")
+            lines.append("\(size(first, of: asked, at: quality.name)).")
         }
-        if case let .language(tag) = asked.sound, batch.quality != .original {
+        if case let .language(tag) = asked.sound, quality != .original {
             lines.append("Sound in \(TrackLanguage.name(of: tag)) where \(asked.noun.one) has it.")
         }
-        if batch.alreadyThere > 0 {
-            lines.append(batch.alreadyThere == 1
+        // Those that need nothing whatever is chosen.
+        let there = (asked.everyTitle ?? asked.missing).alreadyThere
+        if there > 0 {
+            lines.append(there == 1
                 ? "1 other is already downloaded or on its way."
-                : "\(batch.alreadyThere) others are already downloaded or on their way.")
+                : "\(there) others are already downloaded or on their way.")
         }
-        if batch.waitingCount > 0 {
-            lines.append(batch.waitingCount == 1
+        let waiting = (asked.everyTitle ?? asked.missing).waitingCount
+        if waiting > 0 {
+            lines.append(waiting == 1
                 ? "1 has no server online now and will wait for one."
-                : "\(batch.waitingCount) have no server online now and will wait for one.")
+                : "\(waiting) have no server online now and will wait for one.")
         }
-        let available = app.downloads.availableBytes
-        if batch.exceeds(available: available), let available {
-            lines.append("That is more than the \(available.formatted(.byteCount(style: .file))) free on this device.")
+        if let available = app.downloads.availableBytes {
+            let free = "the \(available.formatted(.byteCount(style: .file))) free on this device"
+            if first.exceeds(available: available) {
+                lines.append("That is more than \(free).")
+            } else if let every = asked.everyTitle, every.exceeds(available: available) {
+                lines.append("All of them are more than \(free).")
+            }
         }
         if asked.playlist != nil { lines.append(later) }
         return lines.joined(separator: "\n")
+    }
+
+    /// "3 episodes at 1080p, about 1.2 GB".
+    private func size(_ batch: any DownloadBatch, of asked: EpisodeDownloadRequest, at quality: String? = nil) -> String {
+        let titles = asked.noun.counted(batch.count) + (quality.map { " at \($0)" } ?? "")
+        guard batch.estimatedBytes > 0 else { return titles }
+        let bytes = "\(titles), about \(batch.estimatedBytes.formatted(.byteCount(style: .file)))"
+        return batch.unknownSizes > 0 ? "\(bytes), and \(batch.unknownSizes) of unknown size" : bytes
     }
 }
 
@@ -586,602 +758,44 @@ enum DownloadState {
     }
 
     static func quality(_ download: Download) -> String {
-        let quality = download.resolvedQuality ?? download.quality
-        return quality.name
+        download.effectiveQuality.name
     }
 
     /// "Spanish sound": the sound a converted download kept, when its file
     /// had sound in more than one language.
     static func sound(_ download: Download) -> String? {
-        guard (download.resolvedQuality ?? download.quality) != .original, let code = download.soundLanguage,
+        guard download.effectiveQuality != .original, let code = download.soundLanguage,
               let tag = TrackLanguage.tag(code)
         else { return nil }
         return "\(TrackLanguage.name(of: tag)) sound"
     }
-}
 
-// MARK: - The Downloads place
-
-/// Downloads on the home screen, newest first. Nothing when there are none.
-struct DownloadsRow: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        let downloads = app.downloads.all.reversed()
-        if !downloads.isEmpty {
-            BrowseRow(title: "Downloads", seeAll: .downloads) {
-                ForEach(Array(downloads.prefix(BrowseSnapshot.rowLength))) { download in
-                    DownloadCard(download: download)
-                        .frame(width: RowMetrics.posterWidth)
-                }
-            }
-        }
+    /// "480p", or "480p, Spanish sound": what tells a version from the
+    /// title's others.
+    static func versionName(_ download: Download) -> String {
+        [quality(download), sound(download)].compactMap(\.self).joined(separator: ", ")
     }
-}
 
-/// A download's poster: plays it when it is done, with its progress until
-/// then.
-private struct DownloadCard: View {
-    @Environment(AppModel.self) private var app
-    let download: Download
-
-    var body: some View {
-        let found = DownloadedTitle(download, in: app)
-        Button {
-            found.open(in: app)
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                found.poster(in: app)
-                    .overlay(alignment: .bottom) {
-                        if !download.isDone {
-                            ProgressView(value: download.progress ?? 0)
-                                .tint(.white)
-                                .padding(6)
-                                .background(.black.opacity(0.5))
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if download.isDone {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, .tint)
-                                .font(.title3)
-                                .padding(6)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                Text(download.title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                Text(download.detail.map { "\($0) · \(DownloadState.text(download))" } ?? DownloadState.text(download))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu { DownloadActions(download: download) }
+    /// "480p, Spanish sound, 312 MB", or how far it has come.
+    static func versionLine(_ download: Download) -> String {
+        "\(versionName(download)): \(text(download))"
     }
-}
 
-/// A download's film or episode in the catalog, when it is still there. A
-/// finished one plays either way: with its title gone, from its file alone.
-@MainActor
-private struct DownloadedTitle {
-    let download: Download
-    var film: LibraryEntry?
-    var episode: (EpisodeEntry, ShowEntry)?
-
-    init(_ download: Download, in app: AppModel) {
-        self.download = download
-        switch download.item {
-        case let .film(id):
-            film = app.entries.first { $0.movie.allIDs.contains(id) }
-        case let .episode(id, showID):
-            if let show = app.showEntries.first(where: { $0.show.allIDs.contains(showID) }),
-               let entry = show.episode(for: id)
-            {
-                episode = (entry, show)
-            }
+    /// What a title's row says of its versions: "Downloaded",
+    /// "Downloaded, 2 versions", or how far the first has come.
+    static func text(ofVersions versions: [Download]) -> String? {
+        switch versions.count(where: \.isDone) {
+        case 0: versions.first.map(text)
+        case 1: "Downloaded"
+        case let count: "Downloaded, \(count) versions"
         }
     }
 
-    func open(in app: AppModel) {
-        if let film {
-            if download.isDone { app.play(film) } else { goToPage(in: app) }
-        } else if let (entry, show) = episode {
-            if download.isDone { app.play(entry, of: show) } else { goToPage(in: app) }
-        } else if canPlay(in: app) {
-            app.playOnItsOwn(download)
-        }
-    }
-
-    /// Whether the file can be played. While the library loads, it is not
-    /// known yet whether the title is in it.
-    func canPlay(in app: AppModel) -> Bool {
-        download.isDone && (film != nil || episode != nil || app.hasLoadedLibrary)
-    }
-
-    var pageTitle: String {
-        if case .film = download.item { "Go to Film" } else { "Go to Show" }
-    }
-
-    /// The film's page, or the show's at the episode's season; nil when the
-    /// library does not have it.
-    var page: Route? {
-        if let film { return .title(film.id) }
-        guard let (entry, show) = episode else { return nil }
-        return entry.episode.number.map { .season(show.id, $0.season) } ?? .show(show.id)
-    }
-
-    private func goToPage(in app: AppModel) {
-        if let page { app.path.append(page) }
-    }
-
-    @ViewBuilder
-    func poster(in app: AppModel) -> some View {
-        if let film {
-            PosterImage(title: download.title, sources: app.posterSources(for: film))
-        } else if let (entry, _) = episode {
-            PosterImage(title: download.title, systemImage: "tv", aspectRatio: 2 / 3, sources: app.imageSources(for: entry))
-        } else {
-            PosterImage(title: download.title, sources: [])
-        }
-    }
-}
-
-extension AppModel {
-    /// Why a download's page cannot be opened: the library does not have
-    /// its title, or has not been read yet.
-    fileprivate var noPageReason: String {
-        hasLoadedLibrary ? "No longer in the library" : "The library is still loading"
-    }
-
-    /// A show's page, at `season` when given; nil when the library does not
-    /// have the show.
-    fileprivate func page(ofShow id: ShowID, season: Int? = nil) -> Route? {
-        guard let show = showEntry(for: id) else { return nil }
-        return season.map { .season(show.id, $0) } ?? .show(show.id)
-    }
-}
-
-/// "Go to Film" or "Go to Show", on the navigation of the tab on show.
-/// Disabled, with the reason under it, when there is no page to go to.
-private struct GoToPageButton: View {
-    @Environment(AppModel.self) private var app
-    let title: String
-    let page: Route?
-
-    var body: some View {
-        Button {
-            if let page { app.path.append(page) }
-        } label: {
-            Label(title, systemImage: "info.circle")
-            if page == nil { Text(app.noPageReason) }
-        }
-        .disabled(page == nil)
-    }
-}
-
-/// "Mark as Watched" or the other way round, for a download or a group.
-private struct MarkWatchedButton: View {
-    @Environment(AppModel.self) private var app
-    let downloads: [Download]
-    /// "Mark", or for a group "Mark Episodes".
-    var verb = "Mark"
-
-    var body: some View {
-        let isPlayed = downloads.allSatisfy { app.watch(of: $0).isPlayed }
-        Button(isPlayed ? "\(verb) as Unwatched" : "\(verb) as Watched", systemImage: isPlayed ? "circle" : "checkmark.circle") {
-            app.setPlayed(!isPlayed, for: downloads)
-        }
-    }
-}
-
-/// What can be done with a download, in its menu.
-private struct DownloadActions: View {
-    @Environment(AppModel.self) private var app
-    let download: Download
-
-    var body: some View {
-        let downloads = app.downloads
-        let found = DownloadedTitle(download, in: app)
-        switch download.state {
-        case .done:
-            if found.canPlay(in: app) {
-                Button("Play", systemImage: "play.fill") { found.open(in: app) }
-            }
-        case .paused, .failed:
-            Button("Resume", systemImage: "arrow.down.circle") { downloads.resume(download) }
-        case .queued, .downloading, .waiting:
-            Button("Pause", systemImage: "pause.circle") { downloads.pause(download) }
-        }
-        GoToPageButton(title: found.pageTitle, page: found.page)
-        MarkWatchedButton(downloads: [download])
-        Button(download.isDone ? "Remove Download" : "Cancel Download", systemImage: "trash", role: .destructive) {
-            downloads.remove(download)
-        }
-    }
-}
-
-/// Every download, with its progress, and the space they take.
-struct DownloadsScreen: View {
-    @Environment(AppModel.self) private var app
-    @State private var confirmsRemovingAll = false
-
-    var body: some View {
-        let downloads = app.downloads
-        let groups = DownloadGroup.grouped(downloads.all)
-        let films = groups.compactMap { group -> Download? in
-            if case let .film(download) = group { return download }
-            return nil
-        }
-        let shows = groups.compactMap { group -> DownloadGroup.ShowDownloads? in
-            if case let .show(show) = group { return show }
-            return nil
-        }
-        List {
-            Section {
-                // How fast everything under way comes in, together: on
-                // the page, since the toolbar folds into a menu on the iPad.
-                if let total = downloads.totalSpeed {
-                    LabeledContent {
-                        if downloads.isStalled {
-                            Text("\(Image(systemName: "exclamationmark.triangle.fill")) Stalled").foregroundStyle(.orange)
-                        } else {
-                            Text(DownloadState.speedText(total)).monospacedDigit()
-                        }
-                    } label: {
-                        Label("Downloading", systemImage: "arrow.down.circle")
-                    }
-                    .accessibilityLabel(downloads.isStalled ? "Downloads stalled" : "Downloading at \(DownloadState.speedText(total))")
-                }
-                LabeledContent("On this device", value: downloads.bytesUsed.formatted(.byteCount(style: .file)))
-            } footer: {
-                Text("Downloads stay on this device only. They are not backed up or synced, and they play with no server online.")
-            }
-            if !films.isEmpty {
-                Section("Films") {
-                    ForEach(films) { DownloadRow(download: $0) }
-                }
-            }
-            // Each show's episodes under it, by season, in order.
-            ForEach(shows) { show in
-                Section {
-                    ForEach(show.seasons) { season in
-                        if show.seasons.count > 1 || season.number != 1 {
-                            SeasonDownloadsHeading(show: show.show, season: season)
-                        }
-                        ForEach(season.downloads) { DownloadRow(download: $0, showsTitle: false) }
-                    }
-                } header: {
-                    ShowDownloadsHeader(show: show)
-                }
-            }
-        }
-        .overlay {
-            if downloads.isEmpty {
-                ContentUnavailableView(
-                    "No Downloads", systemImage: "arrow.down.circle",
-                    description: Text("Hold a film or an episode, or use the button on its page, and choose Download.")
-                )
-            }
-        }
-        .navigationTitle("Downloads")
-        .toolbar {
-            // Pause All while anything is on its way, Resume All once
-            // everything the person paused is all there is left.
-            if downloads.canPauseAll {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Pause All", systemImage: "pause.circle") { downloads.pauseAll() }
-                        .help("Pause every download; each keeps what it has")
-                }
-            }
-            if downloads.canResumeAll {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Resume All", systemImage: "arrow.down.circle") { downloads.resumeAll() }
-                        .help("Resume every paused download, in its order")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Delete All", systemImage: "trash", role: .destructive) { confirmsRemovingAll = true }
-                    .disabled(downloads.isEmpty)
-                    .help("Delete every download from this device")
-            }
-        }
-        .confirmationDialog(
-            "Delete all downloads from this device?", isPresented: $confirmsRemovingAll, titleVisibility: .visible
-        ) {
-            Button("Delete All Downloads", role: .destructive) { downloads.removeAll() }
-        } message: {
-            Text("They can be downloaded again while a server holding them is online.")
-        }
-    }
-}
-
-/// "2 of 5 watched", of the episodes on the device; nil with none there.
-@MainActor
-private func watchedText(_ downloads: [Download], in app: AppModel) -> String? {
-    let count = app.watchCount(of: downloads)
-    guard count.downloaded > 0 else { return nil }
-    return count.watched == count.downloaded ? "all watched" : "\(count.watched) of \(count.downloaded) watched"
-}
-
-/// A season's heading under its show's: its name, how many of its episodes
-/// here are watched, and the way to it on the show's page.
-private struct SeasonDownloadsHeading: View {
-    @Environment(AppModel.self) private var app
-    let show: ShowID
-    let season: DownloadGroup.Season
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.subheadline.weight(.semibold))
-                if let watched = watchedText(season.downloads, in: app) {
-                    Text(watched.prefix(1).uppercased() + watched.dropFirst())
-                        .font(.caption)
-                }
-            }
-            .foregroundStyle(.secondary)
-            Spacer()
-            Menu {
-                items
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .accessibilityLabel("Downloads of \(name)")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .fixedSize()
-        }
-        .contentShape(Rectangle())
-        .contextMenu { items }
-    }
-
-    @ViewBuilder
-    private var items: some View {
-        GoToPageButton(title: "Go to Show", page: app.page(ofShow: show, season: season.number))
-        MarkWatchedButton(downloads: season.downloads, verb: "Mark Episodes")
-    }
-
-    private var name: String {
-        switch season.number {
-        case nil: "Other"
-        case 0: "Specials"
-        case let number?: "Season \(number)"
-        }
-    }
-}
-
-/// A show's heading in the downloads list: its name, how many episodes
-/// and how many are still coming, and what can be done with them all.
-private struct ShowDownloadsHeader: View {
-    @Environment(AppModel.self) private var app
-    let show: DownloadGroup.ShowDownloads
-
-    var body: some View {
-        let all = show.downloads
-        let unfinished = Set(all.filter { !$0.isDone }.map(\.id))
-        let active = Set(all.filter(\.state.isActive).map(\.id))
-        let paused = Set(all.filter { $0.state == .paused }.map(\.id))
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(show.title)
-                Text(summary(all, unfinished: Set(all.filter { !$0.isDone }.flatMap(\.historyIDs)).count))
-                    .font(.caption)
-                    .textCase(nil)
-            }
-            Spacer()
-            Menu {
-                GoToPageButton(title: "Go to Show", page: app.page(ofShow: show.show, season: show.seasons.count == 1 ? show.seasons[0].number : nil))
-                MarkWatchedButton(downloads: all, verb: "Mark Episodes")
-                Divider()
-                if !active.isEmpty {
-                    Button("Pause Downloads", systemImage: "pause.circle") { app.downloads.pause(active) }
-                }
-                if !paused.isEmpty {
-                    Button("Resume Downloads", systemImage: "arrow.down.circle") { app.downloads.resume(paused) }
-                }
-                if !unfinished.isEmpty {
-                    Button("Cancel Downloads", systemImage: "xmark") { app.downloads.remove(unfinished) }
-                }
-                Button("Remove Downloads", systemImage: "trash", role: .destructive) {
-                    app.downloads.remove(Set(all.map(\.id)))
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .accessibilityLabel("Downloads of this show")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .fixedSize()
-        }
-    }
-
-    private func summary(_ all: [Download], unfinished: Int) -> String {
-        let episodes = Set(all.flatMap(\.historyIDs)).count
-        var parts = [episodes == 1 ? "1 episode" : "\(episodes) episodes"]
-        if unfinished > 0 { parts.append("\(unfinished) still to come") }
-        if let watched = watchedText(all, in: app) { parts.append(watched) }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// How much of a download is watched, along the foot of its small poster:
-/// slimmer than the system's bar, which would cover half of it.
-private struct WatchedBar: View {
-    let progress: Double
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(.white.opacity(0.35))
-            Rectangle().fill(.white).scaleEffect(x: progress, anchor: .leading)
-        }
-        .clipShape(Capsule())
-        .frame(height: 3)
-        .padding(4)
-        .background(.black.opacity(0.55))
-        .accessibilityHidden(true)
-    }
-}
-
-/// One download in the list. Under a show's heading, `showsTitle` false
-/// leads with the episode instead of the show's name.
-private struct DownloadRow: View {
-    @Environment(AppModel.self) private var app
-    let download: Download
-    var showsTitle = true
-
-    var body: some View {
-        let found = DownloadedTitle(download, in: app)
-        let watch = app.watch(of: download)
-        HStack(spacing: 12) {
-            Button {
-                found.open(in: app)
-            } label: {
-                HStack(spacing: 12) {
-                    found.poster(in: app)
-                        .frame(width: 48)
-                        .overlay(alignment: .topTrailing) {
-                            if watch.isPlayed {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, .green)
-                                    .font(.callout)
-                                    .padding(3)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .overlay(alignment: .bottom) {
-                            if let progress = watch.progress {
-                                WatchedBar(progress: progress)
-                            }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(showsTitle ? download.title : download.detail ?? download.title)
-                            .font(.body.weight(.medium))
-                            .lineLimit(1)
-                        Text([showsTitle ? download.detail : nil, DownloadState.quality(download), DownloadState.sound(download)].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if !download.isDone {
-                            ProgressView(value: download.progress ?? 0)
-                        }
-                        status
-                        // Beside the size once it is here; until then the
-                        // state's line is long enough.
-                        if !download.isDone, let watched = watchedText(watch) {
-                            Text(watched).font(.caption).foregroundStyle(.secondary)
-                        }
-                        if found.page == nil, app.hasLoadedLibrary {
-                            Label(app.noPageReason, systemImage: "questionmark.folder")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            switch download.state {
-            case .queued, .downloading, .waiting:
-                iconButton("Pause", "pause.circle") { app.downloads.pause(download) }
-            case .paused, .failed:
-                iconButton("Resume", "arrow.clockwise.circle") { app.downloads.resume(download) }
-            case .done:
-                EmptyView()
-            }
-            iconButton(download.isDone ? "Delete" : "Cancel", "trash") { app.downloads.remove(download) }
-        }
-        .padding(.vertical, 4)
-        .contextMenu { DownloadActions(download: download) }
-        #if !os(macOS)
-        .swipeActions {
-            Button("Delete", systemImage: "trash", role: .destructive) { app.downloads.remove(download) }
-        }
-        .swipeActions(edge: .leading) {
-            MarkWatchedButton(downloads: [download]).tint(.green)
-            if found.page != nil {
-                GoToPageButton(title: found.pageTitle, page: found.page).tint(.blue)
-            }
-        }
-        #endif
-    }
-
-    /// The state, and while it downloads its speed and time left, or that
-    /// it stalled: on one line when they fit, else on two (a narrow
-    /// window).
-    @ViewBuilder
-    private var status: some View {
-        let state = Text(DownloadState.text(download)).foregroundStyle(stateColor)
-        let speed = app.downloads.speed(of: download)
-        if let speed, let stall = DownloadState.stallText(speed) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { state; stalled(stall) }
-                VStack(alignment: .leading, spacing: 2) { state; stalled(stall) }
-            }
-            .font(.caption)
-            .monospacedDigit()
-        } else if let speed, let line = DownloadState.speedLine(download, speed) {
-            // The narrowest leaves the time left out rather than break it.
-            let rate = speed.bytesPerSecond.map(DownloadState.speedText) ?? line
-            ViewThatFits(in: .horizontal) {
-                Text("\(state) · \(Text(line).foregroundStyle(.secondary))").lineLimit(1)
-                VStack(alignment: .leading, spacing: 2) {
-                    state.lineLimit(1)
-                    Text(line).foregroundStyle(.secondary).lineLimit(1)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    state
-                    Text(rate).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            .font(.caption)
-            .monospacedDigit()
-        } else if download.isDone, let watched = watchedText(app.watch(of: download)) {
-            Text("\(state) · \(Text(watched).foregroundStyle(.secondary))")
-                .font(.caption)
-                .monospacedDigit()
-        } else {
-            state
-                .font(.caption)
-                .monospacedDigit()
-        }
-    }
-
-    /// "Watched", "Stopped at 12:34", or both when it is being watched
-    /// again; nil when it was not started.
-    private func watchedText(_ watch: DownloadWatch) -> String? {
-        let stopped = watch.position > 0 ? "Stopped at \(Duration.seconds(watch.position).formattedAsTime)" : nil
-        guard watch.isPlayed else { return stopped }
-        return stopped.map { "\($0) · Watched" } ?? "Watched"
-    }
-
-    private func stalled(_ text: String) -> some View {
-        Text("\(Image(systemName: "exclamationmark.triangle.fill")) \(text)")
-            .foregroundStyle(.orange)
-            .lineLimit(1)
-    }
-
-    private var stateColor: Color {
-        if case .failed = download.state { return .red }
-        return .secondary
-    }
-
-    private func iconButton(_ title: String, _ image: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: image)
-                .font(.title2)
-                .frame(width: 36, height: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(title)
-        .accessibilityLabel(title)
+    /// A batch menu's heading, with what is here already: "Download Season 1
+    /// (here: 3 at 1080p, 2 at 480p)".
+    static func heading(_ title: String, _ state: EpisodeDownloadState) -> String {
+        guard !state.versions.isEmpty else { return title }
+        let here = state.versions.map { "\($0.titles) at \($0.quality.name)" }.joined(separator: ", ")
+        return "\(title) (here: \(here))"
     }
 }

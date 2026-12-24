@@ -1,0 +1,29 @@
+# A download on its way is at the top of Downloads with its speed; it is
+# paused, resumed and cancelled there, and then nothing of it is left.
+POTLUCK_DOWNLOAD=Large File@720p;Shape - Wide@original
+POTLUCK_TAB=downloads
+wait=20
+expect=On Their Way
+expect=Potluck Awkward - Large File
+shot=on-its-way
+button=Pause
+wait=2
+expect=Paused
+expect=Resume All
+shot=paused
+wait=8
+expect=Potluck Shape - Wide
+button=Resume
+wait=6
+gone=Paused
+gone=Resume All
+expect=Pause All
+shot=resumed
+text=Potluck Awkward - Large File
+wait=1
+expect=Pause 720p
+shot=its-page
+button=Cancel 720p
+wait=2
+expect=Nothing Downloaded
+shot=cancelled

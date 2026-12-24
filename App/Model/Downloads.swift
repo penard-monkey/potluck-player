@@ -207,19 +207,22 @@ final class DownloadsModel {
 
     // MARK: Looking up
 
-    /// The download of a film or episode: its own, or a file of several
-    /// episodes that holds it.
-    func download(for ids: [MovieID]) -> Download? {
-        all.first { ids.contains($0.item.historyID) } ?? all.first { $0.covers(ids) }
+    /// Every version of a film or episode, a file of several episodes that
+    /// holds it included: the best first.
+    func versions(for ids: [MovieID]) -> [Download] {
+        all.filter { $0.covers(ids) }.versionsInOrder(languages: Self.languages)
     }
 
-    func download(for entry: LibraryEntry) -> Download? {
-        download(for: entry.movie.allIDs)
+    func versions(for entry: LibraryEntry) -> [Download] {
+        versions(for: entry.movie.allIDs)
     }
 
-    func download(for episode: EpisodeEntry) -> Download? {
-        download(for: episode.episode.allIDs)
+    func versions(for episode: EpisodeEntry) -> [Download] {
+        versions(for: episode.episode.allIDs)
     }
+
+    /// The person's languages, which settle a tie between versions.
+    private static var languages: [String] { PlaybackSettings.trackPreferences.languages }
 
     /// The downloads of a show's episodes.
     func downloads(of show: ShowEntry) -> [Download] {
@@ -240,24 +243,34 @@ final class DownloadsModel {
     /// The space left on the device, when the system says.
     var availableBytes: Int64? { manager.store.availableBytes }
 
-    /// The finished file of a film or an episode on this device.
+    /// The version the person asked to play from its row, while its playback
+    /// starts (`AppModel.play(_:)`). It is for that playback only: nothing
+    /// is remembered, and Play goes back to the rule the next time.
+    @ObservationIgnored fileprivate var asked: UUID?
+
+    /// The finished version of a film or episode that plays: the one asked
+    /// for, else the one the core's rule picks (`versionToPlay`). A playback
+    /// keeps the one it started with, so that its file, its subtitles and
+    /// whether it is sound alone are always the same version's.
+    func versionToPlay(for ids: [MovieID]) -> Download? {
+        let here = all.filter { $0.isDone && $0.covers(ids) && FileManager.default.fileExists(atPath: file(of: $0).path) }
+        return here.first { $0.id == asked } ?? here.versionToPlay(languages: Self.languages)
+    }
+
+    /// Where a finished download's file is.
+    func file(of download: Download) -> URL {
+        manager.store.fileURL(of: download)
+    }
+
+    /// The file of the version that plays.
     func file(for ids: [MovieID]) -> URL? {
-        guard let download = all.first(where: { $0.isDone && $0.covers(ids) }) else { return nil }
-        let url = manager.store.fileURL(of: download)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        versionToPlay(for: ids).map(file)
     }
 
-    /// Whether the finished file of a film or an episode is the sound
-    /// alone (downloaded at Audio Only).
-    func isAudioOnly(_ ids: [MovieID]) -> Bool {
-        all.first(where: { $0.isDone && $0.covers(ids) })?.resolvedQuality == .audio
-    }
-
-    /// The subtitles kept beside the finished file of a film or an
-    /// episode, with where each one is.
-    func subtitles(for ids: [MovieID]) -> [(url: URL, file: SubtitleFile)] {
-        guard let download = all.first(where: { $0.isDone && $0.covers(ids) }) else { return [] }
-        return manager.store.subtitleFiles(of: download)
+    /// The subtitles kept beside a finished download's file, with where
+    /// each one is.
+    func subtitles(of download: Download) -> [(url: URL, file: SubtitleFile)] {
+        manager.store.subtitleFiles(of: download)
     }
 
     var isEmpty: Bool { all.isEmpty }
@@ -322,43 +335,50 @@ final class DownloadsModel {
     // MARK: Changing
 
     func download(_ entry: LibraryEntry, at quality: DownloadQuality = .standard, sound: DownloadSound = .myLanguages) {
-        let item = DownloadItem.film(entry.id)
+        let copy = entry.nearestCopy ?? entry.movie.copies.first
         Log.app("Download asked for \(Log.labels.film(entry.id)) at \(quality.rawValue)")
-        Task {
-            await manager.download(item, title: entry.movie.title, quality: quality, sound: sound, runtime: entry.movie.runtime)
-            continueInBackground()
-        }
+        add(
+            Download(
+                item: .film(entry.id).joining(all, ids: entry.movie.allIDs), title: entry.movie.title, quality: quality,
+                sound: sound, runtime: copy?.runtime ?? entry.movie.runtime
+            ),
+            from: copy.map(DownloadCopy.init)
+        )
     }
 
     func download(
         _ episode: EpisodeEntry, of show: ShowEntry, at quality: DownloadQuality = .standard, sound: DownloadSound = .myLanguages
     ) {
-        var download = Download(
-            item: .episode(episode.id, show: show.id), title: show.show.title, detail: episode.episode.label,
-            quality: quality, sound: sound, runtime: episode.nearestCopy?.runtime ?? episode.episode.runtime
-        )
-        // A file holding several episodes brings the others too.
-        if let copy = episode.nearestCopy ?? episode.episode.copies.first { download.cover(DownloadCopy(copy)) }
+        let copy = episode.nearestCopy ?? episode.episode.copies.first
         Log.app("Download asked for \(Log.labels.episode(episode.episode.number, of: show.id)) at \(quality.rawValue)")
-        Task {
+        add(
+            Download(
+                item: .episode(episode.id, show: show.id).joining(all, ids: episode.episode.allIDs), title: show.show.title,
+                detail: episode.episode.label, quality: quality, sound: sound, runtime: copy?.runtime ?? episode.episode.runtime
+            ),
+            from: copy.map(DownloadCopy.init)
+        )
+    }
+
+    /// Queues one download. What `copy` would give is noted first: the size
+    /// it comes out as, so that the same file is not asked for twice, and
+    /// the other episodes a file of several brings.
+    private func add(_ download: Download, from copy: DownloadCopy?) {
+        var download = download
+        if let copy { download.expect(copy) }
+        Task { [download] in
             await manager.download([download])
             continueInBackground()
         }
     }
 
-    /// Queues every download of a season, a show or a collection, in
-    /// order, each keeping `sound` when converted.
-    func queue(_ batch: any DownloadBatch, sound: DownloadSound = .myLanguages) {
+    /// Queues every download of a season, a show or a collection, in order.
+    func queue(_ batch: any DownloadBatch) {
         guard !batch.isEmpty else { return }
         let what = (batch as? EpisodeBatch).map { "episodes of \(Log.labels.show($0.show))" } ?? "films of a collection"
         Log.app("Downloads asked for \(batch.count) \(what) at \(batch.quality.rawValue)")
-        let downloads = batch.downloads.map { download in
-            var download = download
-            download.sound = sound == .myLanguages ? nil : sound
-            return download
-        }
         Task {
-            await manager.download(downloads)
+            await manager.download(batch.downloads, scope: batch.scope)
             continueInBackground()
         }
     }
@@ -438,12 +458,13 @@ final class DownloadsModel {
 extension DownloadsModel {
     /// Keeps a playlist downloaded at this size, on this device: what it
     /// holds is queued now, and what is added to it later when it comes.
+    /// `scope` says whether what it holds now at another size comes too.
     func keep(
-        _ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound, from playlists: PlaylistsSnapshot,
+        _ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound, scope: DownloadScope, from playlists: PlaylistsSnapshot,
         in catalog: PlaylistCatalog
     ) async {
         Log.app("A playlist is kept downloaded at \(quality.rawValue)")
-        await kept.keep(playlist, at: quality, sound: sound)
+        await kept.keep(playlist, at: quality, sound: sound, scope: scope)
         await pickUp(from: playlists, in: catalog)
         continueInBackground()
     }
@@ -473,7 +494,7 @@ extension DownloadsModel {
             detail: { $0.episode.label },
             queue: { batch in
                 Log.app("Downloads queued for a kept playlist: \(batch.count) at \(batch.quality.rawValue)")
-                await manager.download(batch.downloads)
+                await manager.download(batch.downloads, scope: batch.scope)
             }
         )
     }
@@ -495,10 +516,34 @@ struct LaunchEpisodeDownload: Equatable {
 }
 
 extension AppModel {
+    /// Plays this very version, from its file, whichever Play would take.
+    /// Nothing is remembered: Play takes the best one again the next time.
+    func play(_ version: Download, fromBeginning: Bool = false) {
+        guard playback == nil, version.isDone else { return }
+        // Read as the playback is made, before this returns.
+        downloads.asked = version.id
+        defer { downloads.asked = nil }
+        switch version.item {
+        case let .film(id):
+            if let film = entries.first(where: { $0.movie.allIDs.contains(id) }) {
+                play(film, fromBeginning: fromBeginning)
+                return
+            }
+        case let .episode(id, showID):
+            if let show = showEntry(for: showID), let episode = show.episode(for: id) {
+                play(episode, of: show, fromBeginning: fromBeginning)
+                return
+            }
+        }
+        // While the library loads, it is not known yet whether the title is
+        // in it.
+        if hasLoadedLibrary { playOnItsOwn(version, fromBeginning: fromBeginning) }
+    }
+
     /// Plays a finished download whose title is no longer in the library,
     /// from its file, with what was noted when it was downloaded. History is
     /// kept under the name it was downloaded with, and nothing follows it.
-    func playOnItsOwn(_ download: Download) {
+    private func playOnItsOwn(_ download: Download, fromBeginning: Bool) {
         // "S1 E3 · Name" gives the episode's name; the number is in its ID.
         let name = download.detail.map { detail in
             detail.firstRange(of: " · ").map { String(detail[$0.upperBound...]) } ?? detail
@@ -506,8 +551,8 @@ extension AppModel {
         guard let entry = download.entryOnItsOwn(episodeTitle: name) else { return }
         Log.app("Playing a download whose title is not in the library")
         switch entry {
-        case let .film(film): play(film)
-        case let .episode(episode, show): play(episode, of: show)
+        case let .film(film): play(film, fromBeginning: fromBeginning)
+        case let .episode(episode, show): play(episode, of: show, fromBeginning: fromBeginning)
         }
     }
 
@@ -547,15 +592,22 @@ extension AppModel {
 
     /// The downloads a playlist would add at `quality`, before anything is
     /// queued.
-    func downloadPlan(_ playlist: PlaylistID, at quality: DownloadQuality) -> PlaylistBatch {
-        PlaylistBatch(playlistEntries(playlist), at: quality, existing: downloads.all, detail: { $0.episode.label })
+    func downloadPlan(
+        _ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, scope: DownloadScope = .missing
+    ) -> PlaylistBatch {
+        PlaylistBatch(
+            playlistEntries(playlist), at: quality, sound: sound, existing: downloads.all, scope: scope,
+            detail: { $0.episode.label }
+        )
     }
 
     /// Downloads a playlist at this size, and what is added to it later.
-    func keepDownloaded(_ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound = .myLanguages) {
+    func keepDownloaded(
+        _ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, scope: DownloadScope = .missing
+    ) {
         Task {
             await downloads.keep(
-                playlist, at: quality, sound: sound, from: await playlistsStore.snapshot, in: playlistCatalog
+                playlist, at: quality, sound: sound, scope: scope, from: await playlistsStore.snapshot, in: playlistCatalog
             )
         }
     }
@@ -568,9 +620,12 @@ extension AppModel {
 
     /// The downloads `selection` of `show` would add at `quality`, from
     /// the app's history for "unwatched", before anything is queued.
-    func downloadPlan(_ selection: EpisodeSelection, of show: ShowEntry, at quality: DownloadQuality) -> EpisodeBatch {
+    func downloadPlan(
+        _ selection: EpisodeSelection, of show: ShowEntry, at quality: DownloadQuality, sound: DownloadSound = .myLanguages,
+        scope: DownloadScope = .missing
+    ) -> EpisodeBatch {
         EpisodeBatch(
-            selection, of: show, at: quality, existing: downloads.all,
+            selection, of: show, at: quality, sound: sound, existing: downloads.all, scope: scope,
             isPlayed: { self.watchEntry(for: $0.episode)?.isPlayed == true },
             next: nextEpisode(in: show)?.episode.episode.number,
             detail: { $0.episode.label }

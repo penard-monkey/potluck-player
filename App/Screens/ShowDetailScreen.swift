@@ -347,7 +347,9 @@ struct ShowDetailScreen: View {
         case .all: name = "All Episodes"
         case .unwatched: name = "Unwatched Episodes"
         }
-        downloadRequest = EpisodeDownloadRequest(batch: app.downloadPlan(asked.selection, of: entry, at: asked.quality), name: name)
+        downloadRequest = EpisodeDownloadRequest(name: name) {
+            app.downloadPlan(asked.selection, of: entry, at: asked.quality, scope: $0)
+        }
     }
 
     private func picturing(_ menu: String) -> Binding<Bool> {
@@ -447,7 +449,7 @@ private struct EpisodeRow: View {
             isNext: isNext,
             isPlayed: isPlayed,
             progress: PlayRowFacts.progress(watch, runtime: merged.runtime),
-            download: app.downloads.download(for: episode),
+            downloads: app.downloads.versions(for: episode),
             pictureWidth: 150,
             play: { app.play(episode, of: show) },
             setPlayed: { app.setPlayed($0, for: [episode]) }

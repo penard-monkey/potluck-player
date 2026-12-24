@@ -1,0 +1,25 @@
+# A show's downloads by season, an episode with two versions, one on its
+# way, and titles no server has any more.
+data=stand-in-show
+POTLUCK_TAB=downloads
+wait=12
+expect=On Their Way
+expect=6 episodes
+shot=downloads
+text=Potluck Test Show
+expect=Season 1
+expect=Season 2
+expect=Play 1080p
+expect=Play Audio Only
+expect=720p
+expect=No longer in the library
+shot=show
+button=Delete Audio Only
+wait=1
+gone=Play Audio Only
+expect=S1 E1
+shot=one-removed
+text=S1 E1
+wait=4
+expect=From your downloads
+player=playing
