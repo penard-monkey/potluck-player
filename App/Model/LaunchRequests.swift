@@ -171,10 +171,16 @@ import UIKit
 ///   `@all` asks for every episode, `@unwatched` for those not watched; a
 ///   size may follow (`@s1@720p`). With `POTLUCK_DOWNLOAD_CONFIRM=1` it is
 ///   queued at once, with no question. Not on the Apple TV.
+/// - `POTLUCK_DOWNLOAD_PLAYLIST='Night@480p'`: open the first playlist whose
+///   name contains this and ask to download it, and keep it downloaded, at
+///   the size after `@` (1080p when left out), as its menu would. With
+///   `POTLUCK_DOWNLOAD_CONFIRM=1` it is done at once, with no question, and
+///   not again when it is kept at that size already. Not on the Apple TV.
 /// - `POTLUCK_DOWNLOAD_MENU=season` (or `show`): on a show's page, the
 ///   season's (or the show's) download menu in a popover, for pictures,
 ///   since a menu cannot be opened from code; `film` does the same for a
-///   film's page (`POTLUCK_OPEN`). Not on the Apple TV.
+///   film's page (`POTLUCK_OPEN`), `playlist` for a playlist's
+///   (`POTLUCK_OPEN_PLAYLIST`). Not on the Apple TV.
 /// - `POTLUCK_DOWNLOAD_BLIP=20`: 20 seconds after launch, drop every
 ///   download's connection as a network blip would
 ///   (`DownloadManager.simulateDroppedConnection`); `=20,45` does it at each
@@ -224,12 +230,12 @@ extension AppModel {
     /// At" choices in a popover, for pictures (`playAtMenuForPictures`).
     static let opensPlayMenu = ProcessInfo.processInfo.environment["POTLUCK_PLAY_MENU"] == "1"
 
-    /// `POTLUCK_DOWNLOAD_MENU=season|show|film`: a show's or film's page shows that
+    /// `POTLUCK_DOWNLOAD_MENU=season|show|film|playlist`: a show's, film's or playlist's page shows that
     /// download menu's items in a popover, for pictures.
     static let downloadMenuPicture: String? = {
         guard let menu = ProcessInfo.processInfo.environment["POTLUCK_DOWNLOAD_MENU"] else { return nil }
-        guard ["season", "show", "film"].contains(menu) else {
-            Log.app("POTLUCK_DOWNLOAD_MENU: no such menu (want season, show or film)")
+        guard ["season", "show", "film", "playlist"].contains(menu) else {
+            Log.app("POTLUCK_DOWNLOAD_MENU: no such menu (want season, show, film or playlist)")
             return nil
         }
         return menu
@@ -396,6 +402,12 @@ extension AppModel {
         if let list = environment["POTLUCK_PLAYLIST"] {
             await makePlaylistAtLaunch(list.split(separator: ";").map(String.init))
         }
+        #if !os(tvOS)
+        if let wanted = environment["POTLUCK_DOWNLOAD_PLAYLIST"] {
+            await downloadPlaylistAtLaunch(wanted, confirmed: environment["POTLUCK_DOWNLOAD_CONFIRM"] == "1")
+            return
+        }
+        #endif
         if let wanted = environment["POTLUCK_OPEN_PLAYLIST"] {
             await openPlaylist(named: wanted, environment: environment)
             return
@@ -517,6 +529,32 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.app("POTLUCK_DOWNLOAD_SEASON: no show matches")
+    }
+
+    /// `POTLUCK_DOWNLOAD_PLAYLIST`: opens the playlist's page and asks about
+    /// it there; downloads it at once when `confirmed`.
+    private func downloadPlaylistAtLaunch(_ request: String, confirmed: Bool) async {
+        let parts = request.split(separator: "@", maxSplits: 1).map(String.init)
+        var quality = DownloadQuality.standard
+        if parts.count > 1 {
+            guard let asked = DownloadQuality(rawValue: parts[1].lowercased()) else {
+                Log.app("POTLUCK_DOWNLOAD_PLAYLIST: no such size (want 480p, 720p, 1080p, original or audio)")
+                return
+            }
+            quality = asked
+        }
+        let wanted = parts.first ?? ""
+        await openPlaylist(named: wanted, environment: [:])
+        guard let playlist = playlists.playlists.first(where: { $0.name.localizedCaseInsensitiveContains(wanted) }) else { return }
+        // Until the library has the titles, there is nothing to count.
+        for _ in 0 ..< 120 where playlistEntries(playlist.id).isEmpty {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        if !confirmed {
+            launchPlaylistDownload = LaunchPlaylistDownload(playlist: playlist.id, quality: quality)
+        } else if downloads.keptPlaylists[playlist.id]?.quality != quality {
+            keepDownloaded(playlist.id, at: quality)
+        }
     }
     #endif
 

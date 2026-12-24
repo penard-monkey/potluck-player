@@ -1455,6 +1455,9 @@ server.**
   menus. On the TV: a Home row, the list and the page, Play and Shuffle,
   and "Add to Playlist" on a held poster; making and arranging is for the
   other devices.
+- **A playlist can be downloaded, and is then kept downloaded** at that
+  size on this device: see "A playlist, kept downloaded" under
+  "Downloads".
 - The log says how many entries and which number plays, never a title or
   a playlist's name.
 - `POTLUCK_PLAYLIST='Night;Big Buck;Elephants;<show>@s2;<show>@s1e3'`
@@ -1885,6 +1888,35 @@ written to a server.
   by `FilmBatch`, in the collection's order, with the same question first;
   both batches are a `DownloadBatch`. In the Downloads list they are films
   like any other.
+- **A playlist, kept downloaded** (the Download menu on its page, not on
+  the TV): a tap asks for 1080p, held for the other sizes. `PlaylistBatch`
+  plans every film and episode the playlist plays (`PlaybackQueue`, so a
+  show is its numbered episodes outside the specials), with the same
+  question and skipping as a season. Confirming also **keeps** the
+  playlist (`KeptPlaylists`): whatever it plays later, added here or
+  arriving through iCloud, downloads at the same size and sound with no
+  question, a new episode of a show in it too. A season's or a show's
+  downloads have no such thing.
+  - **The keep is each device's own, never synced**, and no part of the
+    CloudKit schema: `kept-playlists.json`, in the `Downloads` folder, so
+    out of backups too.
+  - `KeptPlaylists.pickUp` runs each time the playlists or the catalog
+    change, once the download manager has started, and is the only thing
+    that queues for a kept playlist, the first time as well. It
+    remembers what it has seen to by playlist item (`handled`): a download the
+    person removes or cancels on its own does not come back, unless the
+    title is taken out of the playlist and added again.
+  - **Taking a title out of the playlist leaves its download**: it may be
+    in another playlist, or downloaded on its own. A playlist deleted, here
+    or on another device, is no longer kept, and its downloads stay.
+  - Cancel Downloads cancels what is unfinished and keeps on keeping;
+    Remove Downloads removes everything the playlist plays and stops, and
+    so does Delete All on the Downloads page. Stop Keeping Downloaded
+    removes nothing. The page says "12 of 14 Downloaded" and "Kept downloaded at 1080p".
+- `POTLUCK_DOWNLOAD_PLAYLIST='Night@480p'` opens the playlist's page with
+  the confirmation up; `POTLUCK_DOWNLOAD_CONFIRM=1` downloads and keeps it
+  at once. `POTLUCK_DOWNLOAD_MENU=playlist` with `POTLUCK_OPEN_PLAYLIST`
+  shows its menu in a popover. Story 39 adds a film to a kept playlist.
 - `POTLUCK_DOWNLOAD_SOUND=es` gives `POTLUCK_DOWNLOAD`'s sound language;
   with `POTLUCK_DOWNLOAD_MENU=film` the popover has the Sound choices.
 - `POTLUCK_DOWNLOAD='Tears of Steel@480p'` (or `@audio`) downloads at launch in a debug

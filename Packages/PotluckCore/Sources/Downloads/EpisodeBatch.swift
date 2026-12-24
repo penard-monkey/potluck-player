@@ -135,7 +135,7 @@ public struct EpisodeBatch: Sendable {
     }
 }
 
-/// Where the downloads of a set of episodes (a season, a show) or films (a
+/// Where the downloads of a set of episodes (a season, a show, a playlist) or films (a
 /// collection) stand, for the screens: "4 of 10 downloaded", downloading.
 public struct EpisodeDownloadState: Sendable, Equatable {
     /// How many episodes, or films, the set has.
@@ -165,7 +165,7 @@ public struct EpisodeDownloadState: Sendable, Equatable {
     }
 
     /// Each title by every ID it is known by.
-    private init(ofTitles episodes: [[MovieID]], in downloads: [Download]) {
+    init(ofTitles episodes: [[MovieID]], in downloads: [Download]) {
         self.episodes = episodes.count
         var downloaded = 0, active = 0, stopped = 0
         var ids = Set<UUID>(), unfinished = Set<UUID>()

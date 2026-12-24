@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
+import Downloads
 import Merging
 import SwiftUI
 import WatchHistory
@@ -113,7 +114,7 @@ private struct DeletePlaylistConfirmation: ViewModifier {
     }
 }
 
-/// A playlist's page: Play and Shuffle, then its titles in order. Drag to
+/// A playlist's page: Play, Shuffle and Download, then its titles in order. Drag to
 /// reorder, swipe or the menu to take one out. Titles that cannot be played
 /// now are greyed out with the reason, and played over.
 struct PlaylistScreen: View {
@@ -122,6 +123,8 @@ struct PlaylistScreen: View {
     let id: PlaylistID
     @State private var renaming: PlaylistID?
     @State private var deleting: Playlist?
+    /// The playlist's downloads waiting to be confirmed.
+    @State private var downloadRequest: EpisodeDownloadRequest?
 
     var body: some View {
         if let playlist = app.playlist(id) {
@@ -165,6 +168,9 @@ struct PlaylistScreen: View {
             }
             .modifier(RenamePlaylistPrompt(renaming: $renaming))
             .modifier(DeletePlaylistConfirmation(deleting: $deleting) { dismiss() })
+            .episodeDownloadConfirmation($downloadRequest)
+            .onAppear(perform: takeLaunchDownload)
+            .onChange(of: app.launchPlaylistDownload) { takeLaunchDownload() }
         } else {
             ContentUnavailableView(
                 "No longer here",
@@ -172,6 +178,13 @@ struct PlaylistScreen: View {
                 description: Text("This playlist was deleted, here or on another of your devices.")
             )
         }
+    }
+
+    /// `POTLUCK_DOWNLOAD_PLAYLIST`: asks to confirm what the launch asked for.
+    private func takeLaunchDownload() {
+        guard let asked = app.launchPlaylistDownload, asked.playlist == id, let playlist = app.playlist(id) else { return }
+        app.launchPlaylistDownload = nil
+        downloadRequest = EpisodeDownloadRequest(playlist, at: asked.quality, in: app)
     }
 
     private func header(_ playlist: Playlist, rows: [PlaylistRow]) -> some View {
@@ -201,6 +214,7 @@ struct PlaylistScreen: View {
             .controlSize(.large)
             .disabled(!canPlay)
             SessionQualityNote()
+            PlaylistDownloads(playlist: playlist, request: $downloadRequest)
             if !rows.isEmpty, !canPlay {
                 Label("Nothing in this playlist can be played now: no server holding it is online.", systemImage: "wifi.slash")
                     .font(.callout)
@@ -208,6 +222,105 @@ struct PlaylistScreen: View {
             }
         }
         .padding(.vertical, 6)
+    }
+}
+
+extension EpisodeDownloadRequest {
+    /// What a playlist plays, at this size.
+    @MainActor
+    init(_ playlist: Playlist, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, in app: AppModel) {
+        self.init(
+            batch: app.downloadPlan(playlist.id, at: quality), sound: sound, name: playlist.name, noun: .title,
+            playlist: playlist.id
+        )
+    }
+}
+
+/// "Download Playlist", as a season's: a tap is 1080p, held for the other
+/// sizes, with how many are downloaded; and, while this device keeps it
+/// downloaded, at what size.
+private struct PlaylistDownloads: View {
+    @Environment(AppModel.self) private var app
+    let playlist: Playlist
+    @Binding var request: EpisodeDownloadRequest?
+    /// `POTLUCK_DOWNLOAD_MENU=playlist`: the menu's items in a popover, for
+    /// pictures, since a menu cannot be opened from code.
+    @State private var showsItems = false
+
+    var body: some View {
+        let entries = app.playlistEntries(playlist.id)
+        let kept = app.downloads.keptPlaylists[playlist.id]
+        let state = EpisodeDownloadState(of: entries, in: app.downloads.all)
+        // The first title's copy, whose sound languages are offered for all.
+        let sample = entries.lazy.compactMap(\.downloadCopy).first
+        if !entries.isEmpty || kept != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                Group {
+                    if state.isComplete || entries.isEmpty {
+                        Menu { items(state, kept: kept, sample: sample) } label: { label(state) }
+                    } else {
+                        Menu { items(state, kept: kept, sample: sample) } label: { label(state) } primaryAction: {
+                            // Kept already: the rest at the same size.
+                            ask(at: kept?.quality ?? .standard, sound: kept?.sound ?? .myLanguages)
+                        }
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .fixedSize(horizontal: false, vertical: true)
+                .help("Download the playlist at \((kept?.quality ?? .standard).name); hold for other sizes")
+                if let kept {
+                    Label("Kept downloaded at \(kept.quality.name)", systemImage: "pin.fill")
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .task(id: sample?.id) { await app.downloads.loadSoundLanguages(of: sample) }
+            #if DEBUG
+            .popover(isPresented: $showsItems) {
+                List { items(state, kept: kept, sample: sample) }
+                    .frame(minWidth: 300, minHeight: 420)
+            }
+            .task {
+                // After the page has settled, so the popover has its place.
+                guard AppModel.downloadMenuPicture == "playlist" else { return }
+                try? await Task.sleep(for: .seconds(1))
+                showsItems = true
+            }
+            #endif
+        }
+    }
+
+    private func label(_ state: EpisodeDownloadState) -> some View {
+        DownloadBatchLabel(state: state, noun: "Playlist")
+    }
+
+    @ViewBuilder
+    private func items(_ state: EpisodeDownloadState, kept: KeptPlaylist?, sample: DownloadCopy?) -> some View {
+        if state.episodes > 0, !state.isComplete || kept == nil {
+            Section(state.isComplete ? "Keep Downloaded At" : "Download Playlist") {
+                DownloadBatchSizes(languages: sample.flatMap { app.downloads.soundLanguages[$0.id] } ?? []) { ask(at: $0, sound: $1) }
+            }
+        }
+        if kept != nil {
+            Button("Stop Keeping Downloaded", systemImage: "pin.slash") { app.downloads.stopKeeping(playlist.id) }
+        }
+        DownloadBatchRemoval(state: state, playlist: playlist.id)
+    }
+
+    private func ask(at quality: DownloadQuality, sound: DownloadSound) {
+        request = EpisodeDownloadRequest(playlist, at: quality, sound: sound, in: app)
+    }
+}
+
+extension PlaylistEntry {
+    /// The copy a download of it would come from now.
+    fileprivate var downloadCopy: DownloadCopy? {
+        switch self {
+        case let .film(entry): DownloadTarget.film(entry).copy
+        case let .episode(entry, show): DownloadTarget.episode(entry, of: show).copy
+        }
     }
 }
 

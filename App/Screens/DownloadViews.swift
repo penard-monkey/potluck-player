@@ -10,6 +10,7 @@ import Merging
 import PlayerKit
 import Remotes
 import SwiftUI
+import WatchHistory
 
 /// A film or an episode, as something to download.
 enum DownloadTarget {
@@ -238,14 +239,18 @@ struct DownloadButton: View {
 
 // MARK: - A season or a whole show
 
-/// A season's or a show's episodes, or a collection's films, asked for,
+/// A season's or a show's episodes, a collection's films, or what a
+/// playlist plays, asked for,
 /// waiting for the person to confirm before anything is queued.
 struct EpisodeDownloadRequest: Identifiable {
     /// What the question calls each title.
     enum Noun: String {
-        case episode, film
+        case episode, film, title
 
         func counted(_ count: Int) -> String { count == 1 ? "1 \(rawValue)" : "\(count) \(rawValue)s" }
+
+        /// "an episode".
+        var one: String { self == .episode ? "an episode" : "a \(rawValue)" }
     }
 
     let id = UUID()
@@ -255,6 +260,8 @@ struct EpisodeDownloadRequest: Identifiable {
     /// What was asked for, for the question: "Season 1", "All Episodes".
     let name: String
     var noun = Noun.episode
+    /// The playlist it downloads, which is then kept downloaded at the size.
+    var playlist: PlaylistID?
 }
 
 /// One way of choosing episodes to download, with its name in the menu.
@@ -401,6 +408,8 @@ struct DownloadBatchSizes: View {
 struct DownloadBatchRemoval: View {
     @Environment(AppModel.self) private var app
     let state: EpisodeDownloadState
+    /// The playlist they are of, no longer kept once they are removed.
+    var playlist: PlaylistID?
 
     var body: some View {
         let downloads = app.downloads
@@ -408,14 +417,16 @@ struct DownloadBatchRemoval: View {
             Button("Cancel Downloads", systemImage: "xmark") { downloads.remove(state.unfinishedIDs) }
         }
         if !state.downloadIDs.isEmpty {
-            Button("Remove Downloads", systemImage: "trash", role: .destructive) { downloads.remove(state.downloadIDs) }
+            Button("Remove Downloads", systemImage: "trash", role: .destructive) {
+                if let playlist { downloads.remove(state.downloadIDs, of: playlist) } else { downloads.remove(state.downloadIDs) }
+            }
         }
     }
 }
 
 extension View {
-    /// Asks before queueing the downloads of a season, a show or a
-    /// collection: how many titles, about how much, and whether that is more than the space
+    /// Asks before queueing the downloads of a season, a show, a
+    /// collection or a playlist: how many titles, about how much, and whether that is more than the space
     /// left on the device.
     func episodeDownloadConfirmation(_ request: Binding<EpisodeDownloadRequest?>) -> some View {
         modifier(EpisodeDownloadConfirmation(request: request))
@@ -433,7 +444,12 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
             isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
             presenting: shown
         ) { asked in
-            if asked.batch.isEmpty {
+            if let playlist = asked.playlist {
+                Button(asked.batch.isEmpty ? "Keep Downloaded" : "Download \(asked.noun.counted(asked.batch.count).capitalized)") {
+                    app.keepDownloaded(playlist, at: asked.batch.quality, sound: asked.sound)
+                }
+                Button("Cancel", role: .cancel) {}
+            } else if asked.batch.isEmpty {
                 Button("OK") {}
             } else {
                 Button("Download \(asked.noun.counted(asked.batch.count).capitalized)") {
@@ -447,11 +463,16 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
     }
 
     private func title(_ asked: EpisodeDownloadRequest) -> String {
-        asked.batch.isEmpty ? "Nothing to Download" : "Download \(asked.name)?"
+        if asked.playlist != nil, asked.batch.isEmpty { return "Keep \(asked.name) Downloaded?" }
+        return asked.batch.isEmpty ? "Nothing to Download" : "Download \(asked.name)?"
     }
 
     private func message(_ asked: EpisodeDownloadRequest) -> String {
         let batch = asked.batch
+        let later = "What is added to the playlist later downloads at \(batch.quality.name) too, on this device."
+        if batch.isEmpty, asked.playlist != nil {
+            return "Every title is already downloaded or on its way.\n\(later)"
+        }
         if batch.isEmpty {
             return batch.alreadyThere > 0
                 ? "Every \(asked.noun.rawValue) is already downloaded or on its way."
@@ -468,7 +489,7 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
             lines.append("\(titles) at \(size).")
         }
         if case let .language(tag) = asked.sound, batch.quality != .original {
-            lines.append("Sound in \(TrackLanguage.name(of: tag)) where \(asked.noun == .film ? "a film" : "an episode") has it.")
+            lines.append("Sound in \(TrackLanguage.name(of: tag)) where \(asked.noun.one) has it.")
         }
         if batch.alreadyThere > 0 {
             lines.append(batch.alreadyThere == 1
@@ -484,6 +505,7 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
         if batch.exceeds(available: available), let available {
             lines.append("That is more than the \(available.formatted(.byteCount(style: .file))) free on this device.")
         }
+        if asked.playlist != nil { lines.append(later) }
         return lines.joined(separator: "\n")
     }
 }

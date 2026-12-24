@@ -1,0 +1,37 @@
+# A playlist is downloaded at 480p, and a film added to it later comes at
+# 480p by itself. (A file lighter than 480p comes as it is, "Original".) The
+# app, started again, still keeps the playlist.
+POTLUCK_PLAYLIST=Night;Big Buck;Elephants
+POTLUCK_DOWNLOAD_PLAYLIST=Night@480p
+wait=14
+expect=Download Night?
+shot=asked
+button=Download 2 Titles
+expect=Kept downloaded at 480p
+shot=kept
+button=Search
+wait=1
+field=Titles>subtitle names
+wait=2
+text=Potluck Awkward - Subtitle Names
+button=Add to Playlist
+shot=adding
+button=Night
+wait=2
+button=Playlists
+wait=1
+expect=3 titles
+expect=Kept downloaded at 480p
+shot=three-titles
+button=Downloads
+wait=2
+expect=Potluck Awkward - Subtitle Names
+expect=480p
+shot=downloads
+relaunch
+wait=12
+shot=again
+button=Cancel
+expect=Kept downloaded at 480p
+expect=3 titles
+shot=still-kept
