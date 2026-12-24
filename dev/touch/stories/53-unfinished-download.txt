@@ -9,10 +9,11 @@ shot=on-its-way
 button=Pause
 wait=2
 expect=Paused
-expect=Resume All
 shot=paused
+# The queue goes on without it; with that done, only the paused one is left.
 wait=8
 expect=Potluck Shape - Wide
+expect=Resume All
 button=Resume
 wait=6
 gone=Paused

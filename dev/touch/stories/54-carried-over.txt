@@ -22,6 +22,6 @@ expect=S1 E3
 shot=show
 text=S1 E1
 wait=4
-expect=From your downloads
 player=playing
+expect=From your downloads
 shot=playing
