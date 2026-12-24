@@ -387,6 +387,9 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   (`POTLUCK_SCREEN_STATE=<file>`, which the runner sets), `key=`, `moved=30`,
   `focused=<field>`, `front=<button>` (nothing covers it). Written for the
   iPad: on an iPhone a tap can land on the keyboard over the form.
+- `slide=0.5:0.3>0.5:0.75` slides over the picture, `mini=playing` (or
+  `paused`, `none`, `tap`) checks the mini player in the corner; while it is
+  there `mark`, `moved`, `moving` and `still` read its time.
 - `button=<name>` taps a button by its accessibility label (`button=Picture
   in Picture`), `home` sends the app to the background (the home
   gesture; this is how automatic Picture in Picture is checked) and
@@ -928,6 +931,64 @@ bar.
 - Tried in the iPad simulator only (button, home gesture, back to the
   app, an MKV through the conversion); not on a device.
 
+## The mini player
+
+Slid down (iPad, iPhone; a Minimize button on the Mac), the player is a
+small picture in the bottom right corner that plays on, and the page behind
+can be used. Not on the Apple TV.
+
+- **`AppModel.isPlayerMini`** is all there is to it: `PlayerScreen` shows the
+  same `PlaybackModel` either way. Only a person starting something, or
+  bringing it back, makes it full: a list goes on in the corner.
+- **The picture is one `Engine.view`, always in the same place in the view
+  tree and drawn for the whole window.** On the way to the corner and in it
+  the drawing is cut to the film's shape and scaled down
+  (`PlayerScreen.picture(on:)`), so mpv is never set up again. Never give it
+  another frame, or a second view: it would hiccup.
+- **Where it goes is the core's** (`PlayerStage`, tested with `swift test`):
+  the corner's size and place, how the picture follows the finger, and
+  whether letting go minimizes (far enough, or a flick) or springs back.
+  Only the view over the picture takes the slide, never the time bar, a
+  button or a menu.
+- **It keeps clear of the tab bar and the keyboard** (`ContentView`'s
+  `pageBottoms`), and every page gets room at its end to scroll out from
+  under it (`cornerRoom`).
+- **Everything that starts a title asks `AppModel.makeWay(for:)`**, never
+  `playback == nil`: Play on what is in the corner brings it back full;
+  another title closes it, its place saved, and plays full.
+- In the corner `PlayerKeys` is gone and the keyboard is the page's; the
+  status bar and the Mac's toolbar are back. What the full player says with
+  a card (waiting, failed, the countdown, an AirPlay device) it says in a
+  few words (`MiniPlayer`).
+- VoiceOver minimizes with the escape gesture or an action on Close. With
+  Reduce Motion nothing is animated.
+- Stories 41 to 46 and 51 to 53.
+
+## Coming back after a close
+
+What was open in the player when the app was closed or ended comes back at
+the next launch, **paused** at its place, full or in the corner as it was
+(`App/Model/ComingBack.swift`). Not on the Apple TV.
+
+- **`OpenPlayback`** (in the core) is what is kept, in `open-playback.json`
+  in the data folder: IDs, the list with its shuffle's seed, the place,
+  full or small. It is this device's own, never synced, and no part of the
+  CloudKit schema. It is written on every start, pause, seek and change of
+  size, and every two seconds of play.
+- **Closing the player and reaching the end clear it.** Going to the
+  background does not.
+- **Nothing is opened until Play is pressed** (`PlaybackModel.waitsForPlay`):
+  no stream, no engine at work, no server told, since a paused engine would
+  take the sound from another app. The poster stands in for the picture.
+- It waits up to ten seconds for the title to be playable; if it is not (its
+  server is offline, the title is gone) the app opens as usual, with no
+  message, and it may come back at a later launch. Watched further on
+  another device since, it comes back there; finished there, not at all.
+  Over a page the person has gone to already, it comes back in the corner.
+- A launch request that asks for anything beyond a data folder and servers
+  turns it off (`AppModel.mayBringBack`).
+- Stories 48 to 50 and 54.
+
 ## The player's keys
 
 Space, the arrows, ⌘← and ⌘→ and Escape are `PlayerKeys`'s, a view that is
@@ -1066,8 +1127,9 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
   title that only repeats a flag is left out.
 - **What the person picks by hand while watching wins for the rest of the
   sitting**, by language: on another copy after a server stops and in the
-  next episode (`PlaybackModel.Carryover`). So do the speed, the volume,
-  night mode and a sleep timer on time. Nothing of it is remembered once the player closes.
+  next episode (`PlaybackModel.Carryover`). So do the speed and a sleep
+  timer on time. Nothing of it is remembered once the player closes. The
+  volume, night mode and audio only are: they are settings.
 - **The sleep timer** offers 30 and 60 minutes, 2, 3, 4 and 5 hours
   (`PlaybackSettings.sleepMinutes`, labels from `sleepTitle`), the end of
   this film or episode, and off. It counts on the clock (a deadline on
@@ -1103,8 +1165,11 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
 ### Volume and night mode
 
 For watching at night, when the device's lowest step is still too loud:
-the Volume menu (the TV's Volume tab), and a default in the servers screen
-(`PlaybackSettings.volume`, `nightMode`, kept on the device).
+the Volume menu (the TV's Volume tab) and the servers screen are the same
+setting (`PlaybackSettings.volume`, `nightMode`, kept on the device): what is
+chosen in the player stays for every title, after closing it and after
+quitting (story 47). Launch requests do not write it. On a simulator a new
+`POTLUCK_DATA_DIR` starts with these settings and audio only unset.
 
 - **The volume stacks with the device's**: 100, 50, 25 and 10%, of how loud
   the sound seems (`PlayerVolume`): 10 dB down is half as loud, so 0, -10,
@@ -1262,7 +1327,8 @@ which keeps its styling).
   of the address in use): at home Original, away (Tailscale or the
   internet) 6 Mbps, until changed.
 - **Chosen, it lasts until the app quits** (`AppModel.sessionQuality`, a
-  `QualityChoice` in the core, kept in memory only): from the player's
+  `QualityChoice` in the core, kept in memory only, except audio only,
+  below): from the player's
   Quality menu, or from a Play button held ("Play At": right-click on the
   Mac, a long press on the iPad and iPhone, Select held on the TV) on a
   film's page, a show's next episode, an episode, Continue Watching, a
@@ -1301,6 +1367,13 @@ which keeps its styling).
 The last level, `StreamLevel.audioOnly` (`audio` in settings and launch
 requests), is the sound alone: to listen away from home on a thin
 connection, or to keep a small download.
+
+**It stays on until another quality is chosen**, unlike the other levels:
+after closing the player and after quitting (`PlaybackSettings.audioOnly`,
+which `AppModel.chooseQuality` writes and `sessionQualityAtLaunch` reads).
+It wins over the quality per network, which is what plays again once it is
+off. The player says "Audio Only: Show Picture", which turns it off, and the
+servers screen has it as a switch. Story 55.
 
 - **What the server sends**: the same conversion as the others, with the
   sound track `TrackPreferences` (or the person) chose, stereo AAC at 160
