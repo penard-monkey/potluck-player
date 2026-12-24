@@ -982,7 +982,7 @@ private struct DownloadRow: View {
         VStack(alignment: .leading, spacing: 3) {
             switch heading {
             case .title:
-                Text(download.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(download.title).font(.body.weight(.medium)).lineLimit(2)
                 Text([download.detail, name].compactMap(\.self).joined(separator: " · ")).secondaryLine()
             case .episode:
                 Text(download.detail ?? download.title).font(.body.weight(.medium)).lineLimit(2)

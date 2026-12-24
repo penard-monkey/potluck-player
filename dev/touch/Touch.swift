@@ -322,8 +322,18 @@ final class Touch: XCTestCase {
                 }
                 // The one in front, when a page behind has one too: buttons
                 // before the texts and groups that hold them.
-                let buttons = app.buttons.matching(named).allElementsBoundByIndex
-                let found = (buttons + all.allElementsBoundByIndex).first(where: \.isHittable) ?? all.firstMatch
+                func inSight() -> XCUIElement? {
+                    (app.buttons.matching(named).allElementsBoundByIndex + all.allElementsBoundByIndex)
+                        .first(where: \.isHittable)
+                }
+                var inFront = inSight()
+                // Below the edge of the screen, as a grid's last row may be.
+                for _ in 0 ..< 4 where inFront == nil && all.firstMatch.exists && all.firstMatch.frame.midY > app.frame.maxY - 40 {
+                    app.swipeUp()
+                    Thread.sleep(forTimeInterval: 0.6)
+                    inFront = inSight()
+                }
+                let found = inFront ?? all.firstMatch
                 if found.isHittable { found.tap() } else {
                     found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 }
