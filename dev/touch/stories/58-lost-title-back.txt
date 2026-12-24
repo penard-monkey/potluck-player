@@ -1,0 +1,44 @@
+# A downloaded film no server has any more plays when the app is ended: it is
+# back, paused, and plays from the device. Its download removed while it is
+# in the corner, it plays on; the app ended then opens as usual.
+data=stand-in-show
+wait=12
+text=Potluck Lost Film
+wait=2
+button=Play 480p
+wait=4
+player=playing
+scrub=thumb>0.4
+wait=3
+mark
+relaunch
+wait=9
+player=paused
+moved=-2
+still
+shot=back
+player=press
+wait=4
+player=playing
+expect=From your downloads
+moving
+slide=0.5:0.3>0.5:0.75
+mini=playing
+text=Potluck Lost Film
+wait=2
+button=Delete 480p
+wait=2
+expect=Nothing Downloaded
+mini=playing
+moving
+button=Pause
+mini=paused
+button=Play
+wait=1
+moving
+shot=removed-while-playing
+relaunch
+wait=14
+mini=none
+front=Films
+shot=as-usual

@@ -53,6 +53,24 @@ import Testing
         #expect(open(.episode(episode, of: show), list: .show).entry(in: catalog)?.id.rawValue == "tmdb:1001/s1e2")
     }
 
+    /// The version picked in Downloads is kept; one noted before there was
+    /// any still loads.
+    @Test func theVersionPickedIsKept() throws {
+        let file = F.temporaryDirectory().appending(path: "open-playback.json")
+        let version = UUID()
+        let open = OpenPlayback(try film(), list: nil, position: 95, isMini: false, version: version, savedAt: saved)
+        try open.save(to: file)
+        #expect(OpenPlayback.load(from: file)?.version == version)
+        #expect(open.titleID == .tmdb("10378"))
+
+        var fields = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        fields["version"] = nil
+        try JSONSerialization.data(withJSONObject: fields).write(to: file)
+        let older = try #require(OpenPlayback.load(from: file))
+        #expect(older.version == nil)
+        #expect(older.position == 95)
+    }
+
     @Test func aFileThatIsNotOneIsNothing() throws {
         let file = F.temporaryDirectory().appending(path: "open-playback.json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

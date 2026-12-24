@@ -557,7 +557,7 @@ struct PlayerScreen: View {
             if !playback.chapters.isEmpty {
                 Menu("Chapters", systemImage: "list.bullet") { chapterItems }
             }
-            if playback.audioTracks.count > 1 || !playback.subtitleTracks.isEmpty {
+            if playback.audioTracks.count > 1 || !subtitleTracks.isEmpty {
                 Menu("Sound and Subtitles", systemImage: "captions.bubble") { trackItems }
             }
             if let quality = playback.quality {
@@ -593,7 +593,7 @@ struct PlayerScreen: View {
             if !playback.chapters.isEmpty {
                 menu("list.bullet", label: "Chapters") { chapterItems }
             }
-            if playback.audioTracks.count > 1 || !playback.subtitleTracks.isEmpty {
+            if playback.audioTracks.count > 1 || !subtitleTracks.isEmpty {
                 menu("captions.bubble", label: "Sound and Subtitles") { trackItems }
             }
             if let quality = playback.quality {
@@ -645,6 +645,9 @@ struct PlayerScreen: View {
         }
     }
 
+    /// None with the sound alone: there is no picture to show them over.
+    private var subtitleTracks: [PlayerTrack] { playback.isAudioOnly ? [] : playback.subtitleTracks }
+
     @ViewBuilder
     private var trackItems: some View {
         if playback.audioTracks.count > 1 {
@@ -654,10 +657,10 @@ struct PlayerScreen: View {
                 }
             }
         }
-        if !playback.subtitleTracks.isEmpty {
+        if !subtitleTracks.isEmpty {
             Section("Subtitles") {
-                checked("Off", !playback.subtitleTracks.contains(where: \.isSelected)) { playback.selectSubtitles(nil) }
-                ForEach(playback.subtitleTracks) { track in
+                checked("Off", !subtitleTracks.contains(where: \.isSelected)) { playback.selectSubtitles(nil) }
+                ForEach(subtitleTracks) { track in
                     checked(track.name, track.isSelected) { playback.selectSubtitles(track.id) }
                 }
             }
@@ -803,9 +806,9 @@ struct PlayerScreen: View {
     /// back.
     @ViewBuilder
     private var showPictureButton: some View {
-        if playback.isAudioOnly, playback.quality != nil {
+        if playback.canShowPicture {
             Button {
-                playback.setQuality(playback.automaticQuality == .audioOnly ? .level(.kbps720) : .automatic)
+                playback.showPicture()
             } label: {
                 Label("Audio Only: Show Picture", systemImage: "waveform")
                     .font(.callout.weight(.medium))

@@ -56,6 +56,8 @@ final class DownloadsModel {
 
     /// Every download, oldest first.
     private(set) var all: [Download] = []
+    /// Whether `all` is what is on the device, and not still to be read.
+    private(set) var hasLoaded = false
     /// The playlists this device keeps downloaded, and at what size. Never
     /// synced: downloads are each device's own.
     private(set) var keptPlaylists: [PlaylistID: KeptPlaylist] = [:]
@@ -175,6 +177,7 @@ final class DownloadsModel {
                 for await downloads in await manager.store.updates() {
                     let finishedChanged = Set(downloads.filter(\.isDone).map(\.id)) != Set(all.filter(\.isDone).map(\.id))
                     all = downloads
+                    hasLoaded = true
                     updateContinued()
                     if finishedChanged || bytesUsed == 0 { await refreshSpace() }
                     await library.setDownloaded(Set(downloads.filter(\.isDone).flatMap(\.historyIDs)))
@@ -246,7 +249,7 @@ final class DownloadsModel {
     /// The version the person asked to play from its row, while its playback
     /// starts (`AppModel.play(_:)`). It is for that playback only: nothing
     /// is remembered, and Play goes back to the rule the next time.
-    @ObservationIgnored fileprivate var asked: UUID?
+    @ObservationIgnored var asked: UUID?
 
     /// The finished version of a film or episode that plays: the one asked
     /// for, else the one the core's rule picks (`versionToPlay`). A playback
@@ -518,45 +521,51 @@ struct LaunchEpisodeDownload: Equatable {
 extension AppModel {
     /// Plays this very version, from its file, whichever Play would take.
     /// Nothing is remembered: Play takes the best one again the next time.
-    func play(_ version: Download, fromBeginning: Bool = false) {
-        guard version.isDone, playback == nil || isPlayerMini else { return }
+    ///
+    /// `isNamed` is false for a Play that names the title and not a version,
+    /// and is given the one that plays first: with the title in the corner
+    /// already, whichever version of it plays there comes back full.
+    func play(_ version: Download, isNamed: Bool = true, fromBeginning: Bool = false) {
+        guard version.isDone, playback == nil || isPlayerMini, let entry = entry(of: version) else { return }
+        var place: TimeInterval? = fromBeginning ? 0 : nil
         // In the corner: this very version comes back full, below. Another
-        // one of the same title makes way for it, as any other title does.
-        if let playback, !playback.isOf(version), !makeWay() { return }
-        // Read as the playback is made, before this returns.
-        downloads.asked = version.id
-        defer { downloads.asked = nil }
-        switch version.item {
-        case let .film(id):
-            if let film = entries.first(where: { $0.movie.allIDs.contains(id) }) {
-                play(film, fromBeginning: fromBeginning)
-                return
-            }
-        case let .episode(id, showID):
-            if let show = showEntry(for: showID), let episode = show.episode(for: id) {
-                play(episode, of: show, fromBeginning: fromBeginning)
-                return
-            }
+        // one of the same title makes way for it, as any other title does,
+        // and is taken up where that one had got to.
+        if isNamed, let playback, !playback.isOf(version) {
+            if !fromBeginning, playback.isStillAt(entry) { place = playback.position.inSeconds }
+            guard makeWay() else { return }
         }
-        // While the library loads, it is not known yet whether the title is
-        // in it.
-        if hasLoadedLibrary { playOnItsOwn(version, fromBeginning: fromBeginning) }
+        // Read as the playback is made, before this returns.
+        if isNamed { downloads.asked = version.id }
+        defer { downloads.asked = nil }
+        switch entry {
+        case let .film(film): play(film, fromBeginning: fromBeginning, startAt: place)
+        case let .episode(episode, show): play(episode, of: show, fromBeginning: fromBeginning, startAt: place)
+        }
     }
 
-    /// Plays a finished download whose title is no longer in the library,
+    /// What a finished download plays: its title in the library, else one
+    /// made from the download. Nil while the library loads, when it is not
+    /// known yet whether the title is in it.
+    private func entry(of version: Download) -> PlaylistEntry? {
+        switch version.item {
+        case let .film(id):
+            if let film = entries.first(where: { $0.movie.allIDs.contains(id) }) { return .film(film) }
+        case let .episode(id, showID):
+            if let show = showEntry(for: showID), let episode = show.episode(for: id) { return .episode(episode, of: show) }
+        }
+        return hasLoadedLibrary ? entryOnItsOwn(version) : nil
+    }
+
+    /// A finished download whose title is no longer in the library, to play
     /// from its file, with what was noted when it was downloaded. History is
     /// kept under the name it was downloaded with, and nothing follows it.
-    private func playOnItsOwn(_ download: Download, fromBeginning: Bool) {
+    func entryOnItsOwn(_ download: Download) -> PlaylistEntry? {
         // "S1 E3 · Name" gives the episode's name; the number is in its ID.
         let name = download.detail.map { detail in
             detail.firstRange(of: " · ").map { String(detail[$0.upperBound...]) } ?? detail
         }
-        guard let entry = download.entryOnItsOwn(episodeTitle: name) else { return }
-        Log.app("Playing a download whose title is not in the library")
-        switch entry {
-        case let .film(film): play(film, fromBeginning: fromBeginning)
-        case let .episode(episode, show): play(episode, of: show, fromBeginning: fromBeginning)
-        }
+        return download.entryOnItsOwn(episodeTitle: name)
     }
 
     // MARK: What of the downloads is watched

@@ -30,8 +30,13 @@ public struct OpenPlayback: Codable, Sendable, Equatable {
     /// Whether it was the mini player.
     public let isMini: Bool
     public let savedAt: Date
+    /// The downloaded version the person had picked, by its download's ID;
+    /// nil when Play chose what to play.
+    public let version: UUID?
 
-    public init(_ entry: PlaylistEntry, list: List?, position: TimeInterval, isMini: Bool, savedAt: Date = Date()) {
+    public init(
+        _ entry: PlaylistEntry, list: List?, position: TimeInterval, isMini: Bool, version: UUID? = nil, savedAt: Date = Date()
+    ) {
         title = switch entry {
         case let .film(film): .film(film.id)
         case let .episode(episode, show): .episode(episode.id, show: show.id)
@@ -40,6 +45,14 @@ public struct OpenPlayback: Codable, Sendable, Equatable {
         self.position = position
         self.isMini = isMini
         self.savedAt = savedAt
+        self.version = version
+    }
+
+    /// The film's or the episode's ID.
+    public var titleID: MovieID {
+        switch title {
+        case let .film(id), let .episode(id, _): id
+        }
     }
 
     /// The title as the catalog has it now; nil when it is gone.

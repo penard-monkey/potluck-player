@@ -620,9 +620,11 @@ final class AppModel {
 
     /// A film started from a collection's page plays on through the
     /// collection's films; from anywhere else, alone.
-    func play(_ entry: LibraryEntry, fromBeginning: Bool = false) {
+    /// `startAt` gives the second to start from, in place of the saved
+    /// position.
+    func play(_ entry: LibraryEntry, fromBeginning: Bool = false, startAt: TimeInterval? = nil) {
         guard entry.isPlayable, makeWay(for: .film(entry), fromBeginning: fromBeginning) else { return }
-        let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
+        let position = startAt ?? (fromBeginning ? 0 : resumePosition(for: entry.movie))
         begin(.film(entry), at: position, sitting: collectionSitting(for: entry))
     }
 
@@ -731,8 +733,11 @@ final class AppModel {
     #if !os(tvOS)
     /// Puts a title of the last launch back in the player, waiting for the
     /// person to press Play (`ComingBack.swift`).
-    func bringBack(_ item: PlaybackModel.Item, at position: TimeInterval, sitting: PlaybackSitting?, mini: Bool) {
+    /// `version` is the downloaded version the person had picked, if any.
+    func bringBack(_ item: PlaybackModel.Item, version: UUID?, at position: TimeInterval, sitting: PlaybackSitting?, mini: Bool) {
         guard playback == nil, let player = Engine.makePlayer() else { return }
+        downloads.asked = version
+        defer { downloads.asked = nil }
         let model = PlaybackModel(item: item, startAt: .seconds(position), player: player, app: self, sitting: sitting)
         isPlayerMini = mini
         playback = model

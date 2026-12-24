@@ -269,6 +269,9 @@ final class PlaybackModel: Identifiable {
     #if !os(tvOS)
     /// The downloaded version `localFile` is of, whose subtitles go with it.
     @ObservationIgnored private var localVersion: Download?
+    /// The person picked that very version, from its row: it plays as it
+    /// is, its picture too with audio only on.
+    @ObservationIgnored private var isNamedVersion = false
     #endif
     /// The subtitle files beside the stream playing now (the download's,
     /// or those a server keeps beside the video), for when it is played
@@ -327,8 +330,7 @@ final class PlaybackModel: Identifiable {
         self.app = app
         self.player = player
         #if !os(tvOS)
-        localVersion = app.downloads.versionToPlay(for: historyIDs)
-        localFile = localVersion.map(app.downloads.file(of:))
+        takeDownload(asked: app.downloads.asked)
         #endif
         if let timer = carryover.sleepTimer { setSleepTimer(timer) }
     }
@@ -355,7 +357,46 @@ final class PlaybackModel: Identifiable {
     #if !os(tvOS)
     /// Whether it plays this very downloaded version.
     func isOf(_ version: Download) -> Bool { localVersion?.id == version.id }
+
+    /// The downloaded version the person picked, while it is what plays.
+    var namedVersion: UUID? { isNamedVersion ? localVersion?.id : nil }
+
+    /// The downloaded version to play, if any: the one asked for, else the
+    /// best.
+    private func takeDownload(asked: UUID?) {
+        localVersion = app.downloads.versionToPlay(for: historyIDs)
+        localFile = localVersion.map(app.downloads.file(of:))
+        isNamedVersion = asked != nil && localVersion?.id == asked
+    }
+
+    /// Whether a download with a picture plays its sound alone: audio only
+    /// is on, and the person did not pick this version. Not in the Picture in
+    /// Picture window, which is there for a picture.
+    private var leavesPictureOut: Bool {
+        app.sessionQuality.level == .audioOnly && !isNamedVersion && !isInWindow
+    }
+
+    private var isSoundAloneVersion: Bool { localVersion?.effectiveQuality == .audio }
     #endif
+
+    /// Whether audio only can be left for the picture here: not for a
+    /// download made of sound alone.
+    var canShowPicture: Bool {
+        #if !os(tvOS)
+        if isPlayingLocal { return isAudioOnly && !isSoundAloneVersion }
+        #endif
+        return isAudioOnly && quality != nil
+    }
+
+    /// Turns audio only off, for what is played next too.
+    func showPicture() {
+        if isPlayingLocal {
+            app.chooseQuality(.automatic)
+            followQuality()
+        } else {
+            setQuality(automaticQuality == .audioOnly ? .level(.kbps720) : .automatic)
+        }
+    }
 
     /// The film's width over its height, when a server says it.
     var shape: Double? {
@@ -378,7 +419,9 @@ final class PlaybackModel: Identifiable {
     /// In place of `begin()`: paused at its place until the person plays it.
     func waitForPlay() {
         waitsForPlay = true
-        isAudioOnly = app.sessionQuality.level == .audioOnly
+        #if !os(tvOS)
+        isAudioOnly = localVersion == nil ? app.sessionQuality.level == .audioOnly : isSoundAloneVersion || leavesPictureOut
+        #endif
         phase = .paused
     }
 
@@ -555,13 +598,14 @@ final class PlaybackModel: Identifiable {
         #if !os(tvOS)
         // In the background, after an entry of sound alone, a download with
         // a picture plays its sound until the app is in front again.
-        isAudioOnly = localVersion?.effectiveQuality == .audio || (followsAudioOnly && isAway && !isInWindow)
+        isAudioOnly = isSoundAloneVersion || leavesPictureOut || (followsAudioOnly && isAway && !isInWindow)
         #endif
         phase = .loading
         lastMovement = .now
         #if !os(tvOS)
-        // With the sound alone there is no picture to show them over.
-        streamSubtitles = isAudioOnly ? [] : (localVersion.map(app.downloads.subtitles(of:)) ?? []).map { kept in
+        // With no picture there is nothing to show them over; one left out
+        // may be asked for.
+        streamSubtitles = isSoundAloneVersion ? [] : (localVersion.map(app.downloads.subtitles(of:)) ?? []).map { kept in
             ExternalSubtitle(
                 url: kept.url, title: kept.file.title, language: kept.file.language,
                 isForced: kept.file.isForced, isDefault: kept.file.isDefault, isHearingImpaired: kept.file.isHearingImpaired
@@ -597,6 +641,10 @@ final class PlaybackModel: Identifiable {
     private func resumeNow() {
         if waitsForPlay {
             waitsForPlay = false
+            #if !os(tvOS)
+            // It may have been removed since the app opened.
+            if let localFile, !FileManager.default.fileExists(atPath: localFile.path) { takeDownload(asked: nil) }
+            #endif
             phase = .loading
             begin()
             return
@@ -769,6 +817,13 @@ final class PlaybackModel: Identifiable {
     /// Plays on at the quality chosen for the session, when it is not the
     /// one playing.
     func followQuality() {
+        #if !os(tvOS)
+        // A download is the file at any quality, and its sound alone.
+        if isPlayingLocal, !isSoundAloneVersion, isAudioOnly != leavesPictureOut {
+            isAudioOnly = leavesPictureOut
+            Log.playback(isAudioOnly ? "The download's sound alone" : "The download with its picture")
+        }
+        #endif
         guard quality != nil else { return }
         let level = app.sessionQuality.wanted(setting: PlaybackSettings.quality(for: network ?? .local))
         // What is asked for is already playing: it stays.
@@ -1689,7 +1744,7 @@ extension PlaybackModel {
     /// Whether the player shows the AirPlay button: not for a download no
     /// server online holds.
     var offersAirPlay: Bool {
-        !isPlayingLocal || output != .here || onlineCopy != nil
+        !(isPlayingLocal || waitsForPlay) || output != .here || onlineCopy != nil
     }
 
     /// The copy a server would play this from now.
@@ -2250,8 +2305,9 @@ extension PlaybackModel {
     /// The app is in front again.
     func becameActive() {
         // A download that played its sound alone in the background, after
-        // an entry that was sound alone: here is its picture.
-        if isAudioOnly, isPlayingLocal, localVersion?.effectiveQuality != .audio { isAudioOnly = false }
+        // an entry that was sound alone: here is its picture, unless audio
+        // only is on.
+        if isAudioOnly, isPlayingLocal, !isSoundAloneVersion, !leavesPictureOut { isAudioOnly = false }
         if isInPictureInPicture, !openedByButton {
             Log.playback("Back in the app: Picture in Picture closes")
             leavePictureInPicture()

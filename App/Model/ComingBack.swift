@@ -31,7 +31,7 @@ extension AppModel {
         case let .playlist(id, _): .playlist(id, seed: model.sitting?.seed)
         case nil: nil
         }
-        let open = OpenPlayback(model.item, list: list, position: model.position.inSeconds, isMini: isPlayerMini)
+        let open = OpenPlayback(model.item, list: list, position: model.position.inSeconds, isMini: isPlayerMini, version: model.namedVersion)
         do { try open.save(to: Self.openPlaybackFile) } catch { Log.app("What is open could not be noted") }
         #endif
     }
@@ -56,7 +56,8 @@ extension AppModel {
         for _ in 0 ..< 40 {
             // Something else was started meanwhile.
             guard playback == nil else { return }
-            if hasLoadedLibrary, let entry = open.entry(in: playlistCatalog), entry.isPlayable {
+            if hasLoadedLibrary, downloads.hasLoaded, let entry = open.entry(in: playlistCatalog) ?? downloadedEntry(of: open),
+               entry.isPlayable {
                 guard let place = open.place(given: watchEntry(for: entry.allIDs)) else {
                     forgetOpenPlayback()
                     return
@@ -64,12 +65,17 @@ extension AppModel {
                 // Not over a page the person has gone to already.
                 let isElsewhere = tab != .home || !path.isEmpty || showsServers || showsAbout
                 Log.app("Back from the last time, paused at \(Duration.seconds(place).formattedAsTime)")
-                bringBack(entry, at: place, sitting: sitting(of: open, at: entry), mini: open.isMini || isElsewhere)
+                bringBack(entry, version: open.version, at: place, sitting: sitting(of: open, at: entry), mini: open.isMini || isElsewhere)
                 return
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
         Log.app("What was open the last time cannot be played now")
+    }
+
+    /// A title no server has any more, from what is downloaded of it.
+    private func downloadedEntry(of open: OpenPlayback) -> PlaylistEntry? {
+        downloads.versionToPlay(for: [open.titleID]).flatMap(entryOnItsOwn)
     }
 
     /// The list it was played in, made again from the catalog; nil when the

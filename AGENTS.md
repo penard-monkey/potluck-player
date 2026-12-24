@@ -959,14 +959,18 @@ can be used. Not on the Apple TV.
   under it (`cornerRoom`).
 - **Everything that starts a title asks `AppModel.makeWay(for:)`**, never
   `playback == nil`: Play on what is in the corner brings it back full;
-  another title closes it, its place saved, and plays full.
+  another title closes it, its place saved, and plays full. In Downloads, a
+  version picked by its name (`AppModel.play(_:isNamed:)`) takes the place of
+  another version of the same title, at the place it had got to; Play on the
+  title brings back whichever is in the corner. Removing the download that
+  plays leaves it playing to its end: the file is open.
 - In the corner `PlayerKeys` is gone and the keyboard is the page's; the
   status bar and the Mac's toolbar are back. What the full player says with
   a card (waiting, failed, the countdown, an AirPlay device) it says in a
   few words (`MiniPlayer`).
 - VoiceOver minimizes with the escape gesture or an action on Close. With
   Reduce Motion nothing is animated.
-- Stories 41 to 46, 51 to 53 and 56.
+- Stories 41 to 46, 51 to 53, 56 and 57.
 
 ## Coming back after a close
 
@@ -989,9 +993,13 @@ the next launch, **paused** at its place, full or in the corner as it was
   message, and it may come back at a later launch. Watched further on
   another device since, it comes back there; finished there, not at all.
   Over a page the person has gone to already, it comes back in the corner.
+- **A download** comes back too: the version the person had picked by its
+  name (`OpenPlayback.version`), else the one that plays first; and one whose
+  title no server has any more, from its file. Removed meanwhile, the title
+  comes back from a server, or not at all when none has it.
 - A launch request that asks for anything beyond a data folder and servers
   turns it off (`AppModel.mayBringBack`).
-- Stories 48 to 50 and 54.
+- Stories 48 to 50, 54, 58 and 59.
 
 ## The player's keys
 
@@ -1378,6 +1386,10 @@ which `AppModel.chooseQuality` writes and `sessionQualityAtLaunch` reads).
 It wins over the quality per network, which is what plays again once it is
 off. The player says "Audio Only: Show Picture", which turns it off, and the
 servers screen has it as a switch. Story 55.
+A download with a picture then plays its sound alone from the same file, and
+the same button shows the picture at once; a version picked by its name in
+Downloads shows its picture whatever is on (`PlaybackModel.leavesPictureOut`).
+Story 60.
 
 - **What the server sends**: the same conversion as the others, with the
   sound track `TrackPreferences` (or the person) chose, stereo AAC at 160
@@ -2035,7 +2047,7 @@ written to a server.
   was downloaded with, so it needs no server online. A file of several
   episodes counts as watched once all of them are.
 - **A download whose title has left the library still plays**, from its
-  file (`Download.entryOnItsOwn` in the core, `AppModel.playOnItsOwn`): a
+  file (`Download.entryOnItsOwn` in the core, `AppModel.entryOnItsOwn`): a
   stand-in film or episode made from what the download kept, with no
   server's copy to go to, its history under the ID it was downloaded
   with. Nothing follows it: a film plays alone, an episode in a show of

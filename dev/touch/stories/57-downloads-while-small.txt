@@ -1,0 +1,51 @@
+# Downloads used with a title in the corner: another version of it is taken
+# up at the same place, another episode takes its turn, and the one in the
+# corner plays on when its download is removed.
+data=stand-in-show
+POTLUCK_TAB=downloads
+wait=12
+# On an iPhone, Downloads is a page of its own behind the home row.
+maybe=See All
+text=Potluck Test Show
+wait=1
+button=Play 1080p
+wait=4
+player=playing
+scrub=thumb>0.5
+wait=2
+slide=0.5:0.3>0.5:0.75
+mini=playing
+shot=in-the-corner
+mark
+button=Play Audio Only
+wait=4
+mini=none
+player=playing
+expect=From your downloads
+expect=Audio Only
+gone=Audio Only: Show Picture
+moved=0
+shot=other-version
+slide=0.5:0.3>0.5:0.75
+mini=playing
+# Play on the title, no version named: what is in the corner comes back.
+text=S1 E1
+wait=2
+mini=none
+expect=Audio Only
+moving
+slide=0.5:0.3>0.5:0.75
+mini=playing
+text=S1 E2
+wait=4
+mini=none
+player=playing
+expect=S1 E2
+slide=0.5:0.3>0.5:0.75
+mini=playing
+# To the page's end: its last row is clear of the corner.
+swipe=up
+swipe=up
+wait=1
+front=Cancel
+shot=last-row

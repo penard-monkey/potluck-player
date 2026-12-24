@@ -1,0 +1,24 @@
+# The sound-alone version of a film, picked over the one that plays first,
+# is what comes back after the app is ended.
+data=stand-in-show
+wait=12
+text=Potluck Test Show
+wait=2
+button=Play Audio Only
+wait=4
+player=playing
+expect=Audio Only
+wait=3
+mark
+relaunch
+wait=9
+player=paused
+expect=Audio Only
+moved=-2
+player=press
+wait=4
+player=playing
+expect=From your downloads
+expect=Audio Only
+moving
+shot=same-version
