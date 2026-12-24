@@ -9,9 +9,13 @@ import WatchHistory
 
 @Suite struct EntryChangeTests {
     private func change(
-        _ place: EntryChange.Place, soundAlone: Bool = false, inWindow: Bool = false, windowCanShow: Bool = false
+        _ place: EntryChange.Place, soundAlone: Bool = false, inWindow: Bool = false, windowCanShow: Bool = false,
+        onDevice: Bool = false, deviceCanShow: Bool = false
     ) -> EntryChange {
-        EntryChange(place: place, soundAlone: soundAlone, inWindow: inWindow, windowCanShow: windowCanShow)
+        EntryChange(
+            place: place, soundAlone: soundAlone, inWindow: inWindow, windowCanShow: windowCanShow,
+            onDevice: onDevice, deviceCanShow: deviceCanShow
+        )
     }
 
     @Test func inFrontCountsDown() {
@@ -28,6 +32,19 @@ import WatchHistory
     @Test func pictureWaitsForTheApp() {
         #expect(change(.background) == .whenInFront)
         #expect(change(.inactive) == .whenInFront)
+    }
+
+    @Test func anAirPlayDeviceGoesOnInTheBackground() {
+        #expect(change(.background, onDevice: true, deviceCanShow: true) == .atOnce)
+        // A download no server online holds: it plays here only.
+        #expect(change(.background, onDevice: true, deviceCanShow: false) == .whenInFront)
+    }
+
+    @Test(arguments: [true, false])
+    func anAirPlayDeviceCountsDownWhileTheAppIsOnScreen(deviceCanShow: Bool) {
+        #expect(change(.inFront, onDevice: true, deviceCanShow: deviceCanShow) == .countdown)
+        // On its way to being locked: counting, until it is.
+        #expect(change(.inactive, onDevice: true, deviceCanShow: deviceCanShow) == .countdown)
     }
 
     @Test(arguments: [EntryChange.Place.inFront, .inactive, .background])

@@ -1,0 +1,27 @@
+# A download plays, and a TV (a pretend one) is chosen: the TV gets the
+# server's copy, and the download plays on once the TV is let go of.
+POTLUCK_OPEN=Subtitle Names
+POTLUCK_DOWNLOAD=Subtitle Names@original
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=10
+POTLUCK_AIRPLAY=Living Room TV
+POTLUCK_AIRPLAY_AT=22:50
+wait=14
+relaunch
+wait=10
+player=press
+expect=From your downloads
+expect=AirPlay
+player=press
+wait=16
+expect=Playing on Living Room TV
+gone=From your downloads
+moving
+shot=on-tv
+wait=22
+gone=Playing on Living Room TV
+player=playing
+moving
+player=press
+expect=From your downloads
+shot=here-again

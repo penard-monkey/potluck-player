@@ -1,0 +1,20 @@
+# A TV (a pretend one) is chosen, and a download starts with its server
+# gone: it plays on the iPad, and there is no AirPlay button.
+offline=a@24
+POTLUCK_OPEN=Languages and Chapters
+POTLUCK_DOWNLOAD=Languages and Chapters@original
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=10
+POTLUCK_AIRPLAY=Living Room TV
+wait=16
+expect=Playing on Living Room TV
+wait=14
+relaunch
+wait=14
+player=playing
+moving
+player=press
+expect=From your downloads
+gone=Playing on Living Room TV
+gone=AirPlay
+shot=plays-here

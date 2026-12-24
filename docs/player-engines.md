@@ -201,6 +201,10 @@ How it works (`AirPlay` in PlayerKit, the end of `PlaybackModel.swift`):
   from the position, with the file as it is.
 - **Starting on a device.** A film started while a device is chosen goes
   straight to it; if it does not take the picture, the film is handed back.
+- **A download** is on this device, and the TV fetches its own stream: the
+  TV gets a server's copy of the same title, and the download plays again
+  once it is handed back. With no server holding it online there is no
+  AirPlay button.
 - **Everything else is the same playback**: one `PlaybackModel`, positions
   saved, watched at the end, failover to another copy (its converted
   version), the next episode after the countdown.
@@ -241,8 +245,9 @@ started straight on the device, a 4K HEVC film converted by the server, and
 a server stopped while sending (carried on from the other server's converted
 version). The player test screen plays any dev-server film on AVPlayer
 (`POTLUCK_PLAY_VERSION=airplay`). Not tried: a real TV, the Mac's route
-picker choosing a device, an AirPlay speaker, the next episode while
-sending (servers a and b have no shows).
+picker choosing a device, an AirPlay speaker, a list going on to its next
+entry on a real TV (with the pretend one it does, in front and in the
+background).
 
 ## Problems found in mpv, and fixed here
 

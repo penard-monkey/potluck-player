@@ -1,0 +1,19 @@
+# A collection plays on the TV over AirPlay (a pretend one) and the app is
+# left: when the film ends, the next one starts on the TV by itself.
+POTLUCK_FROM_COLLECTION=Blender
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_AIRPLAY=Living Room TV
+POTLUCK_SEEK=14:580
+wait=14
+ontv=Big Buck Bunny
+home
+wait=40
+activate
+wait=1
+gone=Starts in
+ontv=Tears of Steel
+player=playing
+moving
+shot=next-on-tv

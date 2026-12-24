@@ -30,6 +30,8 @@
 #     front=Resume         fails unless that button can be touched: the page
 #                          behind the player is in the accessibility tree too,
 #                          so this is how to check that the player closed
+#     ontv=Title           fails unless the player says it plays that title
+#                          on an AirPlay device
 #     player=paused        fails unless the player's own button says Play;
 #                          player=playing, unless it says Pause;
 #                          player=press presses it

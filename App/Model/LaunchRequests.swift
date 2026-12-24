@@ -682,7 +682,9 @@ extension AppModel {
                 }
                 if !autoplay { return }
                 if canPlay(playlist.id) {
+                    pretendAirPlayIfAsked(environment, atStart: true)
                     playPlaylist(playlist.id, shuffled: shuffled, seed: seed)
+                    pretendAirPlayIfAsked(environment, atStart: false)
                     await seekIfAsked(environment)
                     return
                 }
