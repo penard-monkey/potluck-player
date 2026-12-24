@@ -950,6 +950,10 @@ can be used. Not on the Apple TV.
   whether letting go minimizes (far enough, or a flick) or springs back.
   Only the view over the picture takes the slide, never the time bar, a
   button or a menu.
+- **The full player's controls are never laid out from the window's
+  measure**, only the picture and the corner are: inside the
+  `GeometryReader` a menu opened on an iPad on its side hung the app
+  (story 56).
 - **It keeps clear of the tab bar and the keyboard** (`ContentView`'s
   `pageBottoms`), and every page gets room at its end to scroll out from
   under it (`cornerRoom`).
@@ -962,7 +966,7 @@ can be used. Not on the Apple TV.
   few words (`MiniPlayer`).
 - VoiceOver minimizes with the escape gesture or an action on Close. With
   Reduce Motion nothing is animated.
-- Stories 41 to 46 and 51 to 53.
+- Stories 41 to 46, 51 to 53 and 56.
 
 ## Coming back after a close
 

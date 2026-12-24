@@ -1,0 +1,28 @@
+# With the iPad on its side the player's menus open, choose and close, and
+# the film plays on.
+rotate=landscape
+wait=9
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+maybe=Mark as Unwatched
+button=Play
+wait=6
+player=press
+button=Volume
+wait=1
+text=25%
+button=Volume
+wait=1
+shot=menu
+text=100%
+button=Quality
+wait=1
+text=Original
+wait=1
+player=press
+player=playing
+moving

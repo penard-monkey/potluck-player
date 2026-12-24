@@ -9,19 +9,6 @@ import Remotes
 import SwiftUI
 import WatchHistory
 
-/// Puts a view of the window's size over the window, from inside its safe
-/// area. `ignoresSafeArea` centres such a view in what the keyboard leaves,
-/// and the corner went up with it.
-private struct FillsWindow: ViewModifier {
-    let proxy: GeometryProxy
-
-    func body(content: Content) -> some View {
-        content
-            .offset(x: -proxy.safeAreaInsets.leading, y: -proxy.safeAreaInsets.top)
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-    }
-}
-
 /// The player: the picture, with controls over it that fade while playing.
 /// Slid down (with a button on the Mac), it is a small picture in the
 /// window's bottom right corner that plays on (`MiniPlayer`), and the page
@@ -57,34 +44,46 @@ struct PlayerScreen: View {
     /// The drag under way began in another direction: not a slide, to its end.
     @State private var isOtherDrag = false
     @GestureState private var isTouching = false
+    @State private var safeArea = EdgeInsets()
+    /// Where the picture is, as last laid out: for the slide.
+    @State private var stage = PlayerStage(window: .zero)
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     var body: some View {
-        GeometryReader { proxy in
-            let stage = stage(in: proxy)
-            ZStack {
-                picture(on: stage)
-                    .modifier(FillsWindow(proxy: proxy))
-
-                // Gone in the corner: the page behind has the keyboard.
-                if !isMini {
-                    // Not on the buttons, which are gone once the controls fade.
-                    PlayerKeys { press($0) }
-                        .frame(width: 0, height: 0)
-                        .accessibilityHidden(true)
-                    fullPlayer(on: stage)
-                } else {
-                    MiniPlayer(playback: playback, show: { move { app.showPlayer() } })
-                        .frame(width: stage.corner.width, height: stage.corner.height)
-                        .position(x: stage.corner.midX, y: stage.corner.midY)
-                        .frame(width: stage.window.width, height: stage.window.height)
-                        .modifier(FillsWindow(proxy: proxy))
-                        .transition(.opacity)
+        ZStack {
+            // Only the picture and the corner are laid out from the window's
+            // measure. The controls never: a menu opened from them changes
+            // the safe area, they were made again for it, the menu was laid
+            // out again, and the app hung (an iPad on its side).
+            GeometryReader { proxy in
+                let stage = PlayerStage(window: proxy.size, insets: insets, shape: playback.shape)
+                ZStack {
+                    picture(on: stage)
+                    if isMini {
+                        MiniPlayer(playback: playback, show: { move { app.showPlayer() } })
+                            .frame(width: stage.corner.width, height: stage.corner.height)
+                            .position(x: stage.corner.midX, y: stage.corner.midY)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .onChange(of: stage, initial: true) { _, new in
+                    self.stage = new
+                    cornerHeight = new.corner.height
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .onChange(of: stage.corner.height, initial: true) { _, height in cornerHeight = height }
+            .ignoresSafeArea()
+
+            // Gone in the corner: the page behind has the keyboard.
+            if !isMini {
+                // Not on the buttons, which are gone once the controls fade.
+                PlayerKeys { press($0) }
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+                fullPlayer
+            }
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeArea = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.2), value: showsControls)
@@ -118,17 +117,9 @@ struct PlayerScreen: View {
 
     // MARK: The picture, full, in the corner or on its way
 
-    private func stage(in proxy: GeometryProxy) -> PlayerStage {
-        let insets = proxy.safeAreaInsets
-        return PlayerStage(
-            window: CGSize(
-                width: proxy.size.width + insets.leading + insets.trailing,
-                height: proxy.size.height + insets.top + insets.bottom
-            ),
-            insets: PlayerStage.Insets(
-                top: insets.top, leading: insets.leading, bottom: max(insets.bottom, pageBottom), trailing: insets.trailing
-            ),
-            shape: playback.shape
+    private var insets: PlayerStage.Insets {
+        PlayerStage.Insets(
+            top: safeArea.top, leading: safeArea.leading, bottom: max(safeArea.bottom, pageBottom), trailing: safeArea.trailing
         )
     }
 
@@ -180,7 +171,7 @@ struct PlayerScreen: View {
 
     /// Everything over the picture of the full player.
     @ViewBuilder
-    private func fullPlayer(on stage: PlayerStage) -> some View {
+    private var fullPlayer: some View {
         if case let .airPlay(device) = playback.output {
             playingElsewhere(on: device)
         }
@@ -191,7 +182,7 @@ struct PlayerScreen: View {
             .ignoresSafeArea()
             .onTapGesture { showsControls ? hideControls() : revealControls() }
             #if os(iOS)
-            .gesture(slideDown(on: stage))
+            .gesture(slideDown)
             .onChange(of: isTouching) { _, touching in
                 // A slide the system took away has no end: it springs back.
                 guard !touching else { return }
@@ -243,7 +234,7 @@ struct PlayerScreen: View {
     }
 
     #if os(iOS)
-    private func slideDown(on stage: PlayerStage) -> some Gesture {
+    private var slideDown: some Gesture {
         DragGesture(minimumDistance: 10)
             .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in

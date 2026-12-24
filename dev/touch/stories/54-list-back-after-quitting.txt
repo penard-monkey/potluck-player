@@ -11,7 +11,7 @@ swipe=up
 wait=1
 text=Part of Blender
 wait=2
-text=Big Buck Bunny
+text=1. Big Buck
 wait=7
 player=playing
 relaunch
