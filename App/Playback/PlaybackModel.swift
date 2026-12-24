@@ -352,6 +352,11 @@ final class PlaybackModel: Identifiable {
         }
     }
 
+    #if !os(tvOS)
+    /// Whether it plays this very downloaded version.
+    func isOf(_ version: Download) -> Bool { localVersion?.id == version.id }
+    #endif
+
     /// The film's width over its height, when a server says it.
     var shape: Double? {
         let video = (copy ?? firstCopy)?.video ?? {

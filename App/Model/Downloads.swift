@@ -519,7 +519,10 @@ extension AppModel {
     /// Plays this very version, from its file, whichever Play would take.
     /// Nothing is remembered: Play takes the best one again the next time.
     func play(_ version: Download, fromBeginning: Bool = false) {
-        guard playback == nil, version.isDone else { return }
+        guard version.isDone, playback == nil || isPlayerMini else { return }
+        // In the corner: this very version comes back full, below. Another
+        // one of the same title makes way for it, as any other title does.
+        if let playback, !playback.isOf(version), !makeWay() { return }
         // Read as the playback is made, before this returns.
         downloads.asked = version.id
         defer { downloads.asked = nil }
