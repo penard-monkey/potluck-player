@@ -1,0 +1,19 @@
+# A wide film whose pixels are not square, at 3 Mbps: the server's
+# conversion keeps its shape, turned either way, and so does the file as it
+# is once Original is chosen.
+POTLUCK_OPEN=Anamorphic Wide
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=10
+POTLUCK_QUALITY=3mbps
+POTLUCK_QUALITY_AT=20:original
+wait=10
+hidden
+picture=2.39:1
+shot=converted
+rotate=landscape
+picture=2.39:1
+shot=converted-on-its-side
+wait=14
+hidden
+picture=2.39:1
+shot=original

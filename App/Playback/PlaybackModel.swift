@@ -443,7 +443,7 @@ final class PlaybackModel: Identifiable {
         }
         Log.playback("Playing \(logItem) from \(logName)\(how), \(connection.address.network.phrase), at \(position.formattedAsTime)")
         streamSubtitles = stream.subtitles
-        player.play(stream.url, from: position, subtitles: stream.subtitles)
+        player.play(stream.url, from: position, subtitles: stream.subtitles, shape: stream.shape)
         let start = position
         Task { await session.started(at: start) }
     }
@@ -1031,6 +1031,9 @@ final class PlaybackModel: Identifiable {
         /// Subtitle files to show beside it: for the file as it is, those
         /// the server keeps beside the video.
         var subtitles: [ExternalSubtitle] = []
+        /// The picture's shape, for a conversion of a file whose pixels are
+        /// not square: the engine may not find it in the stream.
+        var shape: Double?
     }
 
     /// The stream for the player in use: for an AirPlay device, the
@@ -1049,7 +1052,7 @@ final class PlaybackModel: Identifiable {
             quality = nil
             qualityNote = nil
             convertedPicture = nil
-            return connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+            return connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, isAnamorphic: copy.isAnamorphic)
                 .map { Stream(url: $0, isConverted: false, level: nil) }
         }
         #endif
@@ -1093,7 +1096,7 @@ final class PlaybackModel: Identifiable {
             itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, conversion: conversion, playSessionID: playSessionID,
             audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle
         )
-        return url.map { Stream(url: $0, isConverted: true, level: level) }
+        return url.map { Stream(url: $0, isConverted: true, level: level, shape: copy.video?.anamorphicAspect) }
     }
 
     /// The subtitle files a server keeps beside a copy's video, which the
@@ -1546,6 +1549,9 @@ extension PlaybackModel {
             }
         }
 
+        /// The file's pixels are not square.
+        var isAnamorphic: Bool { video?.anamorphicAspect != nil }
+
         /// The file's average bitrate, in bits a second, from its size and
         /// length.
         var bitrate: Int? {
@@ -1657,7 +1663,7 @@ extension PlaybackModel {
         let before = self.copy?.id
         guard let copy = self.copy ?? (isPlayingLocal ? onlineCopy : nil), phase == .playing || phase == .paused, !isChangingCopy,
               let connection = try? await app.store.connection(for: copy.remoteID),
-              let url = connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID)
+              let url = connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, isAnamorphic: copy.isAnamorphic)
         else { return }
         let sender = AirPlayPlayer()
         candidate = sender
@@ -1815,7 +1821,7 @@ extension PlaybackModel {
         streamAddress = connection.address
         phase = .loading
         lastMovement = .now
-        local.play(url, from: position, subtitles: stream.subtitles)
+        local.play(url, from: position, subtitles: stream.subtitles, shape: stream.shape)
         if wasPaused || staysPaused(unseen: unseen) {
             local.pause()
             phase = .paused
@@ -2019,7 +2025,7 @@ extension PlaybackModel {
             }
             if primary?.conversion == nil {
                 let other = UUID().uuidString
-                fallback = connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, playSessionID: other)
+                fallback = connection.airPlayStreamURL(itemID: copy.itemID, mediaSourceID: copy.mediaSourceID, isAnamorphic: copy.isAnamorphic, playSessionID: other)
                     .map { ($0, (connection, other)) }
             }
         }

@@ -184,6 +184,8 @@ final class MPVCore: @unchecked Sendable {
     /// Counts the sizes asked for: only the last is seen to. Only touched
     /// on `cacheQueue`.
     private var fitting = 0
+    /// The shape asked for with the stream (`setShape`). Only on `cacheQueue`.
+    private nonisolated(unsafe) var askedShape: Double?
 
     /// mpv marks a part of its cache seekable once it has read past the
     /// keyframe after it: in a converted stream, the first segment once the
@@ -214,6 +216,13 @@ final class MPVCore: @unchecked Sendable {
         return CGSize(width: width, height: height)
     }
 
+    /// Shows the next stream's picture in this shape (width over height),
+    /// or in its own when nil.
+    func setShape(_ shape: Double?) {
+        Self.cacheQueue.async { [self] in askedShape = shape }
+        set("video-aspect-override", shape.map { String($0) } ?? "-1")
+    }
+
     /// Has mpv draw for `size`, the layer's drawable size in pixels, if it
     /// draws for another. Returns at once.
     ///
@@ -238,8 +247,10 @@ final class MPVCore: @unchecked Sendable {
         // when it makes its output.
         guard let drawn = drawnSize, let shape = double("video-params/aspect"), shape > 0 else { return }
         guard drawn != size else { return }
-        let isChanged = (double("video-aspect-override") ?? -1) > 0
-        set("video-aspect-override", isChanged ? "-1" : String(shape * 1.00001))
+        let override = double("video-aspect-override") ?? -1
+        // mpv keeps it as a float, so equal is only nearly equal.
+        let isChanged = askedShape.map { abs(override / $0 - 1) > 0.000_005 } ?? (override > 0)
+        set("video-aspect-override", isChanged ? askedShape.map { String($0) } ?? "-1" : String(shape * 1.00001))
         Self.cacheQueue.asyncAfter(deadline: .now() + .milliseconds(400)) { [weak self] in
             self?.fit(to: size, turn: turn, attempts: attempts - 1)
         }

@@ -31,6 +31,12 @@ public protocol Player: AnyObject {
     /// stream without them.
     func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle])
 
+    /// The same, with the shape to show the picture in (width over
+    /// height), for a stream that may not give it to the engine: a server's
+    /// conversion of a file whose pixels are not square. Nil leaves it to
+    /// the stream. An engine that finds the shape by itself ignores it.
+    func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle], shape: Double?)
+
     /// Carries on after `pause()`. Does nothing when nothing is loaded.
     func resume()
 
@@ -75,6 +81,10 @@ public protocol Player: AnyObject {
 extension Player {
     public func play(_ url: URL, from position: Duration, subtitles _: [ExternalSubtitle]) {
         play(url, from: position)
+    }
+
+    public func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle], shape _: Double?) {
+        play(url, from: position, subtitles: subtitles)
     }
 
     public var audioTracks: [PlayerTrack] { [] }

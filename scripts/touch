@@ -48,7 +48,8 @@
 #     picture=16:9         fails unless the film's picture, of that shape,
 #                          fills the window's middle, measured on the screen;
 #                          picture=16:9@320 in its first 320 points only
-#                          (Potluck Test Pattern, which is bright to its edges)
+#                          (Potluck Test Pattern and the Potluck Shape films,
+#                          which are bright to their edges)
 #     awake, asleep        whether the app keeps the screen on, as the system
 #                          has it (needs POTLUCK_SCREEN_STATE, a file's path)
 #     enter=Name           one tap on the field of that name (or that

@@ -30,7 +30,7 @@ swift run --package-path Packages/PotluckCore potluck-catalog --watch
 
 | Server | Address | Films |
 | --- | --- | --- |
-| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), and the twelve "Potluck Awkward" films below |
+| a | `http://127.0.0.1:8196` | Big Buck Bunny (180p MP4), Tears of Steel (720p MKV with DTS audio), the twelve "Potluck Awkward" films and the five "Potluck Shape" films below |
 | b | `http://127.0.0.1:8296` | Big Buck Bunny (360p M4V), Elephants Dream (480p MOV), Potluck Test Pattern (MP4) |
 
 - **Big Buck Bunny is on both**, as two different files, so merging and
@@ -74,6 +74,24 @@ ffmpeg and carry no TMDB or IMDb ID, so they never merge with another film.
 | Potluck Awkward - Subtitle Encodings | Subtitle files in older encodings: French in Windows-1252, German in UTF-8 with a BOM, Spanish in UTF-16, Russian in Windows-1251 and in KOI8-R (titled "KOI8-R"), Ukrainian in KOI8-U, Chinese in Big5 and GBK, Japanese in Shift_JIS. Jellyfin hands every one over as UTF-8 except KOI8-U, which it reads as KOI8-R (і, ї, є and ґ come out wrong). Three minutes in MP4. |
 | Potluck Awkward - Subtitle Names | The ways a file's name gives its language: `.pt-BR`, `.pt-PT`, `.por`, `.zh`, `.spa`, `.fre`, `.en`, `.en.forced`, `.en.sdh`, `.en.cc`, `.en.hi` (the last three for the hard of hearing), `.it.default`, and a file with no language at all. Three minutes in MP4. |
 | Potluck Awkward - Languages and Chapters | Sound in English (default), Spanish ("Doblaje", with a low hum) and French (sounding like a telephone); text subtitles in English, English forced (a caption every 30 seconds), Spanish and French SDH; six named chapters of 30 seconds. Every caption names its track and its time. Three minutes. |
+
+### The shape films
+
+Server a also has five one-minute test patterns, bright to their edges so that
+the picture can be measured on the screen, for checking that a film keeps its
+shape at every quality. At 8 Mbps they are heavier than most qualities.
+
+| Film | Stored as | Shown at |
+| --- | --- | --- |
+| Potluck Shape - Wide | 1920 × 804 | 2.39:1 |
+| Potluck Shape - Anamorphic Wide | 1920 × 1080, pixels 121:90 | 2.39:1 |
+| Potluck Shape - Container Wide | the same, but only the MKV says so, not the H.264 in it | 2.39:1 |
+| Potluck Shape - Anamorphic DVD | 720 × 480, pixels 32:27 | 16:9 |
+| Potluck Shape - Four by Three | 1440 × 1080 | 4:3 |
+
+These servers convert with x264, which writes the pixels' shape into the
+H.264. A server on a Mac (VideoToolbox) does not, which is what squashed
+such films: `PictureShapeTests` in PlayerKit has a stream made that way.
 
 Every caption of the subtitle films names its language, its script, encoding
 or file name, and its time; those in older encodings add a sentence of real

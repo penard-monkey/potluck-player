@@ -110,10 +110,17 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // MARK: Player
 
     func play(_ url: URL, from position: Duration) {
-        play(url, from: position, subtitles: [])
+        play(url, from: position, subtitles: [], shape: nil)
     }
 
     func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle]) {
+        play(url, from: position, subtitles: subtitles, shape: nil)
+    }
+
+    /// `shape` matters for HLS: FFmpeg's demuxer drops the shape of the
+    /// pixels an MP4 segment's header gives, and a server on a Mac
+    /// (VideoToolbox) writes it nowhere else.
+    func play(_ url: URL, from position: Duration, subtitles: [ExternalSubtitle], shape: Double?) {
         guard let core else {
             continuation.yield(.failed(.engine("mpv could not start"), position: position))
             return
@@ -145,9 +152,8 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             setSeekOffset(for: start)
         }
         resumesAfterStart = pendingStart != nil
-        // The shape of the last stream's picture is not this one's
-        // (`MPVCore.fit`).
-        core.set("video-aspect-override", "-1")
+        // The shape of the last stream's picture is not this one's.
+        core.setShape(shape)
         core.set("pause", pendingStart == nil ? "no" : "yes")
         core.command(["loadfile", url.absoluteString, "replace", "-1", options])
     }
@@ -226,6 +232,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         // pitch while it is not 1 (its "audio-pitch-correction").
         core?.set("speed", String(rate))
     }
+
+    /// The shape mpv shows the picture in, width over height. Waits for mpv.
+    var shownShape: Double? { core?.double("video-params/aspect") }
 
     // MARK: DiagnosablePlayer
 
