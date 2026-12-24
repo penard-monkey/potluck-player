@@ -7,11 +7,32 @@
 import PlayerKit
 import Remotes
 import SwiftUI
+import WatchHistory
+
+/// Puts a view of the window's size over the window, from inside its safe
+/// area. `ignoresSafeArea` centres such a view in what the keyboard leaves,
+/// and the corner went up with it.
+private struct FillsWindow: ViewModifier {
+    let proxy: GeometryProxy
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: -proxy.safeAreaInsets.leading, y: -proxy.safeAreaInsets.top)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+    }
+}
 
 /// The player: the picture, with controls over it that fade while playing.
+/// Slid down (with a button on the Mac), it is a small picture in the
+/// window's bottom right corner that plays on (`MiniPlayer`), and the page
+/// behind can be used.
 struct PlayerScreen: View {
     @Environment(AppModel.self) private var app
     let playback: PlaybackModel
+    /// What the page behind keeps clear of at the bottom: the tab bar.
+    let pageBottom: CGFloat
+    /// How tall the mini player is, for the pages to scroll clear of it.
+    @Binding var cornerHeight: CGFloat
 
     @State private var showsControls = true
     @State private var hideTask: Task<Void, Never>?
@@ -30,73 +51,39 @@ struct PlayerScreen: View {
 
     private var isNarrow: Bool { width < Self.narrowWidth }
 
+    /// A finger sliding the picture down: where it came down and how far it
+    /// has moved. Nil when none is.
+    @State private var slide: (start: CGPoint, translation: CGSize)?
+    /// The drag under way began in another direction: not a slide, to its end.
+    @State private var isOtherDrag = false
+    @GestureState private var isTouching = false
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
+
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { proxy in
+            let stage = stage(in: proxy)
+            ZStack {
+                picture(on: stage)
+                    .modifier(FillsWindow(proxy: proxy))
 
-            #if os(iOS)
-            // What Picture in Picture opens from, under the picture.
-            if let window = playback.pictureInPicture {
-                window.anchorView.ignoresSafeArea()
-            }
-            #endif
-
-            if case let .airPlay(device) = playback.output {
-                playingElsewhere(on: device)
-            } else if isInPictureInPicture {
-                Color.black.ignoresSafeArea()
-            } else {
-                Engine.view(for: playback.player)
-                    .ignoresSafeArea()
-                // The stream's tiny picture stays under it, unseen.
-                if playback.isAudioOnly {
-                    AudioOnlyBackdrop(playback: playback)
-                        .ignoresSafeArea()
+                // Gone in the corner: the page behind has the keyboard.
+                if !isMini {
+                    // Not on the buttons, which are gone once the controls fade.
+                    PlayerKeys { press($0) }
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                    fullPlayer(on: stage)
+                } else {
+                    MiniPlayer(playback: playback, show: { move { app.showPlayer() } })
+                        .frame(width: stage.corner.width, height: stage.corner.height)
+                        .position(x: stage.corner.midX, y: stage.corner.midY)
+                        .frame(width: stage.window.width, height: stage.window.height)
+                        .modifier(FillsWindow(proxy: proxy))
+                        .transition(.opacity)
                 }
             }
-
-            // Not on the buttons, which are gone once the controls fade.
-            PlayerKeys { press($0) }
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-
-            // Catches taps and pointer movement over the picture.
-            Color.clear
-                .contentShape(Rectangle())
-                .ignoresSafeArea()
-                .onTapGesture { showsControls ? hideControls() : revealControls() }
-                .onContinuousHover { phase in
-                    if case .active = phase { revealControls() }
-                }
-
-            status
-
-            if isInPictureInPicture {
-                playingInPictureInPicture
-            }
-
-            // With the picture on a TV there is nothing here to keep clear.
-            // Nor with the sound alone: there is no picture to clear.
-            if showsControls || !isPlaying || isSendingToDevice || playback.isAudioOnly {
-                controls.transition(.opacity)
-            }
-
-            if let ending = playback.ending {
-                endingCard(ending)
-            }
-
-            if let notice = playback.notice ?? connectingNotice {
-                VStack {
-                    Label(notice, systemImage: playback.notice == nil ? "airplayvideo" : "arrow.triangle.swap")
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.thinMaterial, in: Capsule())
-                        .padding(.top, 64)
-                    Spacer()
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .onChange(of: stage.corner.height, initial: true) { _, height in cornerHeight = height }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.colorScheme, .dark)
@@ -104,6 +91,9 @@ struct PlayerScreen: View {
         .animation(.easeInOut(duration: 0.25), value: playback.notice)
         .onAppear { revealControls() }
         .onDisappear { hideTask?.cancel() }
+        .onChange(of: isMini) { _, isMini in
+            if !isMini { revealControls() }
+        }
         #if DEBUG
         .onChange(of: playback.phase == .playing && playback.quality != nil) { _, ready in
             guard ready, AppModel.opensQualityMenu, !showsQualityList else { return }
@@ -119,9 +109,166 @@ struct PlayerScreen: View {
         }
         #endif
         #if !os(macOS)
-        .statusBarHidden()
-        .persistentSystemOverlays(.hidden)
+        .statusBarHidden(!isMini)
+        .persistentSystemOverlays(isMini ? .automatic : .hidden)
         #endif
+    }
+
+    private var isMini: Bool { app.isPlayerMini }
+
+    // MARK: The picture, full, in the corner or on its way
+
+    private func stage(in proxy: GeometryProxy) -> PlayerStage {
+        let insets = proxy.safeAreaInsets
+        return PlayerStage(
+            window: CGSize(
+                width: proxy.size.width + insets.leading + insets.trailing,
+                height: proxy.size.height + insets.top + insets.bottom
+            ),
+            insets: PlayerStage.Insets(
+                top: insets.top, leading: insets.leading, bottom: max(insets.bottom, pageBottom), trailing: insets.trailing
+            ),
+            shape: playback.shape
+        )
+    }
+
+    /// The engine's picture, always the same view. The engine draws for the
+    /// whole window all the time: on the way to the corner and in it, the
+    /// drawing is cut to the film's shape and scaled down, so mpv is never
+    /// set up again and playback has nothing to notice.
+    private func picture(on stage: PlayerStage) -> some View {
+        let isFull = !isMini && slide == nil
+        let frame = isMini ? stage.corner
+            : slide.map { stage.frame(slidFrom: $0.start, by: $0.translation) } ?? CGRect(origin: .zero, size: stage.window)
+        let cut = isFull ? stage.window : stage.picture.size
+        let scale = max(frame.width / max(cut.width, 1), 0.01)
+        let progress = isMini ? 1 : slide.map { stage.progress(of: $0.translation) } ?? 0
+        return ZStack {
+            Color.black.opacity(1 - progress)
+            RoundedRectangle(cornerRadius: MiniPlayer.cornerRadius)
+                .fill(.black)
+                .shadow(color: .black.opacity(0.4), radius: 10, y: 3)
+                .frame(width: stage.corner.width, height: stage.corner.height)
+                .position(x: stage.corner.midX, y: stage.corner.midY)
+                .opacity(isMini ? 1 : 0)
+            ZStack {
+                if isSendingToDevice || isInPictureInPicture {
+                    Color.black
+                } else {
+                    Engine.view(for: playback.player)
+                    // The stream's tiny picture stays under it, unseen.
+                    if playback.isAudioOnly {
+                        AudioOnlyBackdrop(playback: playback)
+                    }
+                }
+            }
+            .frame(width: stage.window.width, height: stage.window.height)
+            .frame(width: cut.width, height: cut.height)
+            #if os(iOS)
+            // What Picture in Picture opens from, under the picture.
+            .background {
+                if let window = playback.pictureInPicture { window.anchorView }
+            }
+            #endif
+            .clipShape(RoundedRectangle(cornerRadius: progress * MiniPlayer.cornerRadius / scale))
+            .scaleEffect(scale)
+            .position(x: frame.midX, y: frame.midY)
+        }
+        .frame(width: stage.window.width, height: stage.window.height)
+        .allowsHitTesting(false)
+    }
+
+    /// Everything over the picture of the full player.
+    @ViewBuilder
+    private func fullPlayer(on stage: PlayerStage) -> some View {
+        if case let .airPlay(device) = playback.output {
+            playingElsewhere(on: device)
+        }
+
+        // Catches taps, slides and pointer movement over the picture.
+        Color.clear
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .onTapGesture { showsControls ? hideControls() : revealControls() }
+            #if os(iOS)
+            .gesture(slideDown(on: stage))
+            .onChange(of: isTouching) { _, touching in
+                // A slide the system took away has no end: it springs back.
+                guard !touching else { return }
+                DispatchQueue.main.async {
+                    isOtherDrag = false
+                    if slide != nil { move { slide = nil } }
+                }
+            }
+            #endif
+            .onContinuousHover { phase in
+                if case .active = phase { revealControls() }
+            }
+
+        if slide == nil {
+            Group {
+                status
+
+                if isInPictureInPicture {
+                    playingInPictureInPicture
+                }
+
+                // With the picture on a TV there is nothing here to keep clear.
+                // Nor with the sound alone: there is no picture to clear.
+                if showsControls || !isPlaying || isSendingToDevice || playback.isAudioOnly {
+                    controls.transition(.opacity)
+                }
+
+                if let ending = playback.ending {
+                    endingCard(ending)
+                }
+
+                if let notice = playback.notice ?? connectingNotice {
+                    VStack {
+                        Label(notice, systemImage: playback.notice == nil ? "airplayvideo" : "arrow.triangle.swap")
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(.thinMaterial, in: Capsule())
+                            .padding(.top, 64)
+                        Spacer()
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            #if os(iOS)
+            .accessibilityAction(.escape) { minimize() }
+            #endif
+        }
+    }
+
+    #if os(iOS)
+    private func slideDown(on stage: PlayerStage) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .updating($isTouching) { _, touching, _ in touching = true }
+            .onChanged { value in
+                guard !isOtherDrag else { return }
+                if slide == nil, !PlayerStage.isSlideDown(value.translation) {
+                    isOtherDrag = true
+                    return
+                }
+                slide = (value.startLocation, value.translation)
+            }
+            .onEnded { value in
+                guard slide != nil else { return }
+                let minimizes = stage.minimizes(after: value.translation, predicted: value.predictedEndTranslation)
+                move {
+                    slide = nil
+                    if minimizes { app.minimizePlayer() }
+                }
+            }
+    }
+    #endif
+
+    private func minimize() { move { app.minimizePlayer() } }
+
+    private func move(_ change: () -> Void) {
+        withAnimation(reducesMotion ? nil : .spring(duration: 0.35, bounce: 0.1), change)
     }
 
     private var isPlaying: Bool { playback.phase == .playing }
@@ -311,6 +458,20 @@ struct PlayerScreen: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Close")
+                #if !os(macOS)
+                .accessibilityAction(named: "Minimize") { minimize() }
+                #endif
+
+                #if os(macOS)
+                Button(action: minimize) {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .help("Minimize")
+                .accessibilityLabel("Minimize")
+                #endif
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playback.title)

@@ -132,6 +132,8 @@ struct PersonPicture: View {
 struct AudioOnlyBackdrop: View {
     @Environment(AppModel.self) private var app
     let playback: PlaybackModel
+    /// In the mini player: the poster alone.
+    var isCompact = false
     @State private var image: PlatformImage?
 
     var body: some View {
@@ -148,44 +150,52 @@ struct AudioOnlyBackdrop: View {
             }
             .clipped()
             .overlay {
-                // The poster above the player's buttons in the middle, the
-                // name below them.
-                VStack(spacing: 0) {
-                    VStack {
-                        Spacer(minLength: 0)
-                        PosterImage(title: playback.title, systemImage: systemImage, sources: sources)
-                            .containerRelativeFrame(.vertical) { height, _ in min(320, height * 0.3) }
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .shadow(radius: 24)
-                    }
-                    .frame(maxHeight: .infinity)
-                    .padding(.bottom, 60)
-                    VStack(spacing: 4) {
-                        Text(playback.title)
-                            .font(.title3.weight(.semibold))
-                        if let detail = playback.detail {
-                            Text(detail)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        Label("Audio Only", systemImage: "waveform")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 4)
-                        Spacer(minLength: 0)
-                    }
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .padding(.horizontal, 32)
-                    .frame(maxHeight: .infinity)
-                    .padding(.top, 60)
+                if isCompact {
+                    PosterImage(title: "", systemImage: systemImage, sources: sources)
+                } else {
+                    posterAndName
                 }
-                .foregroundStyle(.white)
-                .accessibilityElement(children: .combine)
             }
             .task(id: sources) {
                 if let loaded = await app.posters.poster(from: sources) { image = loaded }
             }
+    }
+
+    private var posterAndName: some View {
+        // The poster above the player's buttons in the middle, the
+        // name below them.
+        VStack(spacing: 0) {
+            VStack {
+                Spacer(minLength: 0)
+                PosterImage(title: playback.title, systemImage: systemImage, sources: sources)
+                    .containerRelativeFrame(.vertical) { height, _ in min(320, height * 0.3) }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .shadow(radius: 24)
+            }
+            .frame(maxHeight: .infinity)
+            .padding(.bottom, 60)
+            VStack(spacing: 4) {
+                Text(playback.title)
+                    .font(.title3.weight(.semibold))
+                if let detail = playback.detail {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Label("Audio Only", systemImage: "waveform")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                Spacer(minLength: 0)
+            }
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .padding(.horizontal, 32)
+            .frame(maxHeight: .infinity)
+            .padding(.top, 60)
+        }
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .combine)
     }
 
     private var systemImage: String {

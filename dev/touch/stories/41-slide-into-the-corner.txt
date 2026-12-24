@@ -1,0 +1,35 @@
+# The picture is slid down while the film plays: it goes to the bottom right
+# corner and plays on while the person looks at another film's page and
+# scrolls. A tap brings the full player back, with the film further on and
+# never started again. A short slide springs back.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=7
+player=playing
+mark
+hidden
+slide=0.4:0.45>0.42:0.5
+wait=1
+mini=none
+shot=sprang-back
+slidehold=0.4:0.45>0.5:0.75
+wait=1
+mini=playing
+awake
+moving
+shot=corner
+swipe=up
+wait=1
+shot=scrolled-behind
+swipe=down
+mini=playing
+moving
+moved=0
+mini=tap
+wait=1
+mini=none
+moved=0
+player=playing
+moving
+shot=full-again

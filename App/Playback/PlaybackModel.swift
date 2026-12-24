@@ -338,6 +338,28 @@ final class PlaybackModel: Identifiable {
 
     var isPaused: Bool { phase == .paused }
 
+    /// Whether `entry` is what this plays, and there is something of it
+    /// left to play.
+    func isStillAt(_ entry: Item) -> Bool {
+        switch phase {
+        case .failed, .ended: false
+        case .loading, .playing, .paused, .waiting: item.allIDs.contains(where: entry.allIDs.contains)
+        }
+    }
+
+    /// The film's width over its height, when a server says it.
+    var shape: Double? {
+        let video = (copy ?? firstCopy)?.video ?? {
+            switch item {
+            case let .film(entry): entry.movie.copies.first?.sources.first?.video
+            case let .episode(entry, _): entry.episode.copies.first?.sources.first?.video
+            }
+        }()
+        if let shape = video?.anamorphicAspect { return shape }
+        guard let width = video?.width, let height = video?.height, height > 0 else { return nil }
+        return Double(width) / Double(height)
+    }
+
     /// Whether the stream playing is the server's conversion.
     var isConverted: Bool { conversion != nil }
 
@@ -710,7 +732,14 @@ final class PlaybackModel: Identifiable {
     func setQuality(_ choice: QualityChoice) {
         guard quality != nil else { return }
         app.chooseQuality(choice)
-        let level = choice.wanted(setting: PlaybackSettings.quality(for: network ?? .local))
+        followQuality()
+    }
+
+    /// Plays on at the quality chosen for the session, when it is not the
+    /// one playing.
+    func followQuality() {
+        guard quality != nil else { return }
+        let level = app.sessionQuality.wanted(setting: PlaybackSettings.quality(for: network ?? .local))
         // What is asked for is already playing: it stays.
         guard level != quality else { return }
         Log.playback("Quality \(level.logName)")

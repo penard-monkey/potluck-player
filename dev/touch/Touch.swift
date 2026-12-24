@@ -85,8 +85,15 @@ final class Touch: XCTestCase {
             return nil
         }
 
-        /// The time bar's time, in seconds, with the controls brought up.
+        /// The small player in the corner, whose value is "Playing, 1:35".
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mini player'")).firstMatch
+
+        /// The time bar's time, in seconds, with the controls brought up;
+        /// or the mini player's.
         func barTime() -> Double? {
+            if mini.exists, let time = (mini.value as? String)?.components(separatedBy: ", ").last, time.contains(":") {
+                return time.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) }
+            }
             let bar = app.sliders.firstMatch
             for _ in 0 ..< 3 {
                 if !bar.exists { point("0.12:0.2")?.tap() }
@@ -129,6 +136,64 @@ final class Touch: XCTestCase {
                     }
                     from.press(forDuration: 0.2, thenDragTo: to, withVelocity: 300, thenHoldForDuration: 3)
                     Thread.sleep(forTimeInterval: 0.6)
+                }
+            case "slide", "slidehold":
+                // slide=0.5:0.4>0.5:0.8 drags over the picture from one
+                // point to the other, stops there and lets go, so that how
+                // far it went decides and not its speed; slidehold keeps the
+                // finger down first, for a picture (sliding.png).
+                let ends = value.split(separator: ">")
+                guard ends.count == 2, let from = point(ends[0]), let to = point(ends[1]) else {
+                    return XCTFail("Cannot read \"\(step)\"")
+                }
+                if name == "slidehold", let folder = environment["POTLUCK_TOUCH_SHOTS"] {
+                    nonisolated(unsafe) let screen = XCUIScreen.main
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 2.2) {
+                        let file = URL(fileURLWithPath: folder).appendingPathComponent("sliding.png")
+                        try? screen.screenshot().pngRepresentation.write(to: file)
+                    }
+                }
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: 400, thenHoldForDuration: name == "slide" ? 0.4 : 3)
+                Thread.sleep(forTimeInterval: 1)
+            case "mini":
+                // mini=playing or mini=paused: the player is the small
+                // picture in the corner, clear of the tab bar and the
+                // keyboard; mini=none: it is not there; mini=tap taps it.
+                if value == "none" {
+                    guard !mini.waitForExistence(timeout: 1) else {
+                        keepPicture("failed")
+                        return XCTFail("\(step): it is there")
+                    }
+                    continue
+                }
+                guard mini.waitForExistence(timeout: 5), mini.isHittable else {
+                    keepPicture("failed")
+                    return XCTFail("\(step): no mini player")
+                }
+                if value == "tap" {
+                    // Between its buttons.
+                    mini.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)).tap()
+                    Thread.sleep(forTimeInterval: 0.6)
+                    continue
+                }
+                let frame = mini.frame
+                var problem = (mini.value as? String)?.lowercased().hasPrefix(value) == true ? nil : "it says \(mini.value ?? "nothing")"
+                if frame.maxX > app.frame.maxX || frame.maxX < app.frame.maxX - 90 { problem = "it is at \(frame), not on the right" }
+                for (what, bars) in [("tab bar", app.tabBars), ("keyboard", app.keyboards)] {
+                    // An iPad's tab bar is at the top.
+                    guard bars.firstMatch.exists, bars.firstMatch.frame.midY > app.frame.midY,
+                          bars.firstMatch.frame.height > 0, bars.firstMatch.frame.minY < app.frame.maxY else { continue }
+                    if frame.maxY > bars.firstMatch.frame.minY { problem = "it is at \(frame), over the \(what) at \(bars.firstMatch.frame)" }
+                    // Nor far above the keyboard, whose suggestions may not
+                    // be in its frame.
+                    if what == "keyboard", bars.firstMatch.frame.minY - frame.maxY > 90 {
+                        problem = "it is at \(frame), far above the \(what) at \(bars.firstMatch.frame)"
+                    }
+                }
+                print("Mini player: \(frame), \(mini.value ?? "")")
+                if let problem {
+                    keepPicture("failed")
+                    return XCTFail("\(step): \(problem)")
                 }
             case "button":
                 // button=Picture in Picture taps the button of that name.
@@ -192,7 +257,19 @@ final class Touch: XCTestCase {
                     return XCTFail("\(step): the button says \(button.label)")
                 }
             case "moving", "still":
-                // Whether the time bar's time goes on, over three seconds.
+                // Whether the time bar's time goes on, over three seconds,
+                // or the mini player's.
+                if mini.exists {
+                    let before = barTime()
+                    Thread.sleep(forTimeInterval: 3)
+                    let after = barTime()
+                    print("Mini player: \(before ?? -1), then \(after ?? -1)")
+                    guard before != nil, after != nil, (before != after) == (name == "moving") else {
+                        keepPicture("failed")
+                        return XCTFail("\(step): the mini player goes from \(before ?? -1) to \(after ?? -1)")
+                    }
+                    continue
+                }
                 let bar = app.sliders.firstMatch
                 if !bar.exists { point("0.12:0.2")?.tap() }
                 guard bar.waitForExistence(timeout: 5) else { return XCTFail("\(step): no time bar") }

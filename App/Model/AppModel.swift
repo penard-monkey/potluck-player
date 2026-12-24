@@ -189,8 +189,12 @@ final class AppModel {
     /// pasted, and whether to start Quick Connect at once.
     var addServerAtLaunch: (text: String, quickConnect: Bool)?
     #endif
-    /// What is playing, if anything. The player covers the whole window.
+    /// What is playing, if anything. The player covers the whole window,
+    /// or is a small picture in its corner (`isPlayerMini`).
     private(set) var playback: PlaybackModel?
+    /// The player is the small picture in the corner and the app can be
+    /// used behind it. Never on the Apple TV.
+    private(set) var isPlayerMini = false
     /// The quality chosen from a Play button or the player's Quality menu,
     /// for every playback until the app quits; in memory only
     /// (`SessionQuality.swift`).
@@ -571,10 +575,47 @@ final class AppModel {
 
     // MARK: Playback
 
+    /// Shrinks the player into the corner; it plays on.
+    func minimizePlayer() {
+        guard playback != nil, !isPlayerMini else { return }
+        isPlayerMini = true
+        Log.playback("The player goes to the corner")
+    }
+
+    /// The full player again.
+    func showPlayer() {
+        guard isPlayerMini else { return }
+        isPlayerMini = false
+        Log.playback("The full player again")
+    }
+
+    /// Asked by everything that starts a title, before it does. True when
+    /// nothing plays, or when what played in the corner has been closed for
+    /// it, its place saved. False when `entry` is what plays in the corner,
+    /// which is shown full and plays on, and with the full player up, which
+    /// covers every Play button.
+    func makeWay(for entry: PlaylistEntry? = nil, fromBeginning: Bool = false) -> Bool {
+        guard let model = playback else {
+            isPlayerMini = false
+            return true
+        }
+        guard isPlayerMini else { return false }
+        if let entry, model.isStillAt(entry) {
+            showPlayer()
+            if fromBeginning { model.seek(to: .zero) }
+            model.followQuality()
+            model.play()
+            return false
+        }
+        closePlayback()
+        isPlayerMini = false
+        return true
+    }
+
     /// A film started from a collection's page plays on through the
     /// collection's films; from anywhere else, alone.
     func play(_ entry: LibraryEntry, fromBeginning: Bool = false) {
-        guard playback == nil, entry.isPlayable else { return }
+        guard entry.isPlayable, makeWay(for: .film(entry), fromBeginning: fromBeginning) else { return }
         let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
         begin(.film(entry), at: position, sitting: collectionSitting(for: entry))
     }
@@ -583,7 +624,7 @@ final class AppModel {
     /// position. A numbered episode outside the specials plays on through
     /// the show's episodes.
     func play(_ episode: EpisodeEntry, of show: ShowEntry, fromBeginning: Bool = false, startAt: TimeInterval? = nil) {
-        guard playback == nil, episode.isPlayable else { return }
+        guard episode.isPlayable, makeWay(for: .episode(episode, of: show), fromBeginning: fromBeginning) else { return }
         let position = startAt ?? (fromBeginning ? 0 : resumePosition(for: episode.episode))
         let item = PlaylistEntry.episode(episode, of: show)
         let queue = PlaybackQueue(show: show)

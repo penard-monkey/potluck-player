@@ -1,0 +1,20 @@
+# A collection plays in the corner: when the film ends, the next is counted
+# down to there, and starts there.
+POTLUCK_FROM_COLLECTION=Blender
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+POTLUCK_SEEK=14:580
+wait=6
+slide=0.5:0.3>0.5:0.75
+mini=playing
+wait=20
+shot=counting-down
+wait=14
+expect=Mini player: Tears of Steel
+mini=playing
+moving
+shot=next-one
+mini=tap
+player=playing
+expect=Tears of Steel
