@@ -73,10 +73,27 @@ public protocol Player: AnyObject {
 
     /// Plays at this speed, keeping the pitch of voices.
     func setRate(_ rate: Double)
+
+    /// The player's own volume, below the device's: how loud it seems, 1
+    /// being the sound as it is (`PlayerVolume`). It stays as set when the
+    /// player moves to another stream.
+    var volume: Double { get }
+
+    /// Plays at this volume, from 0 to 1.
+    func setVolume(_ volume: Double)
+
+    /// Whether the engine can even out loudness (`nightMode`).
+    var offersNightMode: Bool { get }
+
+    /// Whether loudness is evened out: loud scenes come down, quiet ones
+    /// come up a little. It stays as set, like the volume.
+    var nightMode: Bool { get }
+
+    func setNightMode(_ isOn: Bool)
 }
 
 /// What an engine that cannot do these gets: one sound track it does not
-/// list, no chapters, and normal speed only. The screens then leave the
+/// list, no chapters, normal speed only, and the sound as it is. The screens then leave the
 /// choices out. mpv and VLC give their own.
 extension Player {
     public func play(_ url: URL, from position: Duration, subtitles _: [ExternalSubtitle]) {
@@ -92,6 +109,11 @@ extension Player {
     public var chapters: [PlayerChapter] { [] }
     public var rate: Double { 1 }
     public func setRate(_: Double) {}
+    public var volume: Double { 1 }
+    public func setVolume(_: Double) {}
+    public var offersNightMode: Bool { false }
+    public var nightMode: Bool { false }
+    public func setNightMode(_: Bool) {}
 }
 
 /// A subtitle file on the device that goes with a stream: one the server

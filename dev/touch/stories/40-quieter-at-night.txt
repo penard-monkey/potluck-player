@@ -1,0 +1,34 @@
+# At night the sound is turned down below the iPad's own lowest step, and
+# night mode evens it out: both stay for the next film, at another quality
+# and with the sound alone.
+POTLUCK_FROM_COLLECTION=Blender
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_QUALITY_AT=60:3mbps,80:audio
+wait=9
+player=press
+button=Volume
+wait=1
+shot=menu
+text=25%
+button=Volume
+text=Night Mode
+wait=1
+expect=25% Night
+shot=turned-down
+player=press
+player=playing
+moving
+player=press
+button=Next
+wait=9
+player=playing
+expect=25% Night
+shot=next-film
+moving
+wait=45
+player=playing
+expect=25% Night
+moving
+shot=audio-only

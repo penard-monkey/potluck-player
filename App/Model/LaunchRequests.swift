@@ -122,6 +122,12 @@ import UIKit
 /// - `POTLUCK_QUALITY_MENU=1`: once a stream plays, show the Quality
 ///   choices (on the TV, the panel's Quality tab), for pictures.
 /// - `POTLUCK_RATE=1.5`: once playback starts, play at this speed.
+///   `POTLUCK_VOLUME=25` sets the player's own volume (100, 50, 25 or 10
+///   percent) and `POTLUCK_NIGHT=1` turns night mode on (`0` off), as
+///   its Volume menu does; `POTLUCK_VOLUME_MENU=1` shows that menu's
+///   choices once a stream plays (on the TV, the panel's Volume tab), for
+///   pictures. The setting goes in as launch arguments: `-playerVolume 50
+///   -nightMode 1`.
 ///   `POTLUCK_SLEEP=0.5` sets the sleep timer to that many minutes (`end`
 ///   for the end of the film or episode). `POTLUCK_CHAPTER=3` jumps to that
 ///   chapter, counted from 1, once the stream has listed them.
@@ -225,6 +231,9 @@ extension AppModel {
     /// iPad and iPhone (a SwiftUI menu cannot be opened from code, so it is
     /// the same choices in a popover), and the panel's Quality tab on the TV.
     static let opensQualityMenu = ProcessInfo.processInfo.environment["POTLUCK_QUALITY_MENU"] == "1"
+
+    /// `POTLUCK_VOLUME_MENU=1`: the same for the Volume choices.
+    static let opensVolumeMenu = ProcessInfo.processInfo.environment["POTLUCK_VOLUME_MENU"] == "1"
 
     /// `POTLUCK_PLAY_MENU=1`: a film's page shows the Play button's "Play
     /// At" choices in a popover, for pictures (`playAtMenuForPictures`).
@@ -892,6 +901,14 @@ extension AppModel {
             }
         }
         if let rate = environment["POTLUCK_RATE"].flatMap(Double.init) { playback.setRate(rate) }
+        if let volume = environment["POTLUCK_VOLUME"].flatMap(Int.init) {
+            if PlaybackSettings.volumes.contains(volume) {
+                playback.setVolume(volume)
+            } else {
+                Log.app("POTLUCK_VOLUME: want 100, 50, 25 or 10")
+            }
+        }
+        if let night = environment["POTLUCK_NIGHT"] { playback.setNightMode(night == "1") }
         if let sleep = environment["POTLUCK_SLEEP"] {
             if sleep == "end" {
                 playback.setSleepTimer(.endOfItem)

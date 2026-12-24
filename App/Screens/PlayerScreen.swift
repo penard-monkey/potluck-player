@@ -19,13 +19,14 @@ struct PlayerScreen: View {
     @State private var isScrubbing = false
     /// The Quality choices shown in a popover: `POTLUCK_QUALITY_MENU`.
     @State private var showsQualityList = false
+    @State private var showsVolumeList = false
     /// The player's width: in a narrow window (Split View, Slide Over, a
     /// small Stage Manager window, the iPhone upright) the top bar's
     /// menus go into one.
     @State private var width: CGFloat = 1000
 
     /// Below this, the top bar's menus are one "More" menu.
-    private static let narrowWidth: CGFloat = 520
+    private static let narrowWidth: CGFloat = 640
 
     private var isNarrow: Bool { width < Self.narrowWidth }
 
@@ -109,6 +110,12 @@ struct PlayerScreen: View {
             hideTask?.cancel()
             showsControls = true
             showsQualityList = true
+        }
+        .onChange(of: playback.phase == .playing) { _, ready in
+            guard ready, AppModel.opensVolumeMenu, !showsVolumeList else { return }
+            hideTask?.cancel()
+            showsControls = true
+            showsVolumeList = true
         }
         #endif
         #if !os(macOS)
@@ -402,6 +409,9 @@ struct PlayerScreen: View {
             if let quality = playback.quality {
                 Menu("Quality: \(quality.label)", systemImage: "dial.medium") { qualityItems }
             }
+            if playback.offersVolume {
+                Menu(volumeLabel, systemImage: volumeImage) { volumeItems }
+            }
             Menu("Speed: \(playback.rate.formattedAsRate)", systemImage: "gauge.with.needle") {
                 Picker("Speed", selection: Binding(get: { playback.rate }, set: { playback.setRate($0) })) {
                     ForEach(PlaybackSettings.rates, id: \.self) { Text($0.formattedAsRate).tag($0) }
@@ -415,6 +425,11 @@ struct PlayerScreen: View {
         .popover(isPresented: $showsQualityList) {
             List { qualityItems }
                 .frame(minWidth: 300, minHeight: 540)
+                .presentationCompactAdaptation(.popover)
+        }
+        .popover(isPresented: $showsVolumeList) {
+            List { volumeItems }
+                .frame(minWidth: 300, minHeight: 440)
                 .presentationCompactAdaptation(.popover)
         }
     }
@@ -432,6 +447,14 @@ struct PlayerScreen: View {
                     .popover(isPresented: $showsQualityList) {
                         List { qualityItems }
                             .frame(minWidth: 300, minHeight: 540)
+                            .presentationCompactAdaptation(.popover)
+                    }
+            }
+            if playback.offersVolume {
+                menu(volumeImage, label: "Volume", text: volumeText) { volumeItems }
+                    .popover(isPresented: $showsVolumeList) {
+                        List { volumeItems }
+                            .frame(minWidth: 300, minHeight: 440)
                             .presentationCompactAdaptation(.popover)
                     }
             }
@@ -510,6 +533,40 @@ struct PlayerScreen: View {
                     ?? "For everything you play until you quit the app. Original is the file as it is; the others are made smaller by the server. Automatic follows the setting for the network."
             )
         }
+    }
+
+    /// The player's own volume, below the device's, and night mode.
+    @ViewBuilder
+    private var volumeItems: some View {
+        Section("Volume") {
+            ForEach(PlaybackSettings.volumes, id: \.self) { volume in
+                checked(PlaybackSettings.volumeTitle(volume), playback.volume == volume) { playback.setVolume(volume) }
+            }
+        }
+        if playback.offersNightMode {
+            Section {
+                Toggle(isOn: Binding(get: { playback.nightMode }, set: { playback.setNightMode($0) })) {
+                    Text("Night Mode")
+                    Text(PlaybackSettings.nightModeExplanation)
+                }
+            }
+        }
+    }
+
+    private var isNight: Bool { playback.nightMode && playback.offersNightMode }
+
+    private var volumeImage: String {
+        playback.volume == 100 && !isNight ? "speaker.wave.2" : "speaker.wave.1"
+    }
+
+    /// What the volume's button says when the sound is not as it is.
+    private var volumeText: String? {
+        let volume = playback.volume == 100 ? nil : PlaybackSettings.volumeTitle(playback.volume)
+        return isNight ? [volume, "Night"].compactMap(\.self).joined(separator: " ") : volume
+    }
+
+    private var volumeLabel: String {
+        "Volume: \(PlaybackSettings.volumeTitle(playback.volume))" + (isNight ? ", Night Mode" : "")
     }
 
     @ViewBuilder

@@ -75,10 +75,13 @@ final class PlaybackModel: Identifiable {
     }
 
     /// What a sitting keeps from one episode to the next: the speed, the
-    /// tracks chosen by hand, and the sleep timer. The quality chosen lasts
+    /// volume and night mode, the tracks chosen by hand, and the sleep timer. The quality chosen lasts
     /// longer, until the app quits (`AppModel.sessionQuality`).
     struct Carryover {
         var rate = 1.0
+        /// The setting's, for the first of a sitting.
+        var volume = PlaybackSettings.volume
+        var nightMode = PlaybackSettings.nightMode
         var tracks = TrackOverride()
         var sleepTimer: SleepTimer?
         /// Only the sound was playing. In the background the next entry is
@@ -136,6 +139,17 @@ final class PlaybackModel: Identifiable {
     private(set) var rate: Double {
         didSet { nowPlayingChanged() }
     }
+    /// The player's own volume, below the device's, in percent of how loud
+    /// the sound seems (`PlaybackSettings.volumes`).
+    private(set) var volume: Int
+    /// Whether loud scenes and quiet ones are evened out.
+    private(set) var nightMode: Bool
+    /// Whether the volume is ours to turn down: an AirPlay device has its
+    /// own.
+    var offersVolume: Bool { !isOnDevice }
+    /// VLC cannot even out the sound, nor can the Picture in Picture
+    /// window; night mode is back when mpv plays again.
+    var offersNightMode: Bool { offersVolume && player.offersNightMode }
     private(set) var sleepTimer: SleepTimer?
     /// How long until the sleep timer pauses, while it runs on time.
     private(set) var sleepTimeLeft: Duration?
@@ -275,6 +289,8 @@ final class PlaybackModel: Identifiable {
         self.item = item
         self.sitting = sitting
         rate = carryover.rate
+        volume = carryover.volume
+        nightMode = carryover.nightMode
         trackOverride = carryover.tracks
         followsAudioOnly = carryover.isAudioOnly
         staysHere = carryover.staysHere
@@ -307,7 +323,7 @@ final class PlaybackModel: Identifiable {
     /// What the next episode keeps from this one.
     var carryover: Carryover {
         Carryover(
-            rate: rate, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer,
+            rate: rate, volume: volume, nightMode: nightMode, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer,
             isAudioOnly: isAudioOnly, staysHere: isAudioOnly && output == .here, wasOnDevice: isOnDevice
         )
     }
@@ -326,7 +342,7 @@ final class PlaybackModel: Identifiable {
         #if !os(tvOS)
         NowPlaying.shared.take(for: self)
         #endif
-        if rate != 1 { player.setRate(rate) }
+        prepare(player)
         #if !os(tvOS)
         startFollowingAirPlay()
         #endif
@@ -652,6 +668,27 @@ final class PlaybackModel: Identifiable {
         }
     }
 
+    /// Gives an engine the sitting's speed, volume and night mode. Always
+    /// all of the sound's: the last engine's may still be in force.
+    private func prepare(_ player: any Player) {
+        if rate != 1 { player.setRate(rate) }
+        player.setVolume(Double(volume) / 100)
+        player.setNightMode(nightMode)
+    }
+
+    func setVolume(_ volume: Int) {
+        self.volume = volume
+        player.setVolume(Double(volume) / 100)
+        Log.playback("Volume \(volume)%")
+    }
+
+    func setNightMode(_ isOn: Bool) {
+        guard isOn != nightMode else { return }
+        nightMode = isOn
+        player.setNightMode(isOn)
+        Log.playback("Night mode \(isOn ? "on" : "off")")
+    }
+
     func setRate(_ rate: Double) {
         self.rate = rate
         player.setRate(rate)
@@ -868,7 +905,7 @@ final class PlaybackModel: Identifiable {
         Log.playback("""
         Tracks: \(audio.count) sound, \(subtitles.count) subtitles, \(chapters.count) chapters. \
         Sound \(sound), subtitles \(shown ?? "off") (\(preferences.subtitles.rawValue), \(preferences.languages.joined(separator: " ")))\
-        \(rate == 1 ? "" : ", at \(rate.formattedAsRate)")
+        \(rate == 1 ? "" : ", at \(rate.formattedAsRate)")\(volume == 100 ? "" : ", volume \(volume)%")\(nightMode && player.offersNightMode ? ", night mode" : "")
         """)
     }
 
@@ -1753,7 +1790,7 @@ extension PlaybackModel {
         player = sender
         // The speed goes with the film; the tracks are chosen again when
         // the AirPlay stream says it has opened.
-        if rate != 1 { sender.setRate(rate) }
+        prepare(sender)
         sender.onSendingChange = { [weak self, weak sender] sending in
             guard let self, let sender, self.player === sender else { return }
             if sending {
@@ -1784,7 +1821,7 @@ extension PlaybackModel {
         pictureInPicture?.release()
         #endif
         player = local
-        if rate != 1 { local.setRate(rate) }
+        prepare(local)
         output = .here
         listen(to: local)
         if let localFile, isPlayingLocal || !sender.isForPictureInPicture {
@@ -2010,7 +2047,7 @@ extension PlaybackModel {
     private func handOverToPictureInPicture() async {
         typealias Choice = (url: URL, conversion: (connection: RemoteConnection, playSessionID: String)?)
         let sender = AirPlayPlayer(forPictureInPicture: true)
-        if rate != 1 { sender.setRate(rate) }
+        prepare(sender)
         let readiedCopy = copy
         var primary: Choice?
         // Should AVPlayer not open the file after all: the server's

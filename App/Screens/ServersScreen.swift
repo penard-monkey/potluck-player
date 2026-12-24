@@ -23,6 +23,8 @@ struct ServersScreen: View {
     @AppStorage(PlaybackSettings.languagesKey) private var languages = ""
     @AppStorage(PlaybackSettings.subtitlesKey) private var subtitleMode = PlaybackSettings.defaultSubtitles.rawValue
     @AppStorage(PlaybackSettings.qualityAtHomeKey) private var qualityAtHome = PlaybackSettings.defaultQualityAtHome.rawValue
+    @AppStorage(PlaybackSettings.volumeKey) private var playerVolume = 100
+    @AppStorage(PlaybackSettings.nightModeKey) private var nightMode = false
     @AppStorage(PlaybackSettings.qualityAwayKey) private var qualityAway = PlaybackSettings.defaultQualityAway.rawValue
 
     private var languageNames: String {
@@ -112,6 +114,10 @@ struct ServersScreen: View {
                     Picker("Quality Away", selection: $qualityAway) {
                         ForEach(StreamLevel.allCases) { Text($0.title).tag($0.rawValue) }
                     }
+                    Picker("Volume", selection: $playerVolume) {
+                        ForEach(PlaybackSettings.volumes, id: \.self) { Text(PlaybackSettings.volumeTitle($0)).tag($0) }
+                    }
+                    Toggle("Night Mode", isOn: $nightMode)
                     // A release has one engine, and nothing to choose.
                     if Engine.available.count > 1 {
                         Picker("Player", selection: $engineName) {
@@ -123,7 +129,8 @@ struct ServersScreen: View {
                 } footer: {
                     Text(PlaybackSettings.subtitles(stored: subtitleMode).explanation
                         + " Quality at home is for a server reached on your local network; away, over Tailscale or the internet."
-                    + " You can still change the sound, subtitles and quality while watching."
+                        + " Volume is the player's own, below this device's. Night mode evens out the sound: loud scenes come down, voices stay clear."
+                    + " You can still change the sound, subtitles, quality and volume while watching."
                         + (Engine.available.count > 1 ? " The player applies from the next film you start." : ""))
                 }
 

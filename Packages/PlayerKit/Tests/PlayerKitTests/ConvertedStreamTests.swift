@@ -92,6 +92,30 @@ struct ConvertedStreamTests {
         await Self.stopConverting(session, token: token)
     }
 
+    /// Night mode goes to the very place playback is at, to let go of the
+    /// sound already queued. In a conversion too that skips nothing, in the
+    /// first segment and past it.
+    @Test(arguments: [2, 20])
+    func nightModeKeepsTheConversionsPlace(seconds: Int) async throws {
+        let token = try await Self.signIn()
+        let item = try await Self.item(named: "Tears of Steel", token: token)
+        let session = "playerkit-night-\(UUID().uuidString.prefix(8))"
+        defer { Task { await Self.stopConverting(session, token: token) } }
+        let player = try #require(PlayerEngine.mpv.makePlayer())
+        defer {
+            player.stop()
+            player.setNightMode(false)
+        }
+        let positions = Positions(player)
+        player.play(Self.master(item: item, session: session, token: token), from: .zero)
+        #expect(await positions.reach(.seconds(seconds), within: .seconds(60)), "never played the stream")
+        player.setNightMode(true)
+        #expect(await positions.reach(.seconds(seconds + 4), within: .seconds(20)), "never played on")
+        #expect(positions.largestLeap < .milliseconds(1800), "went past \(positions.largestLeap)")
+        player.stop()
+        await Self.stopConverting(session, token: token)
+    }
+
     /// Seeks while a conversion plays land where they were asked to: back
     /// into the first segment, from mpv's cache, and ahead into one not
     /// yet fetched, from the server.

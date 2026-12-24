@@ -203,6 +203,27 @@ final class VLCPlayer: DiagnosablePlayer, FrameSavingPlayer, VideoSurfaceProvidi
         player.rate = Float(rate)
     }
 
+    private(set) var volume = 1.0
+
+    func setVolume(_ volume: Double) {
+        self.volume = volume
+        applyVolume()
+    }
+
+    /// VLC's own scale is cubic. It only takes a volume once it has a sound
+    /// output, and may start a new one at its own.
+    private func applyVolume() {
+        let wanted = Int32((cbrt(PlayerVolume.gain(volume)) * 100).rounded())
+        if player.audio?.volume != wanted { player.audio?.volume = wanted }
+    }
+
+    /// What VLC says its volume is, on its own scale. For tests.
+    var volumeInUse: Int32? { player.audio?.volume }
+
+    // Night mode: none. VLC has a compressor, but its library makes the
+    // player's list of filters empty whatever the options say, so VLCKit
+    // cannot turn it on (tried with 3.6.0).
+
     /// VLC's list of tracks of one kind, with the language and title from
     /// the stream's track information, which VLC keeps apart.
     private func tracks(ids: [Any]?, names: [Any]?, current: Int32, type: String) -> [PlayerTrack] {
@@ -293,6 +314,7 @@ final class VLCPlayer: DiagnosablePlayer, FrameSavingPlayer, VideoSurfaceProvidi
             // VLC lists a stream's tracks once it plays. A new stream may
             // also have put the speed back.
             if player.rate != Float(rate) { player.rate = Float(rate) }
+            applyVolume()
             continuation.yield(.tracksLoaded)
         }
         if isWaitingForFrame || ContinuousClock.now - lastReport >= .seconds(1) {
@@ -307,6 +329,8 @@ final class VLCPlayer: DiagnosablePlayer, FrameSavingPlayer, VideoSurfaceProvidi
         switch state {
         case .opening, .buffering, .playing:
             hasOpened = true
+            // As soon as there is an output, before much of it is heard.
+            applyVolume()
         case .paused where isPausedOnRequest:
             break
         case .ended, .stopped, .paused:
