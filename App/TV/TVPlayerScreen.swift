@@ -12,7 +12,7 @@ import WatchHistory
 ///
 /// While a film plays there is one thing in focus, the picture itself:
 /// pressing it pauses, left and right skip, down opens the panel of
-/// chapters, sound, subtitles, speed and the sleep timer, and the back
+/// chapters, sound, subtitles, volume, speed and the sleep timer, and the back
 /// button closes the panel, hides what is shown over the picture and then
 /// closes the player. The buttons of a message (a server that stopped, the next
 /// episode) take the focus while they are up.
@@ -125,6 +125,14 @@ struct TVPlayerScreen: View {
         }
         .onDisappear { hideTask?.cancel() }
         #if DEBUG
+        .onChange(of: playback.phase == .playing) { _, ready in
+            guard ready, AppModel.opensVolumeMenu, panel == nil, !hasMessage else { return }
+            panel = .volume
+            Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                focusedTab = .volume
+            }
+        }
         .onChange(of: playback.phase == .playing && playback.quality != nil) { _, ready in
             guard ready, AppModel.opensQualityMenu, panel == nil, !hasMessage else { return }
             panel = .quality
@@ -323,7 +331,7 @@ struct TVPlayerScreen: View {
         parts.append(
             !playback.chapters.isEmpty || playback.offersNextAndPrevious
                 ? "Down: \(playback.chapters.isEmpty ? "next and previous" : "chapters") and more"
-                : "Down: subtitles, quality, speed, sleep timer"
+                : "Down: subtitles, quality, volume, speed, sleep timer"
         )
         return parts.joined(separator: "  ·  ")
     }
@@ -352,9 +360,21 @@ struct TVPlayerScreen: View {
         .font(.callout)
     }
 
-    /// The speed when it is not normal, and the sleep timer while it runs.
+    private var volumeText: String? {
+        guard playback.offersVolume else { return nil }
+        let parts = [
+            playback.volume == 100 ? nil : PlaybackSettings.volumeTitle(playback.volume),
+            playback.nightMode && playback.offersNightMode ? "Night Mode" : nil,
+        ].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// The volume when it is turned down, the speed when it is not normal, and the sleep timer while it runs.
     private var indicators: some View {
         HStack(spacing: 30) {
+            if let text = volumeText {
+                Label(text, systemImage: "speaker.wave.1.fill")
+            }
             if playback.rate != 1 {
                 Label(playback.rate.formattedAsRate, systemImage: "gauge.with.needle")
             }
@@ -382,7 +402,7 @@ struct TVPlayerScreen: View {
     // MARK: The panel
 
     enum PanelTab: Hashable {
-        case chapters, sound, subtitles, quality, speed, sleep, list
+        case chapters, sound, subtitles, quality, volume, speed, sleep, list
 
         var title: String {
             switch self {
@@ -391,6 +411,7 @@ struct TVPlayerScreen: View {
             case .sound: "Sound"
             case .subtitles: "Subtitles"
             case .quality: "Quality"
+            case .volume: "Volume"
             case .speed: "Speed"
             case .sleep: "Sleep Timer"
             }
@@ -403,6 +424,7 @@ struct TVPlayerScreen: View {
         if playback.audioTracks.count > 1 { tabs.append(.sound) }
         if !playback.subtitleTracks.isEmpty { tabs.append(.subtitles) }
         if playback.quality != nil { tabs.append(.quality) }
+        if playback.offersVolume { tabs.append(.volume) }
         return tabs + [.speed, .sleep] + (playback.offersNextAndPrevious ? [.list] : [])
     }
 
@@ -519,6 +541,22 @@ struct TVPlayerScreen: View {
                 }
                 .id(level.rawValue)
             }
+        case .volume:
+            ForEach(PlaybackSettings.volumes, id: \.self) { volume in
+                choice(
+                    PlaybackSettings.volumeTitle(volume), detail: volume == 100 ? "As the TV plays it" : nil,
+                    isChosen: playback.volume == volume, key: "volume/\(volume)"
+                ) {
+                    playback.setVolume(volume)
+                }
+            }
+            if playback.offersNightMode {
+                choice(
+                    "Night Mode", detail: "Evens out loud and quiet", isChosen: playback.nightMode, key: "volume/night"
+                ) {
+                    playback.setNightMode(!playback.nightMode)
+                }
+            }
         case .speed:
             ForEach(PlaybackSettings.rates, id: \.self) { rate in
                 choice(
@@ -599,6 +637,7 @@ struct TVPlayerScreen: View {
         case .sound: playback.audioTracks.first(where: \.isSelected).map { "sound/\($0.id)" }
         case .subtitles: "subtitles/" + (playback.subtitleTracks.first(where: \.isSelected).map { "\($0.id)" } ?? "off")
         case .quality: "quality/" + (app.sessionQuality.level?.rawValue ?? "automatic")
+        case .volume: "volume/\(playback.volume)"
         case .speed: "speed/\(playback.rate)"
         case .sleep:
             switch playback.sleepTimer {
@@ -617,7 +656,7 @@ struct TVPlayerScreen: View {
         case .sound: if let id = playback.audioTracks.first(where: \.isSelected)?.id { reader.scrollTo(id, anchor: .leading) }
         case .subtitles: reader.scrollTo(playback.subtitleTracks.first(where: \.isSelected)?.id ?? -1, anchor: .leading)
         case .quality: reader.scrollTo(app.sessionQuality.level?.rawValue ?? "automatic", anchor: .leading)
-        case .speed, .sleep, .list: break
+        case .volume, .speed, .sleep, .list: break
         }
     }
 

@@ -279,6 +279,11 @@ open -n --env POTLUCK_DATA_DIR=/tmp/potluck-data \
   Servers a and b have no shows: use the servers on the virtual machine,
   through `dev/vm-servers tunnel`, and keep their titles out of the
   repository.
+- `POTLUCK_VOLUME=25` (100, 50, 25 or 10) and `POTLUCK_NIGHT=1` set the
+  player's own volume and night mode once playback starts;
+  `POTLUCK_VOLUME_MENU=1` shows the Volume choices for pictures, as
+  `POTLUCK_QUALITY_MENU` does. The setting goes in as launch arguments:
+  `-playerVolume 50 -nightMode 1`.
 - `POTLUCK_RATE=1.5`, `POTLUCK_SLEEP=<minutes>|end` and `POTLUCK_CHAPTER=3`
   set the speed, the sleep timer and a chapter once playback starts. The
   languages setting goes in as launch arguments: `-preferredLanguages es,en
@@ -935,9 +940,9 @@ that. The stories 11, 22, 23, 25 and 28 check them.
 
 The iPad app runs beside another app: there is no `UIRequiresFullScreen`,
 every orientation is supported and it has one scene. Narrow, the browsing
-screens use the tab bar (`.sidebarAdaptable`), and below 520 points the
+screens use the tab bar (`.sidebarAdaptable`), and below 640 points the
 player's top bar keeps Close, the title, Picture in Picture and AirPlay
-and puts chapters, tracks, quality, speed and the sleep timer in one More
+and puts chapters, tracks, quality, volume, speed and the sleep timer in one More
 menu. `POTLUCK_WINDOW` (above) shows it in a simulator.
 
 ## Next and Previous
@@ -967,8 +972,8 @@ with Next and Previous and with the countdown at the end of each entry.
   several has played, never an entry played as itself, so Next after
   Previous plays it again.
 - Leaving an entry saves its place as closing the player does
-  (`AppModel.playOn`); `Carryover` keeps the languages, speed and sleep
-  timer, and the quality lasts until the app quits (`sessionQuality`).
+  (`AppModel.playOn`); `Carryover` keeps the languages, speed, volume,
+  night mode and sleep timer, and the quality lasts until the app quits (`sessionQuality`).
 - **Where**: buttons either side of the skips on the Mac, iPad and iPhone
   (narrower in a narrow window, so five fit a third of an iPad), ⌘← and
   ⌘→ on a keyboard; next and previous track in Now Playing (AirPods, the Lock
@@ -1019,11 +1024,11 @@ with Next and Previous and with the countdown at the end of each entry.
 ## Chapters, speed, quality, sleep timer and languages
 
 The player has the stream's chapters, its sound and subtitle tracks, the
-quality, the speed and a sleep timer, on every platform: menus in the top bar on the
+quality, its own volume with night mode, the speed and a sleep timer, on every platform: menus in the top bar on the
 Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
 
 - **Through the `Player` protocol only**: `audioTracks`, `chapters`,
-  `rate`, the track's `language` and `isForced`, and the event
+  `rate`, `volume`, `nightMode`, the track's `language` and `isForced`, and the event
   `tracksLoaded`, sent once a stream has opened. Each has a default in
   `extension Player`, so an engine that cannot do it still conforms and
   the screens leave the choice out.
@@ -1059,8 +1064,8 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
   title that only repeats a flag is left out.
 - **What the person picks by hand while watching wins for the rest of the
   sitting**, by language: on another copy after a server stops and in the
-  next episode (`PlaybackModel.Carryover`). So do the speed and a sleep
-  timer on time. Nothing of it is remembered once the player closes.
+  next episode (`PlaybackModel.Carryover`). So do the speed, the volume,
+  night mode and a sleep timer on time. Nothing of it is remembered once the player closes.
 - **The sleep timer** offers 30 and 60 minutes, 2, 3, 4 and 5 hours
   (`PlaybackSettings.sleepMinutes`, labels from `sleepTitle`), the end of
   this film or episode, and off. It counts on the clock (a deadline on
@@ -1092,6 +1097,49 @@ Mac, iPad and iPhone; on the TV, down opens a panel of tabs and cards.
 - The dev film "Potluck Awkward - Languages and Chapters" (server a) has
   three sound tracks, full and forced subtitles and six chapters, each
   caption naming its track and its time.
+
+### Volume and night mode
+
+For watching at night, when the device's lowest step is still too loud:
+the Volume menu (the TV's Volume tab), and a default in the servers screen
+(`PlaybackSettings.volume`, `nightMode`, kept on the device).
+
+- **The volume stacks with the device's**: 100, 50, 25 and 10%, of how loud
+  the sound seems (`PlayerVolume`): 10 dB down is half as loud, so 0, -10,
+  -20 and -33 dB. Never pass a percentage to an engine's own scale: mpv's
+  and VLC's are cubic, where 10% is -60 dB, silence.
+- **Night mode is our own compressor** (`NightCompressor`, tested with
+  `swift test`): dialogue stays about where it is, quiet sound comes up by
+  6 dB, loud sound comes down to about -20 dB, all channels by the same
+  gain. On the dev films the loudness range goes from 20-24 LU to 8-12, and
+  each film to about -25 LUFS. MPVKit's FFmpeg is built with a short list
+  of filters and has no `dynaudnorm`, `loudnorm` or `acompressor` (1.1.0;
+  `nm` on its Libavfilter lists them); mpv has none of its own.
+- **Both work where mpv hands its sound to the system** (`MPVSound`):
+  `AVSampleBufferAudioRenderer`'s `enqueueSampleBuffer:` is wrapped for the
+  process (method swizzling of a public class only mpv uses here), night
+  mode changes the samples in the block and the volume is the renderer's
+  own, set before its first sound. mpv is up to two seconds ahead, so its
+  `volume` would be heard late; the renderer's acts at once, and changing
+  night mode seeks to the very place playback is at. **After an MPVKit
+  update, `SoundTests` must pass**: they measure what mpv hands over, and
+  fail if its AVFoundation output no longer goes that way. Nothing happens
+  to the sound on mpv's `audiounit` output, its fallback on iOS.
+- **The settings of `MPVSound` are the process's**, so `PlaybackModel`
+  gives every engine it takes both, also when they are the defaults
+  (`prepare`).
+- **VLC has the volume only.** Its compressor cannot be turned on through
+  VLCKit: the player's list of filters does not follow the options
+  (`--audio-filter`, on the instance or the media). `offersNightMode` is
+  false and the choice is left out. VLC is in debug builds only.
+- **AirPlay**: not offered while sending (`offersVolume`); the device has its
+  own volume. **Picture in Picture** keeps the volume (AVPlayer's own) but
+  has no night mode, since AVPlayer lets nobody at a stream's sound; it is
+  back with mpv. **Audio only** keeps both.
+- Story 40 checks the menu and that both stay for the next film, at another
+  quality and with audio only. **Untried on a device**: how it sounds
+  through the speaker and AirPods, and whether 10% can still be heard on
+  the lowest step.
 
 ### Subtitles
 

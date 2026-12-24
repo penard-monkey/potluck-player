@@ -85,6 +85,31 @@ enum PlaybackSettings {
         StreamLevel(name: stored) ?? level
     }
 
+    // MARK: Volume and night mode
+
+    /// What the player starts at: its own volume, below the device's, in
+    /// percent of how loud the sound seems, and whether night mode evens it
+    /// out. The person can change both while watching, for the rest of the
+    /// sitting.
+    static let volumeKey = "playerVolume"
+    static let nightModeKey = "nightMode"
+
+    /// The volumes offered. Each is about half as loud as the one before
+    /// it: 10, 20 and 33 dB down (`PlayerVolume`). On the lowest step of an
+    /// iPad's own volume, 10% is just there in a silent room.
+    static let volumes = [100, 50, 25, 10]
+
+    static var volume: Int {
+        let stored = UserDefaults.standard.integer(forKey: volumeKey)
+        return volumes.contains(stored) ? stored : 100
+    }
+
+    static var nightMode: Bool { UserDefaults.standard.bool(forKey: nightModeKey) }
+
+    static func volumeTitle(_ volume: Int) -> String { "\(volume)%" }
+
+    static let nightModeExplanation = "Loud scenes come down, voices stay clear"
+
     // MARK: In the player
 
     /// The speeds offered in the player.
