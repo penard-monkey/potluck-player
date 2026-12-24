@@ -196,8 +196,8 @@ final class AppModel {
     /// used behind it. Never on the Apple TV.
     private(set) var isPlayerMini = false
     /// The quality chosen from a Play button or the player's Quality menu,
-    /// for every playback until the app quits; in memory only
-    /// (`SessionQuality.swift`).
+    /// for every playback until the app quits; in memory only, except audio
+    /// only, which stays (`SessionQuality.swift`).
     private(set) var sessionQuality: QualityChoice = AppModel.sessionQualityAtLaunch
 
     /// Each server's settings for converting video, read once a launch
@@ -723,7 +723,12 @@ final class AppModel {
 
     /// Sets the quality for every playback until the app quits; automatic
     /// goes back to the setting for the network (`SessionQuality.swift`).
-    func chooseQuality(_ choice: QualityChoice) {
+    /// Audio only is remembered, on and off, after that too, unless a launch
+    /// request asks (`remembers`).
+    func chooseQuality(_ choice: QualityChoice, remembers: Bool = true) {
+        if remembers {
+            UserDefaults.standard.set(choice.level == .audioOnly, forKey: PlaybackSettings.audioOnlyKey)
+        }
         guard choice != sessionQuality else { return }
         sessionQuality = choice
         Log.playback("Quality chosen for the session: \(choice.level?.logName ?? "automatic")")

@@ -213,6 +213,22 @@ extension AppModel {
         return level
     }()
 
+    /// A new data folder starts from nothing, the sound settings the player
+    /// changes included: they are in the simulator's `UserDefaults`, where
+    /// the last run left them. Never on a Mac, whose settings are a person's.
+    static func forgetSoundOfEarlierRuns() {
+        #if targetEnvironment(simulator)
+        guard let path = ProcessInfo.processInfo.environment["POTLUCK_DATA_DIR"] else { return }
+        let mark = URL(fileURLWithPath: path, isDirectory: true).appending(path: "sound-settings-reset")
+        guard !FileManager.default.fileExists(atPath: mark.path) else { return }
+        for key in [PlaybackSettings.volumeKey, PlaybackSettings.nightModeKey, PlaybackSettings.audioOnlyKey] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        try? FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data().write(to: mark)
+        #endif
+    }
+
     /// `POTLUCK_SERVER_ENCODING`: the Transcoding settings to pretend every
     /// server has. Nil when not asked for.
     static let pretendedEncoding: ServerEncoding? = {
@@ -805,7 +821,7 @@ extension AppModel {
                 Task {
                     try? await Task.sleep(for: .seconds(seconds))
                     Log.playback("POTLUCK_QUALITY_AT: changing to \(choice.level?.logName ?? "automatic")")
-                    playback?.setQuality(choice)
+                    playback?.setQuality(choice, remembers: false)
                 }
             } else {
                 Log.playback("POTLUCK_QUALITY_AT: cannot read it (want seconds:level, as 15:original or 15:3mbps,30:audio)")
@@ -903,12 +919,12 @@ extension AppModel {
         if let rate = environment["POTLUCK_RATE"].flatMap(Double.init) { playback.setRate(rate) }
         if let volume = environment["POTLUCK_VOLUME"].flatMap(Int.init) {
             if PlaybackSettings.volumes.contains(volume) {
-                playback.setVolume(volume)
+                playback.setVolume(volume, remembers: false)
             } else {
                 Log.app("POTLUCK_VOLUME: want 100, 50, 25 or 10")
             }
         }
-        if let night = environment["POTLUCK_NIGHT"] { playback.setNightMode(night == "1") }
+        if let night = environment["POTLUCK_NIGHT"] { playback.setNightMode(night == "1", remembers: false) }
         if let sleep = environment["POTLUCK_SLEEP"] {
             if sleep == "end" {
                 playback.setSleepTimer(.endOfItem)

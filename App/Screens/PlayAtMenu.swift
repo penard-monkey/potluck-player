@@ -75,7 +75,7 @@ struct PlayAtItems: View {
             return "\(setting.label) on this network\(note)"
         }
         var parts: [String] = []
-        if isChosen { parts.append("Until you quit") }
+        if isChosen { parts.append(level.isAudioOnly ? "Until you choose another" : "Until you quit") }
         if let file, level.playsAsItIs(width: file.width, height: file.height, bitrate: file.bitrate) {
             parts.append("The file is lighter: plays as it is")
         } else if level.conversion != nil, !level.isAudioOnly, let note = picture?.shortNote {
@@ -112,7 +112,10 @@ struct SessionQualityNote: View {
 
     var body: some View {
         if let level = app.sessionQuality.level {
-            Label("\(level.label) until you quit", systemImage: "dial.medium")
+            Label(
+                level.isAudioOnly ? "Audio only until you choose another size" : "\(level.label) until you quit",
+                systemImage: level.isAudioOnly ? "waveform" : "dial.medium"
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .help("Hold Play for another size, or Automatic")

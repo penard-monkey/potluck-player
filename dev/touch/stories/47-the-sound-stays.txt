@@ -1,0 +1,71 @@
+# Volume, night mode and audio only chosen in the player are still so for
+# another film, after closing the player, and after quitting the app; audio
+# only until the picture is asked for again.
+rotate=landscape
+wait=9
+text=Films
+wait=2
+text=Tears of Steel
+wait=2
+maybe=Mark as Unwatched
+text=Play
+wait=6
+player=press
+button=Volume
+text=25%
+button=Volume
+text=Night Mode
+wait=1
+expect=25% Night
+button=Close
+wait=1
+button=Search
+wait=1
+field=Titles>big buck
+wait=2
+text=Big Buck Bunny
+wait=2
+text=Play
+wait=6
+player=press
+expect=25% Night
+button=Quality
+text=Audio
+wait=5
+expect=Audio Only: Show Picture
+expect=25% Night
+shot=audio-only
+button=Close
+wait=1
+relaunch
+wait=10
+mini=none
+text=Films
+wait=2
+text=Tears of Steel
+wait=2
+text=Resume from
+wait=6
+expect=Audio Only: Show Picture
+expect=25% Night
+moving
+shot=after-quitting
+button=Audio Only
+wait=6
+player=playing
+gone=Audio Only
+expect=25% Night
+player=press
+button=Close
+wait=1
+relaunch
+wait=10
+text=Films
+wait=2
+text=Tears of Steel
+wait=2
+text=Resume from
+wait=6
+player=playing
+gone=Audio Only
+expect=25% Night

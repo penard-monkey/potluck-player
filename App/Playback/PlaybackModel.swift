@@ -706,13 +706,19 @@ final class PlaybackModel: Identifiable {
         player.setNightMode(nightMode)
     }
 
-    func setVolume(_ volume: Int) {
+    /// The volume is the person's setting too, and so stays for every
+    /// title, unless a launch request asks (`remembers`).
+    func setVolume(_ volume: Int, remembers: Bool = true) {
+        if remembers { UserDefaults.standard.set(volume, forKey: PlaybackSettings.volumeKey) }
+        guard volume != self.volume else { return }
         self.volume = volume
         player.setVolume(Double(volume) / 100)
         Log.playback("Volume \(volume)%")
     }
 
-    func setNightMode(_ isOn: Bool) {
+    /// As `setVolume`.
+    func setNightMode(_ isOn: Bool, remembers: Bool = true) {
+        if remembers { UserDefaults.standard.set(isOn, forKey: PlaybackSettings.nightModeKey) }
         guard isOn != nightMode else { return }
         nightMode = isOn
         player.setNightMode(isOn)
@@ -729,9 +735,9 @@ final class PlaybackModel: Identifiable {
     /// the app quits: this sitting, and every playback after it
     /// (`AppModel.chooseQuality`). Automatic goes back to the setting for
     /// the network.
-    func setQuality(_ choice: QualityChoice) {
+    func setQuality(_ choice: QualityChoice, remembers: Bool = true) {
         guard quality != nil else { return }
-        app.chooseQuality(choice)
+        app.chooseQuality(choice, remembers: remembers)
         followQuality()
     }
 
@@ -1151,7 +1157,7 @@ final class PlaybackModel: Identifiable {
         }
         if level == .audioOnly {
             convertedPicture = nil
-            qualityNote = "The sound alone, with no picture and no subtitles."
+            qualityNote = "The sound alone, with no picture and no subtitles. It stays on for everything you play, also after you quit, until you choose another quality."
         } else {
             convertedPicture = await app.convertedPicture(of: copy.video, from: connection)
             qualityNote = convertedPicture?.note

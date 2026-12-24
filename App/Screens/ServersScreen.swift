@@ -117,7 +117,16 @@ struct ServersScreen: View {
                     Picker("Volume", selection: $playerVolume) {
                         ForEach(PlaybackSettings.volumes, id: \.self) { Text(PlaybackSettings.volumeTitle($0)).tag($0) }
                     }
+                    .onChange(of: playerVolume) { _, volume in app.playback?.setVolume(volume) }
                     Toggle("Night Mode", isOn: $nightMode)
+                        .onChange(of: nightMode) { _, isOn in app.playback?.setNightMode(isOn) }
+                    Toggle("Audio Only", isOn: Binding(
+                        get: { app.sessionQuality == .level(.audioOnly) },
+                        set: { isOn in
+                            app.chooseQuality(isOn ? .level(.audioOnly) : .automatic)
+                            app.playback?.followQuality()
+                        }
+                    ))
                     // A release has one engine, and nothing to choose.
                     if Engine.available.count > 1 {
                         Picker("Player", selection: $engineName) {
@@ -130,7 +139,8 @@ struct ServersScreen: View {
                     Text(PlaybackSettings.subtitles(stored: subtitleMode).explanation
                         + " Quality at home is for a server reached on your local network; away, over Tailscale or the internet."
                         + " Volume is the player's own, below this device's. Night mode evens out the sound: loud scenes come down, voices stay clear."
-                    + " You can still change the sound, subtitles, quality and volume while watching."
+                        + " Audio only plays the sound alone, whatever the quality above."
+                        + " You can change them while watching too: the volume, night mode and audio only then stay as you left them."
                         + (Engine.available.count > 1 ? " The player applies from the next film you start." : ""))
                 }
 

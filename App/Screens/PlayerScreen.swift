@@ -538,6 +538,22 @@ struct PlayerScreen: View {
 
             Spacer()
 
+            // The sound alone stays on from title to title: said here, with
+            // the way back.
+            if playback.isAudioOnly, playback.quality != nil {
+                Button {
+                    playback.setQuality(playback.automaticQuality == .audioOnly ? .level(.kbps720) : .automatic)
+                } label: {
+                    Label("Audio Only: Show Picture", systemImage: "waveform")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 16)
+                        .frame(height: 40)
+                        .background(.white.opacity(0.18), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .padding(.bottom, 8)
+            }
+
             timeline
                 .padding(.horizontal)
                 .padding(.bottom, 12)

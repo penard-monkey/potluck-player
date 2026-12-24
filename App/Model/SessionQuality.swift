@@ -19,10 +19,10 @@ import Remotes
 extension AppModel {
     static var sessionQualityAtLaunch: QualityChoice {
         #if DEBUG
-        QualityChoice(launchQuality)
-        #else
-        .automatic
+        forgetSoundOfEarlierRuns()
+        if let launchQuality { return .level(launchQuality) }
         #endif
+        return PlaybackSettings.audioOnly ? .level(.audioOnly) : .automatic
     }
 
     /// The setting a file on this server would play at, for the network

@@ -87,10 +87,10 @@ enum PlaybackSettings {
 
     // MARK: Volume and night mode
 
-    /// What the player starts at: its own volume, below the device's, in
-    /// percent of how loud the sound seems, and whether night mode evens it
-    /// out. The person can change both while watching, for the rest of the
-    /// sitting.
+    /// The player's own volume, below the device's, in percent of how loud
+    /// the sound seems, and whether night mode evens it out. Changed in the
+    /// player or in the servers screen, it is the same setting: it stays for
+    /// every title until it is changed again.
     static let volumeKey = "playerVolume"
     static let nightModeKey = "nightMode"
 
@@ -105,6 +105,13 @@ enum PlaybackSettings {
     }
 
     static var nightMode: Bool { UserDefaults.standard.bool(forKey: nightModeKey) }
+
+    /// Whether the sound alone plays, whatever the network: on once chosen
+    /// from a Play button or in the player, until another quality is. The
+    /// other levels last until the app quits (`AppModel.chooseQuality`).
+    static let audioOnlyKey = "playsAudioOnly"
+
+    static var audioOnly: Bool { UserDefaults.standard.bool(forKey: audioOnlyKey) }
 
     static func volumeTitle(_ volume: Int) -> String { "\(volume)%" }
 
