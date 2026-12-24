@@ -205,6 +205,9 @@ final class AppModel {
     var serverEncodings: [RemoteID: ServerEncoding] = [:]
     @ObservationIgnored var askingForEncoding: Set<RemoteID> = []
 
+    /// When what is open was last noted (`ComingBack.swift`).
+    @ObservationIgnored var openPlaybackSaved: ContinuousClock.Instant?
+
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
     init() {
@@ -354,6 +357,7 @@ final class AppModel {
         ]
         #if !os(tvOS)
         downloads.start()
+        tasks.append(Task { [self] in await bringBackOpenPlayback() })
         #endif
         #if DEBUG
         tasks.append(Task { [self] in await runLaunchRequests() })
@@ -577,8 +581,9 @@ final class AppModel {
 
     /// Shrinks the player into the corner; it plays on.
     func minimizePlayer() {
-        guard playback != nil, !isPlayerMini else { return }
+        guard let playback, !isPlayerMini else { return }
         isPlayerMini = true
+        keepOpenPlayback(playback)
         Log.playback("The player goes to the corner")
     }
 
@@ -586,6 +591,7 @@ final class AppModel {
     func showPlayer() {
         guard isPlayerMini else { return }
         isPlayerMini = false
+        if let playback { keepOpenPlayback(playback) }
         Log.playback("The full player again")
     }
 
@@ -710,6 +716,7 @@ final class AppModel {
         preparing(model)
         playback = model
         model.begin()
+        keepOpenPlayback(model)
         #if DEBUG
         if sitting?.isPlaylist == true, let seconds = Self.playlistSkip {
             Task { [weak model] in
@@ -720,6 +727,19 @@ final class AppModel {
         }
         #endif
     }
+
+    #if !os(tvOS)
+    /// Puts a title of the last launch back in the player, waiting for the
+    /// person to press Play (`ComingBack.swift`).
+    func bringBack(_ item: PlaybackModel.Item, at position: TimeInterval, sitting: PlaybackSitting?, mini: Bool) {
+        guard playback == nil, let player = Engine.makePlayer() else { return }
+        let model = PlaybackModel(item: item, startAt: .seconds(position), player: player, app: self, sitting: sitting)
+        isPlayerMini = mini
+        playback = model
+        model.waitForPlay()
+        keepOpenPlayback(model)
+    }
+    #endif
 
     /// Sets the quality for every playback until the app quits; automatic
     /// goes back to the setting for the network (`SessionQuality.swift`).
@@ -737,6 +757,7 @@ final class AppModel {
     func closePlayback() {
         guard let model = playback else { return }
         playback = nil
+        forgetOpenPlayback()
         Task {
             await model.finish()
             await syncHistory()
@@ -745,7 +766,7 @@ final class AppModel {
 
     // MARK: Setting up
 
-    private static func dataDirectory() -> URL {
+    static func dataDirectory() -> URL {
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["POTLUCK_DATA_DIR"] {
             return URL(fileURLWithPath: path, isDirectory: true)

@@ -71,7 +71,8 @@ final class Touch: XCTestCase {
                 }
                 if element.elementType == .button, ["Play", "Pause"].contains(element.label),
                    abs(element.frame.midY - middle.y) < 60, element.frame.height > 50 { return element }
-                return element.children.compactMap { find(in: $0, middle: middle) }.min { distance($0) < distance($1) }
+                // As near as each other: the player's comes after the page's.
+                return element.children.reversed().compactMap { find(in: $0, middle: middle) }.min { distance($0) < distance($1) }
             }
             for _ in 0 ..< 4 {
                 // A tap that comes just as they hide hides them again.

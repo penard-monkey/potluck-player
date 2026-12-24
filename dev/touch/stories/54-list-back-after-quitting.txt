@@ -1,0 +1,26 @@
+# The app is ended while a collection plays: started again, the film is back
+# with its collection, whose next film Next goes on to.
+wait=9
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+swipe=up
+wait=1
+text=Part of Blender
+wait=2
+text=Big Buck Bunny
+wait=7
+player=playing
+relaunch
+wait=7
+player=paused
+expect=Next
+shot=back
+button=Next
+wait=8
+player=playing
+moving
+shot=next-film

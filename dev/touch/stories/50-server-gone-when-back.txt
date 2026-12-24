@@ -1,0 +1,21 @@
+# The app is ended while a film plays, and the only server with the film is
+# gone when it starts again: the app opens as usual, with no message.
+offline=a@45
+wait=9
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+maybe=Mark as Unwatched
+button=Play
+wait=6
+player=playing
+wait=20
+relaunch
+wait=14
+mini=none
+front=Films
+gone=Waiting
+shot=as-usual

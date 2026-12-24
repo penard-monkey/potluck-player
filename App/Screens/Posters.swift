@@ -126,7 +126,8 @@ struct PersonPicture: View {
     }
 }
 
-/// In place of the picture while the sound alone plays: the title's
+/// In place of the picture while the sound alone plays, or before a title
+/// brought back at launch is played: the title's
 /// poster over a blurred copy of it, with its name. The player's own
 /// controls go over it as over the picture.
 struct AudioOnlyBackdrop: View {
@@ -182,10 +183,12 @@ struct AudioOnlyBackdrop: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                Label("Audio Only", systemImage: "waveform")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
+                if playback.isAudioOnly {
+                    Label("Audio Only", systemImage: "waveform")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                }
                 Spacer(minLength: 0)
             }
             .multilineTextAlignment(.center)

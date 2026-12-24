@@ -157,7 +157,7 @@ struct PlayerScreen: View {
                 } else {
                     Engine.view(for: playback.player)
                     // The stream's tiny picture stays under it, unseen.
-                    if playback.isAudioOnly {
+                    if playback.isAudioOnly || playback.waitsForPlay {
                         AudioOnlyBackdrop(playback: playback)
                     }
                 }
@@ -538,24 +538,10 @@ struct PlayerScreen: View {
 
             Spacer()
 
-            // The sound alone stays on from title to title: said here, with
-            // the way back.
-            if playback.isAudioOnly, playback.quality != nil {
-                Button {
-                    playback.setQuality(playback.automaticQuality == .audioOnly ? .level(.kbps720) : .automatic)
-                } label: {
-                    Label("Audio Only: Show Picture", systemImage: "waveform")
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 16)
-                        .frame(height: 40)
-                        .background(.white.opacity(0.18), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .padding(.bottom, 8)
-            }
-
             timeline
                 .padding(.horizontal)
+                // Over the space above it, moving nothing.
+                .overlay(alignment: .top) { showPictureButton.offset(y: -48) }
                 .padding(.bottom, 12)
                 .background(alignment: .bottom) { shade(from: .bottom) }
         }
@@ -822,6 +808,24 @@ struct PlayerScreen: View {
         playback.phase == .playing || playback.phase == .paused
     }
 
+    /// The sound alone stays on from title to title: said here, with the way
+    /// back.
+    @ViewBuilder
+    private var showPictureButton: some View {
+        if playback.isAudioOnly, playback.quality != nil {
+            Button {
+                playback.setQuality(playback.automaticQuality == .audioOnly ? .level(.kbps720) : .automatic)
+            } label: {
+                Label("Audio Only: Show Picture", systemImage: "waveform")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    .background(.white.opacity(0.18), in: Capsule())
+                    .contentShape(Capsule())
+            }
+        }
+    }
+
     private var timeline: some View {
         HStack(spacing: 12) {
             if let length = playback.duration, length > .zero {
@@ -858,9 +862,12 @@ struct PlayerScreen: View {
     }
 
     private func shade(from edge: UnitPoint) -> some View {
-        LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: edge, endPoint: edge == .top ? .bottom : .top)
+        Color.clear
             .frame(height: 140)
-            .ignoresSafeArea()
+            .background {
+                LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: edge, endPoint: edge == .top ? .bottom : .top)
+                    .ignoresSafeArea()
+            }
             .allowsHitTesting(false)
     }
 

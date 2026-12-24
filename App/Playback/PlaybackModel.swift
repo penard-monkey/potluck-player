@@ -282,6 +282,11 @@ final class PlaybackModel: Identifiable {
         .appending(path: "Subtitles-\(UUID().uuidString)", directoryHint: .isDirectory)
     private var isPlayingLocal = false
     @ObservationIgnored private let screen = ScreenAwake()
+    /// Brought back from the last launch and not played yet: nothing is
+    /// asked of a server and no engine opens anything, since that would
+    /// take the sound from what another app plays. The poster stands in for
+    /// the picture. Playing begins it as any other.
+    private(set) var waitsForPlay = false
     /// Between `begin()` and `finish()`.
     @ObservationIgnored private var isRunning = false
     /// The entry before this one played the sound alone (`Carryover`).
@@ -364,6 +369,13 @@ final class PlaybackModel: Identifiable {
     var isConverted: Bool { conversion != nil }
 
     // MARK: Starting and stopping
+
+    /// In place of `begin()`: paused at its place until the person plays it.
+    func waitForPlay() {
+        waitsForPlay = true
+        isAudioOnly = app.sessionQuality.level == .audioOnly
+        phase = .paused
+    }
 
     func begin() {
         guard tasks.isEmpty else { return }
@@ -573,10 +585,17 @@ final class PlaybackModel: Identifiable {
     private func pauseNow() {
         player.pause()
         phase = .paused
+        app.keepOpenPlayback(self)
         report(isPaused: true)
     }
 
     private func resumeNow() {
+        if waitsForPlay {
+            waitsForPlay = false
+            phase = .loading
+            begin()
+            return
+        }
         #if os(iOS)
         // A call or another app made it inactive when it took the sound.
         if let problem = AirPlay.shared.keepSoundActive() { Log.playback("The audio session is not active (\(problem))") }
@@ -652,7 +671,8 @@ final class PlaybackModel: Identifiable {
         seekedByHand = true
         Log.playback("Seek to \(target.formattedAsTime)")
         nowPlayingChanged()
-        Task { await player.seek(to: target) }
+        app.keepOpenPlayback(self)
+        if !waitsForPlay { Task { await player.seek(to: target) } }
     }
 
     func skip(by amount: Duration) {
@@ -872,6 +892,7 @@ final class PlaybackModel: Identifiable {
             if newPosition != position { lastMovement = .now }
             position = newPosition
             nowPlayingChanged()
+            app.keepOpenPlayback(self, now: false)
             if !isConverted {
                 if player.subtitleTracks != subtitleTracks { subtitleTracks = player.subtitleTracks }
                 if player.audioTracks != audioTracks { audioTracks = player.audioTracks }
@@ -907,6 +928,7 @@ final class PlaybackModel: Identifiable {
             guard phase != .ended else { return }
             Log.playback("\(logItem) played to the end")
             phase = .ended
+            app.forgetOpenPlayback()
             #if os(iOS)
             if sitting != nil, isAudioOnly || isInPictureInPicture || isOnDevice { BackgroundTime.shared.begin() }
             #endif
@@ -2241,6 +2263,7 @@ extension PlaybackModel {
     /// lock screen's and the headphones' controls, and so does a film on
     /// an AirPlay device, which fetches its own stream.
     func enteredBackground() {
+        app.keepOpenPlayback(self)
         if isAudioOnly, output == .here {
             Log.playback("In the background with audio only: playing on")
             return

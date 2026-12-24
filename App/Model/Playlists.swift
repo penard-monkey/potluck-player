@@ -159,16 +159,15 @@ extension AppModel {
         // Playing in the corner already: Play brings it back.
         if !shuffled, let model = playback, model.sitting?.source == .playlist(id, shuffled: false), !makeWay(for: model.item) { return }
         let rows = rows(in: id)
-        let queue = shuffled
-            ? PlaybackQueue(rows: rows, shuffledWith: seed ?? UInt64.random(in: 0 ... .max))
-            : PlaybackQueue(rows: rows)
+        let seed = shuffled ? seed ?? UInt64.random(in: 0 ... .max) : nil
+        let queue = seed.map { PlaybackQueue(rows: rows, shuffledWith: $0) } ?? PlaybackQueue(rows: rows)
         let step = queue.step(after: nil, current: playlistCatalog.current)
         guard let index = step.next, let entry = step.entry else {
             Log.playback("Nothing in the playlist can be played now")
             return
         }
         Log.playback("Playing a playlist of \(queue.entries.count)\(shuffled ? ", shuffled" : ""), from entry \(index + 1)")
-        let sitting = PlaybackSitting(source: .playlist(id, shuffled: shuffled), queue: queue, index: index)
+        let sitting = PlaybackSitting(source: .playlist(id, shuffled: shuffled), queue: queue, index: index, seed: seed)
         let position = startPosition(for: entry)
         guard makeWay() else { return }
         begin(entry, at: position, sitting: sitting)

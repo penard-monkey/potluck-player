@@ -213,6 +213,16 @@ extension AppModel {
         return level
     }()
 
+    /// What was open at the last quit comes back only when nothing is asked
+    /// of this launch but where its data and servers are.
+    static let mayBringBack: Bool = {
+        let harmless: Set = [
+            "POTLUCK_DATA_DIR", "POTLUCK_REMOTES", "POTLUCK_DEBUG_BUTTON", "POTLUCK_SCREEN_STATE", "POTLUCK_WINDOW",
+            "POTLUCK_SNAPSHOT", "POTLUCK_SNAPSHOT_DELAY", "POTLUCK_ORFIS_URL", "POTLUCK_ORFIS_KEY",
+        ]
+        return ProcessInfo.processInfo.environment.keys.allSatisfy { !$0.hasPrefix("POTLUCK_") || harmless.contains($0) }
+    }()
+
     /// A new data folder starts from nothing, the sound settings the player
     /// changes included: they are in the simulator's `UserDefaults`, where
     /// the last run left them. Never on a Mac, whose settings are a person's.

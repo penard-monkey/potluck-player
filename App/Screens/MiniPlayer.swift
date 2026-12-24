@@ -20,7 +20,7 @@ struct MiniPlayer: View {
 
     var body: some View {
         ZStack {
-            if playback.isAudioOnly, playback.output == .here {
+            if playback.isAudioOnly || playback.waitsForPlay, playback.output == .here {
                 AudioOnlyBackdrop(playback: playback, isCompact: true)
             }
             if let note {

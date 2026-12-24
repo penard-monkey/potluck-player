@@ -36,7 +36,8 @@ extension AppModel {
     /// played.
     func shuffle(_ collection: LibraryIndex.Collection) {
         guard playback == nil || isPlayerMini else { return }
-        let queue = PlaybackQueue(collection: collection, shuffledWith: UInt64.random(in: 0 ... .max))
+        let seed = UInt64.random(in: 0 ... .max)
+        let queue = PlaybackQueue(collection: collection, shuffledWith: seed)
         let step = queue.step(after: nil, current: playlistCatalog.current)
         guard let index = step.next, let entry = step.entry else {
             Log.playback("Nothing in the collection can be played now")
@@ -47,7 +48,7 @@ extension AppModel {
         guard makeWay() else { return }
         begin(
             entry, at: position,
-            sitting: PlaybackSitting(source: .collection(collection.id), queue: queue, index: index)
+            sitting: PlaybackSitting(source: .collection(collection.id), queue: queue, index: index, seed: seed)
         )
     }
 
