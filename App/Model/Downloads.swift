@@ -31,6 +31,10 @@ final class DownloadsModel {
     nonisolated static let sessionIdentifier = "com.penard.potluckplayer.downloads"
 
     @ObservationIgnored let manager: DownloadManager
+    @ObservationIgnored private let kept: KeptPlaylists
+    /// The manager taking up what was under way before the launch: nothing
+    /// is queued by itself until it has.
+    @ObservationIgnored private var starting: Task<Void, Never>?
     @ObservationIgnored private let library: MergedLibrary
     @ObservationIgnored private let remotes: RemoteStore
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
@@ -52,6 +56,9 @@ final class DownloadsModel {
 
     /// Every download, oldest first.
     private(set) var all: [Download] = []
+    /// The playlists this device keeps downloaded, and at what size. Never
+    /// synced: downloads are each device's own.
+    private(set) var keptPlaylists: [PlaylistID: KeptPlaylist] = [:]
     /// The bytes downloads take on the device.
     private(set) var bytesUsed: Int64 = 0
     /// How fast each download under way comes in, by its ID: asked of the
@@ -94,6 +101,7 @@ final class DownloadsModel {
         #endif
         // Nothing of a download is kept in a shared cache.
         configuration.urlCache = nil
+        kept = KeptPlaylists(dataDirectory: dataDirectory)
         manager = DownloadManager(
             store: DownloadStore(dataDirectory: dataDirectory),
             sources: LibrarySources(library: library, store: store, health: health),
@@ -157,7 +165,12 @@ final class DownloadsModel {
 
     func start() {
         guard tasks.isEmpty else { return }
+        let starting = Task { [manager] in await manager.start() }
+        self.starting = starting
         tasks = [
+            Task { [self] in
+                for await playlists in await kept.updates() { keptPlaylists = playlists }
+            },
             Task { [self] in
                 for await downloads in await manager.store.updates() {
                     let finishedChanged = Set(downloads.filter(\.isDone).map(\.id)) != Set(all.filter(\.isDone).map(\.id))
@@ -179,7 +192,7 @@ final class DownloadsModel {
                 }
             },
             Task { [self] in
-                await manager.start()
+                await starting.value
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(5))
                     if all.contains(where: { $0.state == .downloading }) { await refreshSpace() }
@@ -410,12 +423,67 @@ final class DownloadsModel {
         }
     }
 
+    /// Removes every download, and stops keeping playlists downloaded.
     func removeAll() {
         Task {
+            await kept.stopAll()
             await manager.removeAll()
             await refreshSpace()
         }
     }
+}
+
+// MARK: Playlists
+
+extension DownloadsModel {
+    /// Keeps a playlist downloaded at this size, on this device: what it
+    /// holds is queued now, and what is added to it later when it comes.
+    func keep(
+        _ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound, from playlists: PlaylistsSnapshot,
+        in catalog: PlaylistCatalog
+    ) async {
+        Log.app("A playlist is kept downloaded at \(quality.rawValue)")
+        await kept.keep(playlist, at: quality, sound: sound)
+        await pickUp(from: playlists, in: catalog)
+        continueInBackground()
+    }
+
+    /// Stops keeping a playlist downloaded; its downloads stay.
+    func stopKeeping(_ playlist: PlaylistID) {
+        Log.app("A playlist is no longer kept downloaded")
+        Task { await kept.stop(playlist) }
+    }
+
+    /// Removes a playlist's downloads, and stops keeping it downloaded.
+    func remove(_ ids: Set<UUID>, of playlist: PlaylistID) {
+        Task {
+            await kept.stop(playlist)
+            remove(ids)
+        }
+    }
+
+    /// Queues what was added to the playlists kept downloaded, here or on
+    /// another device.
+    func pickUp(from playlists: PlaylistsSnapshot, in catalog: PlaylistCatalog) async {
+        await starting?.value
+        let manager = manager
+        await kept.pickUp(
+            from: playlists, in: catalog,
+            existing: { await manager.store.all },
+            detail: { $0.episode.label },
+            queue: { batch in
+                Log.app("Downloads queued for a kept playlist: \(batch.count) at \(batch.quality.rawValue)")
+                await manager.download(batch.downloads)
+            }
+        )
+    }
+}
+
+/// `POTLUCK_DOWNLOAD_PLAYLIST`: what to ask about downloading, once the
+/// playlist's page is open.
+struct LaunchPlaylistDownload: Equatable {
+    let playlist: PlaylistID
+    let quality: DownloadQuality
 }
 
 /// `POTLUCK_DOWNLOAD_SEASON`: what to ask about downloading, once the
@@ -470,6 +538,32 @@ extension AppModel {
     /// Marks what these downloads hold watched or not, in the app's history.
     func setPlayed(_ isPlayed: Bool, for downloads: [Download]) {
         setPlayed(isPlayed, for: downloads.flatMap(watchIDs).compactMap(\.first))
+    }
+
+    /// Everything a playlist plays, each film and episode once.
+    func playlistEntries(_ id: PlaylistID) -> [PlaylistEntry] {
+        PlaybackQueue(rows: rows(in: id)).entries
+    }
+
+    /// The downloads a playlist would add at `quality`, before anything is
+    /// queued.
+    func downloadPlan(_ playlist: PlaylistID, at quality: DownloadQuality) -> PlaylistBatch {
+        PlaylistBatch(playlistEntries(playlist), at: quality, existing: downloads.all, detail: { $0.episode.label })
+    }
+
+    /// Downloads a playlist at this size, and what is added to it later.
+    func keepDownloaded(_ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound = .myLanguages) {
+        Task {
+            await downloads.keep(
+                playlist, at: quality, sound: sound, from: await playlistsStore.snapshot, in: playlistCatalog
+            )
+        }
+    }
+
+    /// Queues what was added to the playlists kept downloaded: called when
+    /// a playlist or the library changes.
+    func pickUpKeptPlaylists() {
+        Task { await downloads.pickUp(from: await playlistsStore.snapshot, in: playlistCatalog) }
     }
 
     /// The downloads `selection` of `show` would add at `quality`, from

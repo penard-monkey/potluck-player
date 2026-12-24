@@ -9,7 +9,8 @@ import Merging
 
 /// Several downloads asked for in one go, worked out before anything is
 /// queued, so the person can be told how many and how much: a season's or a
-/// show's episodes (`EpisodeBatch`), or a collection's films (`FilmBatch`).
+/// show's episodes (`EpisodeBatch`), a collection's films (`FilmBatch`), or what
+/// a playlist plays (`PlaylistBatch`).
 public protocol DownloadBatch: Sendable {
     var quality: DownloadQuality { get }
     /// What it adds, in the order to queue it.

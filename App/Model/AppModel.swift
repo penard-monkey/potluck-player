@@ -94,6 +94,8 @@ final class AppModel {
     /// `POTLUCK_DOWNLOAD_SEASON`: a season or a show to ask about
     /// downloading, which its page takes once open.
     var launchEpisodeDownload: LaunchEpisodeDownload?
+    /// `POTLUCK_DOWNLOAD_PLAYLIST`, for the playlist's page to ask.
+    var launchPlaylistDownload: LaunchPlaylistDownload?
     #endif
     let loginStorage: LoginStorage
     let usesCloudKit: Bool
@@ -256,6 +258,9 @@ final class AppModel {
                     self.browse = browse
                     hasLoadedLibrary = true
                     refreshContinueWatching()
+                    #if !os(tvOS)
+                    pickUpKeptPlaylists()
+                    #endif
                 }
             },
             Task { [self] in
@@ -312,6 +317,9 @@ final class AppModel {
             Task { [self] in
                 for await snapshot in await playlistsStore.updates() where snapshot != playlists {
                     playlists = snapshot
+                    #if !os(tvOS)
+                    pickUpKeptPlaylists()
+                    #endif
                 }
             },
             Task { [self] in
