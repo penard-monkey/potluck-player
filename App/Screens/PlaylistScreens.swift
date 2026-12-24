@@ -229,10 +229,9 @@ extension EpisodeDownloadRequest {
     /// What a playlist plays, at this size.
     @MainActor
     init(_ playlist: Playlist, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, in app: AppModel) {
-        self.init(
-            batch: app.downloadPlan(playlist.id, at: quality), sound: sound, name: playlist.name, noun: .title,
-            playlist: playlist.id
-        )
+        self.init(name: playlist.name, noun: .title, sound: sound, playlist: playlist.id) {
+            app.downloadPlan(playlist.id, at: quality, sound: sound, scope: $0)
+        }
     }
 }
 
@@ -298,8 +297,8 @@ private struct PlaylistDownloads: View {
 
     @ViewBuilder
     private func items(_ state: EpisodeDownloadState, kept: KeptPlaylist?, sample: DownloadCopy?) -> some View {
-        if state.episodes > 0, !state.isComplete || kept == nil {
-            Section(state.isComplete ? "Keep Downloaded At" : "Download Playlist") {
+        if state.episodes > 0 {
+            Section(DownloadState.heading(state.isComplete ? "Keep Downloaded At" : "Download Playlist", state)) {
                 DownloadBatchSizes(languages: sample.flatMap { app.downloads.soundLanguages[$0.id] } ?? []) { ask(at: $0, sound: $1) }
             }
         }

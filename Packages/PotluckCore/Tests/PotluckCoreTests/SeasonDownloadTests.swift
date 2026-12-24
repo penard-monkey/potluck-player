@@ -280,7 +280,7 @@ import Testing
         // Asking for the second episode gives the file that holds it.
         let second = await store.add(Download(item: .episode(two, show: show), title: "Show", quality: .original))
         #expect(second.id == added.id)
-        #expect(await store.download(for: [two])?.id == added.id)
+        #expect(await store.versions(for: [two]).map(\.id) == [added.id])
         await store.update(added.id) { $0.state = .done }
         #expect(await store.downloadedIDs == [one, two])
 

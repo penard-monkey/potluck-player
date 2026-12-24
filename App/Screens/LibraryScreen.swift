@@ -308,11 +308,22 @@ struct ItemGrid: View {
     let items: [CatalogItem]
 
     var body: some View {
+        PosterGrid {
+            ForEach(items) { ItemLink(item: $0) }
+        }
+    }
+}
+
+/// Posters in as many columns as fit.
+struct PosterGrid<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 128, maximum: 190), spacing: 16, alignment: .top)],
             spacing: 22
         ) {
-            ForEach(items) { ItemLink(item: $0) }
+            content
         }
     }
 }

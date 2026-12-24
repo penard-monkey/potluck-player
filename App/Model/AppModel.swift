@@ -42,6 +42,10 @@ enum Route: Hashable {
     case newEpisodes
     /// Everything downloaded to this device. Not on the Apple TV.
     case downloads
+    /// What is downloaded of a film: its versions. Not on the Apple TV.
+    case downloadedFilm(MovieID)
+    /// What is downloaded of a show: its episodes. Not on the Apple TV.
+    case downloadedShow(ShowID)
     /// Every playlist.
     case playlists
     case playlist(PlaylistID)

@@ -103,26 +103,28 @@ extension DownloadManager.Runner {
 
     /// The sound stream of `copy` to keep, from the app's chooser, and the
     /// language noted on the download when the file has more than one.
-    /// Nil leaves it to the server: no chooser, one sound track or none,
-    /// or the copy's streams could not be listed.
-    func chooseSound(for download: Download, copy: DownloadCopy, connection: RemoteConnection) async -> SoundChoice? {
-        guard let chooseSound else { return nil }
+    /// No choice leaves it to the server: no chooser, one sound track or
+    /// none, or the copy's streams could not be listed (`isKnown` false).
+    func chooseSound(
+        for download: Download, copy: DownloadCopy, connection: RemoteConnection
+    ) async -> (choice: SoundChoice?, isKnown: Bool) {
+        guard let chooseSound else { return (nil, true) }
         let streams: [SourceStream]
         do {
             streams = try await connection.sourceStreams(itemID: copy.id.itemID, mediaSourceID: copy.mediaSourceID, timeout: .seconds(20))
         } catch {
             log("Download \(Self.label(download.id)): sound tracks could not be listed; the server chooses")
-            return nil
+            return (nil, false)
         }
         let audio = streams.filter { $0.kind == .audio }
         guard audio.count > 1, let index = chooseSound(streams, download.sound ?? .myLanguages),
               let stream = audio.first(where: { $0.index == index })
         else {
             await store.update(download.id) { $0.soundLanguage = nil }
-            return nil
+            return (nil, true)
         }
         await store.update(download.id) { $0.soundLanguage = stream.language }
-        return SoundChoice(index: index, language: stream.language, isDefault: stream.isDefault)
+        return (SoundChoice(index: index, language: stream.language, isDefault: stream.isDefault), true)
     }
 
     /// Starts, or carries on, a converted download: reads the conversion's
@@ -132,7 +134,8 @@ extension DownloadManager.Runner {
     func beginSegments(_ download: Download, copy: DownloadCopy, connection: RemoteConnection, quality: DownloadQuality) async {
         let id = download.id
         let playSessionID = UUID().uuidString
-        let sound = await chooseSound(for: download, copy: copy, connection: connection)
+        let (sound, isSoundKnown) = await chooseSound(for: download, copy: copy, connection: connection)
+        if isSoundKnown, await dropIfThere(id, copy: copy, quality: quality, soundLanguage: sound?.language) { return }
         guard let url = copy.convertedRequest(
             at: quality, from: connection, playSessionID: playSessionID, audioStreamIndex: sound?.index
         ) else {

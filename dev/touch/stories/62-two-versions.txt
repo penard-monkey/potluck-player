@@ -1,0 +1,36 @@
+# A film kept at two sizes and as sound alone: one poster, each version on
+# its page, each played, and one removed with the others left alone.
+POTLUCK_DOWNLOAD=Shape - Wide@original;Shape - Wide@480p;Shape - Wide@audio;Shape - Wide@480p
+POTLUCK_TAB=downloads
+wait=45
+# On an iPhone, Downloads is a page of its own behind the home row.
+maybe=See All
+gone=On Their Way
+expect=3 versions
+shot=poster
+text=Potluck Shape - Wide
+expect=Versions
+expect=Play Original
+expect=Play 480p
+expect=Play Audio Only
+expect=Plays First
+shot=versions
+button=Play 480p
+wait=4
+player=playing
+expect=From your downloads
+shot=playing-480p
+button=Close
+wait=2
+button=Play Audio Only
+wait=4
+expect=From your downloads
+shot=playing-audio-only
+button=Close
+wait=2
+button=Delete Original
+wait=1
+gone=Play Original
+expect=Play 480p
+expect=Play Audio Only
+shot=one-removed

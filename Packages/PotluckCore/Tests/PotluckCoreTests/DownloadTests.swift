@@ -230,9 +230,14 @@ final class StandInSources: DownloadSources, @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = DownloadStore(dataDirectory: folder)
         let first = await store.add(Download(item: Self.film, title: "Film", quality: .p1080))
-        let second = await store.add(Download(item: Self.film, title: "Film", quality: .p480))
-        #expect(first.id == second.id)
+        let again = await store.add(Download(item: Self.film, title: "Film", quality: .p1080))
+        #expect(first.id == again.id)
         #expect(await store.all.count == 1)
+        // Another size is another version, kept beside it
+        // (`DownloadVersionTests` has the rest).
+        let second = await store.add(Download(item: Self.film, title: "Film", quality: .p480))
+        #expect(first.id != second.id)
+        #expect(await store.all.map(\.id) == [first.id, second.id])
     }
 
     @Test func aServerThatRefusesIsLeftForAnotherCopy() async throws {

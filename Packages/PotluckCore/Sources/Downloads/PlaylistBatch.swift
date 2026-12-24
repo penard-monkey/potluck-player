@@ -14,56 +14,63 @@ import WatchHistory
 /// and one with no copy online is planned all the same and waits.
 public struct PlaylistBatch: DownloadBatch {
     public let quality: DownloadQuality
+    public let scope: DownloadScope
     public let downloads: [Download]
     public let alreadyThere: Int
     public let estimatedBytes: Int64
     public let unknownSizes: Int
     public let waitingCount: Int
 
-    /// `existing` is every download on the device. `detail` names an
-    /// episode for the list ("S1 E3 · Name").
+    /// `existing` is every download on the device; `scope` says whether a
+    /// title there at another size or with other sound is asked for too.
+    /// `detail` names an episode for the list ("S1 E3 · Name").
     public init(
         _ entries: [PlaylistEntry], at quality: DownloadQuality, sound: DownloadSound = .myLanguages, existing: [Download],
-        detail: (EpisodeEntry) -> String? = { _ in nil }, now: Date = .now
+        scope: DownloadScope = .missing, detail: (EpisodeEntry) -> String? = { _ in nil }, now: Date = .now
     ) {
         self.quality = quality
-        var covered = Set(existing.flatMap(\.historyIDs))
+        self.scope = scope
+        var there = DownloadsThere(existing, scope: scope, sound: sound)
         var downloads: [Download] = []
         var alreadyThere = 0, unknown = 0, waiting = 0
         var bytes: Int64 = 0
         for (index, entry) in entries.enumerated() {
             let ids = entry.allIDs
-            if ids.contains(where: covered.contains) {
-                alreadyThere += 1
-                continue
-            }
             // A moment apart, so the list keeps their order.
             let addedAt = now.addingTimeInterval(Double(index) / 1000)
+            let source: DownloadCopy?
+            var download: Download
+            let isWaiting: Bool
             let estimate: Int64?
             switch entry {
             case let .film(film):
                 let copy = film.nearestCopy ?? film.movie.copies.first
-                downloads.append(Download(
-                    item: .film(film.id), title: film.movie.title, quality: quality, sound: sound,
+                source = copy.map(DownloadCopy.init)
+                download = Download(
+                    item: .film(film.id).joining(existing, ids: ids), title: film.movie.title, quality: quality, sound: sound,
                     runtime: copy?.runtime ?? film.movie.runtime, addedAt: addedAt
-                ))
-                estimate = copy.map(DownloadCopy.init).flatMap { $0.estimate(at: $0.resolved(quality)) }
-                if film.nearestCopy == nil { waiting += 1 }
+                )
+                estimate = source.flatMap { $0.estimate(at: $0.resolved(quality)) }
+                isWaiting = film.nearestCopy == nil
             case let .episode(episode, show):
                 let copy = episode.nearestCopy ?? episode.episode.copies.first
-                let source = copy.map(DownloadCopy.init)
-                var download = Download(
-                    item: .episode(episode.id, show: show.id), title: show.show.title, detail: detail(episode),
+                source = copy.map(DownloadCopy.init)
+                download = Download(
+                    item: .episode(episode.id, show: show.id).joining(existing, ids: ids), title: show.show.title, detail: detail(episode),
                     quality: quality, sound: sound, runtime: copy?.runtime ?? episode.episode.runtime, addedAt: addedAt
                 )
-                // A file's other episodes come with it.
-                if let source { download.cover(source) }
-                covered.formUnion(download.historyIDs)
-                downloads.append(download)
                 estimate = EpisodeBatch.estimate(source, episode: episode, at: quality)
-                if episode.nearestCopy == nil { waiting += 1 }
+                isWaiting = episode.nearestCopy == nil
             }
-            covered.formUnion(ids)
+            if there.has(ids, at: source?.resolved(quality) ?? quality) {
+                alreadyThere += 1
+                continue
+            }
+            // A file's other episodes come with it.
+            if let source { download.expect(source) }
+            there.plan(download, ids)
+            downloads.append(download)
+            if isWaiting { waiting += 1 }
             if let estimate { bytes += estimate } else { unknown += 1 }
         }
         self.downloads = downloads

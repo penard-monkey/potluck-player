@@ -55,10 +55,16 @@ public actor DownloadStore {
         downloads.first { $0.id == id }
     }
 
-    /// The download of an item, under any of its IDs: its own, or a file
-    /// of several episodes that holds it.
-    public func download(for ids: [MovieID]) -> Download? {
-        downloads.first { ids.contains($0.item.historyID) } ?? downloads.first { $0.covers(ids) }
+    /// Every version of an item, under any of its IDs, a file of several
+    /// episodes that holds it included.
+    public func versions(for ids: [MovieID]) -> [Download] {
+        downloads.filter { $0.covers(ids) }
+    }
+
+    /// The finished version of an item that plays unless the person picks
+    /// another (`versionToPlay`), of those whose file is there.
+    public func versionToPlay(for ids: [MovieID], languages: [String] = []) -> Download? {
+        versions(for: ids).filter { FileManager.default.fileExists(atPath: fileURL(of: $0).path) }.versionToPlay(languages: languages)
     }
 
     /// The list now, then again each time it changes.
@@ -66,18 +72,16 @@ public actor DownloadStore {
         broadcast.stream(startingWith: downloads)
     }
 
-    /// The finished file of an item, when it is on the device.
+    /// The file of the version of an item that plays, when one is on the
+    /// device.
     public func file(for ids: [MovieID]) -> URL? {
-        guard let download = downloads.first(where: { $0.isDone && $0.covers(ids) }) else { return nil }
-        let url = fileURL(of: download)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        versionToPlay(for: ids).map(fileURL)
     }
 
-    /// The subtitles kept beside the finished file of an item, with where
-    /// each one is. Only those whose file is there.
+    /// The subtitles kept beside that same file, with where each one is.
+    /// Only those whose file is there.
     public func subtitles(for ids: [MovieID]) -> [(url: URL, file: SubtitleFile)] {
-        guard let download = downloads.first(where: { $0.isDone && $0.covers(ids) }) else { return [] }
-        return subtitleFiles(of: download)
+        versionToPlay(for: ids).map(subtitleFiles) ?? []
     }
 
     /// The subtitles of a download that are on the device, with where each
@@ -139,20 +143,23 @@ public actor DownloadStore {
 
     // MARK: Changing
 
-    /// Adds a download, unless the item already has one (or is in a file
-    /// of several episodes that has one), which is returned instead.
+    /// Adds a download, unless the item already has that version (or is in
+    /// a file of several episodes that does), which is returned instead.
     @discardableResult
     public func add(_ download: Download) -> Download {
         add([download])[0]
     }
 
     /// Adds several downloads in order, saving once. Each one whose item
-    /// already has a download gives that one instead.
+    /// already has that version gives the one there instead; with the scope
+    /// `.missing`, each one whose item has any.
     @discardableResult
-    public func add(_ new: [Download]) -> [Download] {
+    public func add(_ new: [Download], scope: DownloadScope = .everyTitle) -> [Download] {
         var added = false
         let result = new.map { download in
-            if let existing = downloads.first(where: { $0.covers([download.item.historyID]) }) {
+            if let existing = downloads.first(where: {
+                $0.id == download.id || $0.covers([download.item.historyID]) && (scope == .missing || $0.answers(download))
+            }) {
                 return existing
             }
             downloads.append(download)

@@ -1,0 +1,6 @@
+# What version 0.9.3 leaves on a device: its list of downloads, with none of
+# the fields later versions added. Never add any. Each file below is made
+# from server a's Big Buck Bunny when a story starts.
+Downloads/00000000-0000-4000-8000-000000000001.mp4
+Downloads/00000000-0000-4000-8000-000000000002.mp4
+Downloads/00000000-0000-4000-8000-000000000003.mp4

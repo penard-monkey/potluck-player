@@ -49,7 +49,7 @@ struct TVRootView: View {
                         TVCollectionsScreen()
                     case .recentlyAdded, .newEpisodes:
                         TVTitleListScreen(route: route)
-                    case .downloads:
+                    case .downloads, .downloadedFilm, .downloadedShow:
                         TVUnavailableRoute()
                     case .playlists:
                         TVPlaylistsScreen()

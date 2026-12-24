@@ -1,0 +1,22 @@
+# Browsing to a downloaded film with its server gone: a poster in Downloads,
+# its page, and Play, from the device.
+offline=a@30
+POTLUCK_DOWNLOAD=Subtitle Names@original
+POTLUCK_TAB=downloads
+wait=18
+expect=Films
+expect=Potluck Awkward - Subtitle Names
+expect=Original
+gone=On Their Way
+shot=downloads
+wait=14
+text=Potluck Awkward - Subtitle Names
+expect=Downloaded Version
+expect=Go to Film
+shot=film
+button=Play
+wait=5
+player=playing
+expect=From your downloads
+moving
+shot=playing-offline

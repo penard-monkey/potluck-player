@@ -225,7 +225,7 @@ private struct CollectionFilmRow: View {
             isNext: isNext,
             isPlayed: isPlayed,
             progress: PlayRowFacts.progress(watch, runtime: movie.runtime),
-            download: app.downloads.download(for: film),
+            downloads: app.downloads.versions(for: film),
             pictureWidth: 76,
             play: { app.play(film, in: collection) },
             setPlayed: { app.setPlayed($0, for: movie) }
@@ -287,18 +287,16 @@ private struct FilmsDownloadMenu: View {
 
     @ViewBuilder
     private func items(_ state: EpisodeDownloadState) -> some View {
-        if !state.isComplete {
-            let languages = sampleCopy.flatMap { app.downloads.soundLanguages[$0.id] } ?? []
-            Section("Download All") {
-                DownloadBatchSizes(languages: languages) { ask(at: $0, sound: $1) }
-            }
+        let languages = sampleCopy.flatMap { app.downloads.soundLanguages[$0.id] } ?? []
+        Section(DownloadState.heading("Download All", state)) {
+            DownloadBatchSizes(languages: languages) { ask(at: $0, sound: $1) }
         }
         DownloadBatchRemoval(state: state)
     }
 
     private func ask(at quality: DownloadQuality, sound: DownloadSound = .myLanguages) {
-        request = EpisodeDownloadRequest(
-            batch: FilmBatch(films, at: quality, existing: app.downloads.all), sound: sound, name: name, noun: .film
-        )
+        request = EpisodeDownloadRequest(name: name, noun: .film, sound: sound) {
+            FilmBatch(films, at: quality, sound: sound, existing: app.downloads.all, scope: $0)
+        }
     }
 }

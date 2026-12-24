@@ -5,6 +5,9 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import CatalogCache
+#if !os(tvOS)
+import Downloads
+#endif
 import Foundation
 import HealthChecks
 import Merging
@@ -263,6 +266,10 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var pickedTracks: (copy: CopyID, audio: Int?, subtitle: Int??)?
     /// The downloaded file played in place of a server's copy, while it is.
     @ObservationIgnored private var localFile: URL?
+    #if !os(tvOS)
+    /// The downloaded version `localFile` is of, whose subtitles go with it.
+    @ObservationIgnored private var localVersion: Download?
+    #endif
     /// The subtitle files beside the stream playing now (the download's,
     /// or those a server keeps beside the video), for when it is played
     /// again on another engine.
@@ -315,7 +322,8 @@ final class PlaybackModel: Identifiable {
         self.app = app
         self.player = player
         #if !os(tvOS)
-        localFile = app.downloads.file(for: historyIDs)
+        localVersion = app.downloads.versionToPlay(for: historyIDs)
+        localFile = localVersion.map(app.downloads.file(of:))
         #endif
         if let timer = carryover.sleepTimer { setSleepTimer(timer) }
     }
@@ -508,13 +516,13 @@ final class PlaybackModel: Identifiable {
         #if !os(tvOS)
         // In the background, after an entry of sound alone, a download with
         // a picture plays its sound until the app is in front again.
-        isAudioOnly = app.downloads.isAudioOnly(historyIDs) || (followsAudioOnly && isAway && !isInWindow)
+        isAudioOnly = localVersion?.effectiveQuality == .audio || (followsAudioOnly && isAway && !isInWindow)
         #endif
         phase = .loading
         lastMovement = .now
         #if !os(tvOS)
         // With the sound alone there is no picture to show them over.
-        streamSubtitles = isAudioOnly ? [] : app.downloads.subtitles(for: historyIDs).map { kept in
+        streamSubtitles = isAudioOnly ? [] : (localVersion.map(app.downloads.subtitles(of:)) ?? []).map { kept in
             ExternalSubtitle(
                 url: kept.url, title: kept.file.title, language: kept.file.language,
                 isForced: kept.file.isForced, isDefault: kept.file.isDefault, isHearingImpaired: kept.file.isHearingImpaired
@@ -2181,7 +2189,7 @@ extension PlaybackModel {
     func becameActive() {
         // A download that played its sound alone in the background, after
         // an entry that was sound alone: here is its picture.
-        if isAudioOnly, isPlayingLocal, !app.downloads.isAudioOnly(historyIDs) { isAudioOnly = false }
+        if isAudioOnly, isPlayingLocal, localVersion?.effectiveQuality != .audio { isAudioOnly = false }
         if isInPictureInPicture, !openedByButton {
             Log.playback("Back in the app: Picture in Picture closes")
             leavePictureInPicture()
