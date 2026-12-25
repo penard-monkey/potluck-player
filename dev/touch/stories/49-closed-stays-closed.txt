@@ -1,0 +1,37 @@
+# Closed with its button, full or in the corner, the player does not come
+# back at the next launch.
+wait=9
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+maybe=Mark as Unwatched
+button=Play
+wait=6
+player=playing
+player=press
+button=Close
+wait=1
+relaunch
+wait=9
+mini=none
+front=Films
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+text=Resume from
+wait=6
+slide=0.5:0.3>0.5:0.75
+mini=playing
+button=Close Player
+wait=1
+relaunch
+wait=9
+mini=none
+front=Films
+shot=nothing-came-back

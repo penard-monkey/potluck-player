@@ -5,12 +5,17 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import SwiftUI
+import WatchHistory
 
 /// The app's one window: the library, with the player over it while
 /// something plays.
 struct ContentView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    /// What each tab's pages keep clear of at the bottom: the tab bar, where
+    /// it is there, and the keyboard.
+    @State private var pageBottoms: [AppTab: CGFloat] = [:]
+    @State private var cornerHeight: CGFloat = 0
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var hasSidebar: Bool { sizeClass == .regular }
@@ -64,14 +69,14 @@ struct ContentView: View {
             #endif
 
             if let playback = app.playback {
-                PlayerScreen(playback: playback)
+                PlayerScreen(playback: playback, pageBottom: pageBottoms[app.tab] ?? 0, cornerHeight: $cornerHeight)
                     .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: app.playback?.id)
         #if os(macOS)
-        .onChange(of: app.playback?.id, initial: true) { _, playing in
-            WindowChrome.setToolbarHidden(playing != nil)
+        .onChange(of: app.playback != nil && !app.isPlayerMini, initial: true) { _, isCovered in
+            WindowChrome.setToolbarHidden(isCovered)
         }
         #endif
         #if os(macOS)
@@ -92,13 +97,21 @@ struct ContentView: View {
         }
     }
 
+    /// Room at the end of every page, so that what the mini player covers
+    /// can be scrolled out from under it.
+    private var cornerRoom: CGFloat {
+        app.playback != nil && app.isPlayerMini ? cornerHeight + 2 * PlayerStage.margin : 0
+    }
+
     /// A tab's own navigation, with every page it can open.
     private func root(_ tab: AppTab, @ViewBuilder content: () -> some View) -> some View {
         @Bindable var app = app
         return NavigationStack(path: Binding { app.paths[tab] ?? [] } set: { app.paths[tab] = $0 }) {
             content()
-                .navigationDestination(for: Route.self) { RouteScreen(route: $0) }
+                .safeAreaPadding(.bottom, cornerRoom)
+                .navigationDestination(for: Route.self) { RouteScreen(route: $0).safeAreaPadding(.bottom, cornerRoom) }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { pageBottoms[tab] = $0 }
     }
 }
 

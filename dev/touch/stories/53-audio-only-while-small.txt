@@ -1,0 +1,22 @@
+# The sound alone plays from the corner, with the poster there, and goes on
+# with the app in the background.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+POTLUCK_QUALITY=audio
+wait=10
+slide=0.5:0.3>0.5:0.75
+mini=playing
+moving
+shot=poster
+mark
+home
+wait=8
+activate
+wait=2
+mini=playing
+moved=6
+moving
+mini=tap
+expect=Audio Only: Show Picture
+shot=full

@@ -348,7 +348,7 @@ struct DownloadedFilmScreen: View {
         if let first {
             FlowLayout(spacing: 12) {
                 Button {
-                    app.play(first)
+                    app.play(first, isNamed: false)
                 } label: {
                     Label(
                         watch.position > 0 ? "Resume from \(Duration.seconds(watch.position).formattedAsTime)" : "Play",
@@ -359,7 +359,7 @@ struct DownloadedFilmScreen: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 if watch.position > 0 {
-                    Button("From the Beginning") { app.play(first, fromBeginning: true) }
+                    Button("From the Beginning") { app.play(first, isNamed: false, fromBeginning: true) }
                 }
             }
             .controlSize(.large)
@@ -736,7 +736,7 @@ private struct DownloadedFilmItems: View {
     var body: some View {
         let entry = app.film(for: film.id)
         if let first = app.downloads.versionToPlay(for: entry?.movie.allIDs ?? [film.id]) {
-            Button("Play", systemImage: "play.fill") { app.play(first) }
+            Button("Play", systemImage: "play.fill") { app.play(first, isNamed: false) }
         }
         GoToPageButton(title: "Go to Film", page: entry.map { .title($0.id) })
         MarkWatchedButton(downloads: [film.versions[0]])
@@ -769,13 +769,15 @@ private struct DownloadActions: View {
     /// The download's film or show in the library, for its page and its
     /// other sizes.
     let found: DownloadedTitle
+    /// The row names the version, and not only the title.
+    let isNamed: Bool
 
     var body: some View {
         let downloads = app.downloads
         switch download.state {
         case .done:
             if found.canPlay(in: app) {
-                Button("Play", systemImage: "play.fill") { app.play(download) }
+                Button("Play", systemImage: "play.fill") { app.play(download, isNamed: isNamed) }
             }
         case .paused, .failed:
             Button("Resume", systemImage: "arrow.down.circle") { downloads.resume(download) }
@@ -923,7 +925,7 @@ private struct DownloadRow: View {
             }
         }
         .padding(.vertical, 8)
-        .contextMenu { DownloadActions(download: download, found: found) }
+        .contextMenu { DownloadActions(download: download, found: found, isNamed: isVersion) }
         .task(id: found.target?.copy?.id) {
             // The sound languages its menu offers. Not for a long queue.
             if isVersion { await app.downloads.loadSoundLanguages(of: found.target?.copy) }
@@ -942,7 +944,7 @@ private struct DownloadRow: View {
 
     private func press(_ found: DownloadedTitle) {
         if download.isDone {
-            app.play(download)
+            app.play(download, isNamed: isVersion)
         } else if heading == .title {
             app.path.append(found.downloadedPage)
         }

@@ -1,0 +1,26 @@
+# What is not a slide down leaves the player full: a drag on the time bar
+# that wanders far below or above it, a drag to the side, one upwards. Taps
+# still show and hide the controls.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=7
+player=press
+scrub=thumb>0.5:0.99
+mini=none
+player=paused
+scrub=0.1>0.4:0.6
+mini=none
+player=paused
+slide=0.2:0.3>0.8:0.45
+mini=none
+slide=0.5:0.75>0.5:0.4
+mini=none
+player=paused
+player=press
+hidden
+tap=0.5:0.35
+wait=1
+player=playing
+slide=0.5:0.35>0.5:0.75
+mini=playing

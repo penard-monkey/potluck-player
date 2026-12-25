@@ -1,0 +1,40 @@
+# With the film in the corner the search field takes the keyboard, spaces
+# and all, and the corner keeps clear of it; another film found there plays
+# in place of the one in the corner, whose place is saved.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=7
+slide=0.5:0.3>0.5:0.75
+mini=playing
+button=Search
+wait=2
+field=Titles>big buck
+wait=2
+expect=big buck
+mini=playing
+moving
+shot=typing
+text=Big Buck Bunny
+wait=2
+text=Play
+wait=6
+mini=none
+expect=Big Buck Bunny
+player=playing
+moving
+key=space
+player=paused
+shot=the-other-film
+slide=0.5:0.3>0.5:0.75
+mini=paused
+still
+button=Close Player
+wait=1
+mini=none
+asleep
+button=Home
+wait=2
+expect=Tears of Steel
+expect=Big Buck Bunny
+shot=both-to-continue

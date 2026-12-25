@@ -17,6 +17,15 @@
 #                          scrub=thumb>0.7 starts where its thumb is
 #     hold=0.2>0.7         the same, the finger kept down 3 s, with a picture
 #                          <folder>/dragging.png taken during it
+#     slide=0.5:0.4>0.5:0.8  a drag over the picture between two points of the
+#                          window, stopped there before letting go;
+#                          slidehold keeps the finger down 3 s first, with a
+#                          picture <folder>/sliding.png
+#     mini=playing         fails unless the player is the small picture in the
+#                          corner, clear of the tab bar and the keyboard, and
+#                          plays (mini=paused); mini=none fails if it is
+#                          there; mini=tap taps it. mark, moved, moving and
+#                          still read its time while it is there
 #     value                the time bar's value, printed in the output
 #     button=Pause         a tap on the button of that name
 #     press=Resume         a long press on the first button whose name starts so

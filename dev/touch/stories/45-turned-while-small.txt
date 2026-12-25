@@ -1,0 +1,27 @@
+# The device is turned with the film in the corner: it stays in the corner,
+# and the full picture is right afterwards.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=7
+slide=0.5:0.3>0.5:0.75
+mini=playing
+rotate=landscape
+wait=1
+mini=playing
+shot=on-its-side
+mini=tap
+wait=1
+hidden
+picture=16:9
+slide=0.5:0.3>0.5:0.75
+mini=playing
+rotate=portrait
+wait=1
+mini=playing
+shot=upright
+moving
+mini=tap
+wait=1
+hidden
+picture=16:9

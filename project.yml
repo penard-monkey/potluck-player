@@ -194,6 +194,7 @@ targets:
           - Screens/PlayRow.swift
           - Screens/PlayerScreen.swift
           - Screens/PlayerKeys.swift
+          - Screens/MiniPlayer.swift
           - Screens/TimeBar.swift
           - Screens/ServersScreen.swift
           - Screens/LanguagesScreen.swift

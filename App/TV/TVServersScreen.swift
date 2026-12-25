@@ -123,7 +123,7 @@ struct TVServersScreen: View {
                 Text(PlaybackSettings.subtitles(stored: subtitleMode).explanation
                     + " Quality at home is for a server reached on your local network; away, over Tailscale or the internet."
                     + " Volume is the player's own, below this device's. Night mode evens out the sound: loud scenes come down, voices stay clear."
-                    + " You can still change the sound, subtitles, quality and volume while watching: swipe down."
+                    + " You can change them while watching too, with a swipe down: the volume, night mode and audio only then stay as you left them."
                     + (Engine.available.count > 1 ? " The player applies from the next film you start." : ""))
             }
 

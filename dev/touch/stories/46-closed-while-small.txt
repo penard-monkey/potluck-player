@@ -1,0 +1,29 @@
+# Paused and closed in the corner: the place is saved, and Play on the
+# film's page takes it up there. Pressed while the film is in the corner,
+# it brings the full player back.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=120
+wait=7
+slide=0.5:0.3>0.5:0.75
+mini=playing
+button=Pause
+mini=paused
+still
+shot=paused-small
+text=Resume from
+wait=1
+mini=none
+player=playing
+moving
+slide=0.5:0.3>0.5:0.75
+mini=playing
+button=Close Player
+wait=2
+mini=none
+expect=Resume from 2:
+shot=closed
+text=Resume from 2:
+wait=5
+mini=none
+player=playing

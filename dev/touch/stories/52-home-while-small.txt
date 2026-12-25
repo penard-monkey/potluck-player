@@ -1,0 +1,22 @@
+# With the film in the corner the person goes to the Home Screen: it goes on
+# in Picture in Picture, and is back in the corner, further on, with the app.
+# iPad only: the iPhone simulator has no Picture in Picture.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+wait=7
+slide=0.5:0.3>0.5:0.75
+mini=playing
+mark
+home
+wait=8
+shot=in-the-window
+activate
+wait=4
+mini=playing
+moved=6
+moving
+shot=back-in-the-corner
+mini=tap
+player=playing
+moving

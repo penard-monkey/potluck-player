@@ -189,17 +189,24 @@ final class AppModel {
     /// pasted, and whether to start Quick Connect at once.
     var addServerAtLaunch: (text: String, quickConnect: Bool)?
     #endif
-    /// What is playing, if anything. The player covers the whole window.
+    /// What is playing, if anything. The player covers the whole window,
+    /// or is a small picture in its corner (`isPlayerMini`).
     private(set) var playback: PlaybackModel?
+    /// The player is the small picture in the corner and the app can be
+    /// used behind it. Never on the Apple TV.
+    private(set) var isPlayerMini = false
     /// The quality chosen from a Play button or the player's Quality menu,
-    /// for every playback until the app quits; in memory only
-    /// (`SessionQuality.swift`).
+    /// for every playback until the app quits; in memory only, except audio
+    /// only, which stays (`SessionQuality.swift`).
     private(set) var sessionQuality: QualityChoice = AppModel.sessionQualityAtLaunch
 
     /// Each server's settings for converting video, read once a launch
     /// for the first HDR title asked about (`ConvertedColours.swift`).
     var serverEncodings: [RemoteID: ServerEncoding] = [:]
     @ObservationIgnored var askingForEncoding: Set<RemoteID> = []
+
+    /// When what is open was last noted (`ComingBack.swift`).
+    @ObservationIgnored var openPlaybackSaved: ContinuousClock.Instant?
 
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
@@ -350,6 +357,7 @@ final class AppModel {
         ]
         #if !os(tvOS)
         downloads.start()
+        tasks.append(Task { [self] in await bringBackOpenPlayback() })
         #endif
         #if DEBUG
         tasks.append(Task { [self] in await runLaunchRequests() })
@@ -571,11 +579,52 @@ final class AppModel {
 
     // MARK: Playback
 
+    /// Shrinks the player into the corner; it plays on.
+    func minimizePlayer() {
+        guard let playback, !isPlayerMini else { return }
+        isPlayerMini = true
+        keepOpenPlayback(playback)
+        Log.playback("The player goes to the corner")
+    }
+
+    /// The full player again.
+    func showPlayer() {
+        guard isPlayerMini else { return }
+        isPlayerMini = false
+        if let playback { keepOpenPlayback(playback) }
+        Log.playback("The full player again")
+    }
+
+    /// Asked by everything that starts a title, before it does. True when
+    /// nothing plays, or when what played in the corner has been closed for
+    /// it, its place saved. False when `entry` is what plays in the corner,
+    /// which is shown full and plays on, and with the full player up, which
+    /// covers every Play button.
+    func makeWay(for entry: PlaylistEntry? = nil, fromBeginning: Bool = false) -> Bool {
+        guard let model = playback else {
+            isPlayerMini = false
+            return true
+        }
+        guard isPlayerMini else { return false }
+        if let entry, model.isStillAt(entry) {
+            showPlayer()
+            if fromBeginning { model.seek(to: .zero) }
+            model.followQuality()
+            model.play()
+            return false
+        }
+        closePlayback()
+        isPlayerMini = false
+        return true
+    }
+
     /// A film started from a collection's page plays on through the
     /// collection's films; from anywhere else, alone.
-    func play(_ entry: LibraryEntry, fromBeginning: Bool = false) {
-        guard playback == nil, entry.isPlayable else { return }
-        let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
+    /// `startAt` gives the second to start from, in place of the saved
+    /// position.
+    func play(_ entry: LibraryEntry, fromBeginning: Bool = false, startAt: TimeInterval? = nil) {
+        guard entry.isPlayable, makeWay(for: .film(entry), fromBeginning: fromBeginning) else { return }
+        let position = startAt ?? (fromBeginning ? 0 : resumePosition(for: entry.movie))
         begin(.film(entry), at: position, sitting: collectionSitting(for: entry))
     }
 
@@ -583,7 +632,7 @@ final class AppModel {
     /// position. A numbered episode outside the specials plays on through
     /// the show's episodes.
     func play(_ episode: EpisodeEntry, of show: ShowEntry, fromBeginning: Bool = false, startAt: TimeInterval? = nil) {
-        guard playback == nil, episode.isPlayable else { return }
+        guard episode.isPlayable, makeWay(for: .episode(episode, of: show), fromBeginning: fromBeginning) else { return }
         let position = startAt ?? (fromBeginning ? 0 : resumePosition(for: episode.episode))
         let item = PlaylistEntry.episode(episode, of: show)
         let queue = PlaybackQueue(show: show)
@@ -669,6 +718,7 @@ final class AppModel {
         preparing(model)
         playback = model
         model.begin()
+        keepOpenPlayback(model)
         #if DEBUG
         if sitting?.isPlaylist == true, let seconds = Self.playlistSkip {
             Task { [weak model] in
@@ -680,9 +730,30 @@ final class AppModel {
         #endif
     }
 
+    #if !os(tvOS)
+    /// Puts a title of the last launch back in the player, waiting for the
+    /// person to press Play (`ComingBack.swift`).
+    /// `version` is the downloaded version the person had picked, if any.
+    func bringBack(_ item: PlaybackModel.Item, version: UUID?, at position: TimeInterval, sitting: PlaybackSitting?, mini: Bool) {
+        guard playback == nil, let player = Engine.makePlayer() else { return }
+        downloads.asked = version
+        defer { downloads.asked = nil }
+        let model = PlaybackModel(item: item, startAt: .seconds(position), player: player, app: self, sitting: sitting)
+        isPlayerMini = mini
+        playback = model
+        model.waitForPlay()
+        keepOpenPlayback(model)
+    }
+    #endif
+
     /// Sets the quality for every playback until the app quits; automatic
     /// goes back to the setting for the network (`SessionQuality.swift`).
-    func chooseQuality(_ choice: QualityChoice) {
+    /// Audio only is remembered, on and off, after that too, unless a launch
+    /// request asks (`remembers`).
+    func chooseQuality(_ choice: QualityChoice, remembers: Bool = true) {
+        if remembers {
+            UserDefaults.standard.set(choice.level == .audioOnly, forKey: PlaybackSettings.audioOnlyKey)
+        }
         guard choice != sessionQuality else { return }
         sessionQuality = choice
         Log.playback("Quality chosen for the session: \(choice.level?.logName ?? "automatic")")
@@ -691,6 +762,7 @@ final class AppModel {
     func closePlayback() {
         guard let model = playback else { return }
         playback = nil
+        forgetOpenPlayback()
         Task {
             await model.finish()
             await syncHistory()
@@ -699,7 +771,7 @@ final class AppModel {
 
     // MARK: Setting up
 
-    private static func dataDirectory() -> URL {
+    static func dataDirectory() -> URL {
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["POTLUCK_DATA_DIR"] {
             return URL(fileURLWithPath: path, isDirectory: true)

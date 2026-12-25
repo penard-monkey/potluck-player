@@ -1,0 +1,49 @@
+# The app is ended while a film plays: started again, the player is back,
+# paused at its place (saved every two seconds), and plays nothing until Play
+# is pressed. Slid into the corner and ended again, it is back in the corner.
+wait=9
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+maybe=Mark as Unwatched
+button=Play
+wait=6
+player=press
+scrub=thumb>0.5
+player=press
+wait=3
+mark
+relaunch
+wait=6
+player=paused
+moved=-2
+asleep
+still
+shot=back
+wait=6
+player=paused
+player=press
+wait=5
+player=playing
+moving
+moved=-2
+shot=plays-on
+slide=0.5:0.3>0.5:0.75
+mini=playing
+mark
+relaunch
+wait=8
+mini=paused
+moved=-2
+still
+shot=back-in-the-corner
+button=Play
+wait=6
+mini=playing
+moving
+moved=-2
+mini=tap
+player=playing

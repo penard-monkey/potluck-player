@@ -1,0 +1,52 @@
+# Audio only chosen in the player is on for the next film too, also after
+# quitting the app, and the player says so. Its button brings the picture
+# back, for the next film as well.
+wait=9
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+maybe=Mark as Unwatched
+button=Play
+wait=6
+player=press
+maybe=More
+text=Quality
+wait=1
+text=Audio
+wait=6
+expect=Audio Only: Show Picture
+shot=audio-only
+button=Close
+wait=1
+relaunch
+wait=10
+mini=none
+text=Search
+wait=1
+field=Titles>big buck
+wait=2
+text=Big Buck Bunny
+wait=2
+text=Resume from
+wait=7
+expect=Audio Only: Show Picture
+moving
+shot=after-quitting
+button=Audio Only: Show Picture
+wait=6
+player=playing
+gone=Audio Only
+player=press
+button=Close
+wait=1
+swipe=up
+wait=1
+text=Tears of Steel
+wait=2
+text=Resume from
+wait=6
+player=playing
+gone=Audio Only

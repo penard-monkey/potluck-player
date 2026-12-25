@@ -1,0 +1,20 @@
+# The film is sent to a TV (a pretend one) from the corner, which says where
+# it plays, and plays on in the corner once the TV is let go of.
+POTLUCK_OPEN=Tears
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=70
+POTLUCK_AIRPLAY=Living Room TV
+POTLUCK_AIRPLAY_AT=20:45
+wait=7
+slide=0.5:0.3>0.5:0.75
+mini=playing
+wait=18
+mini=playing on living room tv
+shot=on-the-tv
+wait=22
+mini=playing
+moving
+shot=here-again
+mini=tap
+player=playing
+moving

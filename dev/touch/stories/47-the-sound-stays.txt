@@ -1,0 +1,47 @@
+# Volume and night mode chosen in the player are still so for another film,
+# after closing the player, and after quitting the app. Written for the
+# iPad's top bar; an iPhone has it only on its side (rotate=landscape first).
+wait=9
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+maybe=Mark as Unwatched
+button=Play
+wait=6
+player=press
+button=Volume
+wait=1
+text=25%
+button=Volume
+text=Night Mode
+wait=1
+expect=25% Night
+button=Close
+wait=1
+swipe=up
+wait=1
+text=Big Buck Bunny
+wait=2
+text=Resume from
+wait=6
+player=press
+expect=25% Night
+button=Close
+wait=1
+relaunch
+wait=10
+mini=none
+text=Search
+wait=1
+field=Titles>tears of
+wait=2
+text=Tears of Steel
+wait=2
+text=Resume from
+wait=6
+player=press
+expect=25% Night
+shot=after-quitting

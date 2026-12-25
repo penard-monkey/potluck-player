@@ -155,19 +155,22 @@ extension AppModel {
     /// Plays a playlist from its first entry that can be played, in order
     /// or shuffled once. `seed` gives the shuffle; nil picks one.
     func playPlaylist(_ id: PlaylistID, shuffled: Bool = false, seed: UInt64? = nil) {
-        guard playback == nil else { return }
+        guard playback == nil || isPlayerMini else { return }
+        // Playing in the corner already: Play brings it back.
+        if !shuffled, let model = playback, model.sitting?.source == .playlist(id, shuffled: false), !makeWay(for: model.item) { return }
         let rows = rows(in: id)
-        let queue = shuffled
-            ? PlaybackQueue(rows: rows, shuffledWith: seed ?? UInt64.random(in: 0 ... .max))
-            : PlaybackQueue(rows: rows)
+        let seed = shuffled ? seed ?? UInt64.random(in: 0 ... .max) : nil
+        let queue = seed.map { PlaybackQueue(rows: rows, shuffledWith: $0) } ?? PlaybackQueue(rows: rows)
         let step = queue.step(after: nil, current: playlistCatalog.current)
         guard let index = step.next, let entry = step.entry else {
             Log.playback("Nothing in the playlist can be played now")
             return
         }
         Log.playback("Playing a playlist of \(queue.entries.count)\(shuffled ? ", shuffled" : ""), from entry \(index + 1)")
-        let sitting = PlaybackSitting(source: .playlist(id, shuffled: shuffled), queue: queue, index: index)
-        begin(entry, at: startPosition(for: entry), sitting: sitting)
+        let sitting = PlaybackSitting(source: .playlist(id, shuffled: shuffled), queue: queue, index: index, seed: seed)
+        let position = startPosition(for: entry)
+        guard makeWay() else { return }
+        begin(entry, at: position, sitting: sitting)
     }
 
     /// Where a playlist's entry starts: where it was stopped partway
@@ -176,6 +179,8 @@ extension AppModel {
         #if DEBUG
         if let start = Self.playlistStart(for: entry) { return start }
         #endif
+        // In the corner now: where it has got to, saved or not yet.
+        if let playback, playback.isStillAt(entry) { return playback.position.inSeconds }
         return resumePosition(for: entry)
     }
 

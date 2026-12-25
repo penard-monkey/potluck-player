@@ -1,0 +1,38 @@
+# Audio only is on: a downloaded film plays its sound alone and says so, and
+# a version picked by its name shows its picture. Turned off in the player,
+# the picture is there at once, and for the next download too.
+data=stand-in-show
+POTLUCK_TAB=downloads
+POTLUCK_QUALITY=audio
+wait=12
+# On an iPhone, Downloads is a page of its own behind the home row.
+maybe=See All
+text=Potluck Lost Film
+wait=2
+button=Play 480p
+wait=4
+player=playing
+gone=Audio Only
+shot=picked
+button=Close
+wait=1
+text=Resume from
+wait=4
+player=playing
+expect=From your downloads
+expect=Audio Only: Show Picture
+moving
+shot=sound-alone
+mark
+button=Audio Only: Show Picture
+wait=1
+gone=Audio Only
+player=playing
+moved=0
+shot=picture
+button=Close
+wait=1
+text=Resume from
+wait=4
+player=playing
+gone=Audio Only

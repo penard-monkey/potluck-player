@@ -27,7 +27,7 @@ extension AppModel {
     /// Plays a film of a collection, and on through the collection's films
     /// in its order.
     func play(_ entry: LibraryEntry, in collection: LibraryIndex.Collection, fromBeginning: Bool = false) {
-        guard playback == nil, entry.isPlayable else { return }
+        guard entry.isPlayable, makeWay(for: .film(entry), fromBeginning: fromBeginning) else { return }
         let position = fromBeginning ? 0 : resumePosition(for: entry.movie)
         begin(.film(entry), at: position, sitting: sitting(for: entry, in: collection))
     }
@@ -35,17 +35,20 @@ extension AppModel {
     /// Plays a collection's films shuffled once, from the first that can be
     /// played.
     func shuffle(_ collection: LibraryIndex.Collection) {
-        guard playback == nil else { return }
-        let queue = PlaybackQueue(collection: collection, shuffledWith: UInt64.random(in: 0 ... .max))
+        guard playback == nil || isPlayerMini else { return }
+        let seed = UInt64.random(in: 0 ... .max)
+        let queue = PlaybackQueue(collection: collection, shuffledWith: seed)
         let step = queue.step(after: nil, current: playlistCatalog.current)
         guard let index = step.next, let entry = step.entry else {
             Log.playback("Nothing in the collection can be played now")
             return
         }
         Log.playback("Playing a collection of \(queue.entries.count), shuffled, from entry \(index + 1)")
+        let position = startPosition(for: entry)
+        guard makeWay() else { return }
         begin(
-            entry, at: startPosition(for: entry),
-            sitting: PlaybackSitting(source: .collection(collection.id), queue: queue, index: index)
+            entry, at: position,
+            sitting: PlaybackSitting(source: .collection(collection.id), queue: queue, index: index, seed: seed)
         )
     }
 
