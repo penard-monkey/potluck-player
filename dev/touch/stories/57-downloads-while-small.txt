@@ -36,6 +36,9 @@ expect=Audio Only
 moving
 slide=0.5:0.3>0.5:0.75
 mini=playing
+# On an iPhone the next row is under the tab bar until the page is scrolled.
+swipe=up
+wait=1
 text=S1 E2
 wait=4
 mini=none
