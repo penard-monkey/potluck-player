@@ -1,0 +1,14 @@
+# The sleep timer is set to the end of a film that never comes: nothing else
+# is started, and the player says why.
+through=a hang:Tears of Steel
+through=b
+POTLUCK_PLAYLIST=Night;Tears of Steel;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SLEEP=end
+wait=35
+expect=This can't be played now
+asleep
+shot=stopped
+unlogged=skipped, on to

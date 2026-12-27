@@ -1,0 +1,18 @@
+# With the player in the corner, a film that never comes is skipped, the
+# corner says so in a few words, and the next one plays there.
+through=a hang:Tears of Steel
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Big Buck
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=12:next
+wait=6
+slide=0.5:0.3>0.5:0.75
+mini=playing
+wait=22
+shot=skipped
+wait=10
+mini=playing
+moving
+logged=skipped, on to entry 3 of 3

@@ -1,0 +1,17 @@
+# Everything left in a playlist is on a server that is gone: it stops with
+# one message, and stays there.
+through=a refuse@8
+through=b
+POTLUCK_PLAYLIST=Night;Test Pattern;Tears of Steel;Large File;Languages and Chapters
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=5
+POTLUCK_PRESS=12:next
+wait=50
+expect=Nothing more in the playlist
+shot=one-message
+wait=25
+expect=Nothing more in the playlist
+logged*1=Nothing more in the playlist can be played now
+unlogged=skipped, on to
+button=Close

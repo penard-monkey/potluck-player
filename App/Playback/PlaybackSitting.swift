@@ -29,14 +29,17 @@ struct PlaybackSitting: Equatable {
     var covered: Set<MovieID> = []
     /// What a shuffled list was shuffled with, to make its order again.
     var seed: UInt64?
+    /// The person asked for this very entry, with Previous or by playing
+    /// one brought back at launch: it is not skipped for not starting.
+    var isByHand = false
 
     /// The sitting at the entry `index`, once `entry`, playing now, has
     /// played `ids`.
-    func moving(to index: Int, from entry: PlaylistEntry, having ids: [MovieID]) -> PlaybackSitting {
+    func moving(to index: Int, from entry: PlaylistEntry, having ids: [MovieID], byHand: Bool = false) -> PlaybackSitting {
         let own = Set(entry.allIDs)
         return PlaybackSitting(
             source: source, queue: queue, index: index, covered: covered.union(ids.filter { !own.contains($0) }),
-            seed: seed
+            seed: seed, isByHand: byHand
         )
     }
 
@@ -47,7 +50,7 @@ struct PlaybackSitting: Equatable {
         guard case .show = source, let show else { return self }
         let queue = PlaybackQueue(show: show)
         guard let index = queue.index(of: entry) else { return self }
-        return PlaybackSitting(source: source, queue: queue, index: index, covered: covered, seed: seed)
+        return PlaybackSitting(source: source, queue: queue, index: index, covered: covered, seed: seed, isByHand: isByHand)
     }
 
     var isPlaylist: Bool {

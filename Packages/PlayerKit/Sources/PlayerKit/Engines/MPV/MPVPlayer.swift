@@ -255,6 +255,11 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         Task { await seek(to: position) }
     }
 
+    public func intake() async -> Double? {
+        guard isLoaded, let core else { return nil }
+        return await core.bytesCached()
+    }
+
     /// The shape mpv shows the picture in, width over height. Waits for mpv.
     var shownShape: Double? { core?.double("video-params/aspect") }
 

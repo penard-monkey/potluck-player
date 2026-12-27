@@ -1,0 +1,19 @@
+# The film of a playlist that was open when the app was ended is back, and is
+# played: asked for by hand, it is not skipped when it never comes. (Launched
+# twice, for both servers' catalogs to be on the device.)
+data=closed-on-a-playlist
+through=a hang:Tears of Steel
+through=b
+wait=9
+relaunch
+wait=9
+player=paused
+player=press
+wait=24
+expect=This can't be played now
+shot=error
+button=Play Next
+wait=6
+player=playing
+moving
+unlogged=skipped, on to

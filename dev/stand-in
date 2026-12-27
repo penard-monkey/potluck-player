@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Potluck Player contributors
+
+"""Stands in front of a dev server and gets things wrong on purpose.
+
+    dev/stand-in a:8396 b:8496 'a/hang:Tears of Steel' 'b/refuse@20-50'
+
+Everything asked of http://127.0.0.1:8396 goes to dev server a, except what
+the faults say. The dev server itself is left alone, so other sessions notice
+nothing. Localhost only. Each fault is
+<server>/<fault>[:<title>][@<from>[-<to>]]: a title limits it to that film's
+video, and the times are seconds after the first video was asked for, of
+either server (left out: always).
+
+    refuse      the whole server refuses connections and drops open ones: a
+                server that was stopped
+    silent      the whole server takes connections and answers nothing: a Mac
+                that went to sleep
+    hang        the server answers everything but video, which gets no answer,
+                or no more of it
+    slow=200    video comes at 200 kB a second
+    late=20     the film's video is answered from 20 seconds after it was
+                first asked for, its playlist at once: a conversion that
+                takes long to start
+    missing     video is answered 404
+    garbage     video is answered with bytes that are none
+
+Needs the dev servers up. Ctrl-C stops it. Python standard library only.
+"""
+
+import http.client
+import importlib.machinery
+import importlib.util
+import re
+import signal
+import socket
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+FAULTS = {"refuse", "silent", "hang", "slow", "late", "missing", "garbage"}
+VIDEO = re.compile(r"/videos/([0-9a-f-]+)/(?!.*subtitles)", re.IGNORECASE)
+HOP = {"connection", "keep-alive", "transfer-encoding", "host", "proxy-connection"}
+
+first_video = None
+lock = threading.Lock()
+open_sockets = set()
+
+
+def say(message):
+    since = f"{time.monotonic() - first_video:6.1f}" if first_video else "     -"
+    print(f"{since}  {message}", flush=True)
+
+
+class Fault:
+    def __init__(self, text):
+        found = re.fullmatch(r"([ab])/(\w+)(?:=([\d.]+))?(?::([^@]+))?(?:@([\d.]+)(?:-([\d.]+))?)?", text.strip())
+        if not found or found[2] not in FAULTS:
+            sys.exit(f"dev/stand-in: cannot read the fault {text!r}")
+        self.text, self.server, self.name, self.title = text.strip(), found[1], found[2], found[4]
+        self.amount = float(found[3] or 0)
+        self.start = float(found[5]) if found[5] else None
+        self.end = float(found[6]) if found[6] else None
+        self.items = set()
+        self.asked = {}
+
+    def is_on(self, item=None):
+        if self.title and item not in self.items:
+            return False
+        if self.start is None:
+            return True
+        if first_video is None:
+            return False
+        now = time.monotonic() - first_video
+        return self.start <= now and (self.end is None or now < self.end)
+
+
+def dev_servers():
+    loader = importlib.machinery.SourceFileLoader("dev_servers", str(Path(__file__).resolve().parent / "servers"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("dev_servers", loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(module)
+    return module
+
+
+def active(faults, name, item=None):
+    return next((fault for fault in faults if fault.name == name and fault.is_on(item)), None)
+
+
+def handler(faults, upstream):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self):
+            super().setup()
+            with lock:
+                open_sockets.add(self.connection)
+
+        def finish(self):
+            with lock:
+                open_sockets.discard(self.connection)
+            try:
+                super().finish()
+            except OSError:
+                pass
+
+        def log_message(self, *_):
+            pass
+
+        def hold_while(self, name, item=None):
+            while active(faults, name, item):
+                time.sleep(0.1)
+
+        def forward(self):
+            global first_video
+            found = VIDEO.search(self.path)
+            item = found[1].replace("-", "").lower() if found else None
+            if item and self.command == "GET":
+                with lock:
+                    if first_video is None:
+                        first_video = time.monotonic()
+                say(f"video {titles.get(item, item)} {self.path.split('?')[0].rsplit('/', 1)[-1]} {self.headers.get('Range', '')}")
+            else:
+                item = None
+            self.hold_while("silent")
+            if item:
+                self.hold_while("hang", item)
+                if ".m3u8" not in self.path and (fault := active(faults, "late", item)):
+                    time.sleep(max(0, fault.asked.setdefault(item, time.monotonic()) + fault.amount - time.monotonic()))
+                if active(faults, "missing", item):
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if active(faults, "garbage", item):
+                    self.send_response(200)
+                    self.send_header("Content-Length", "200000")
+                    self.end_headers()
+                    self.wfile.write(bytes(range(1, 201)) * 1000)
+                    return
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else None
+            connection = http.client.HTTPConnection("127.0.0.1", upstream, timeout=120)
+            try:
+                headers = {name: value for name, value in self.headers.items() if name.lower() not in HOP}
+                connection.request(self.command, self.path, body=body, headers=headers)
+                answer = connection.getresponse()
+                self.send_response(answer.status)
+                for name, value in answer.getheaders():
+                    if name.lower() not in HOP:
+                        self.send_header(name, value)
+                if answer.getheader("Content-Length") is None and answer.status not in (204, 304):
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
+                self.end_headers()
+                if self.command == "HEAD":
+                    return
+                while True:
+                    slow = active(faults, "slow", item) if item else None
+                    piece = answer.read1(max(1024, int(slow.amount * 100)) if slow else 65536)
+                    if not piece:
+                        return
+                    if slow:
+                        time.sleep(len(piece) / (slow.amount * 1000))
+                    self.hold_while("silent")
+                    if item:
+                        self.hold_while("hang", item)
+                    self.wfile.write(piece)
+            finally:
+                connection.close()
+
+        def handle_one_request(self):
+            try:
+                super().handle_one_request()
+            except (OSError, http.client.HTTPException):
+                self.close_connection = True
+
+        do_GET = do_POST = do_DELETE = do_HEAD = do_PUT = forward
+
+    return Handler
+
+
+def port_of(one):
+    try:
+        return one.getsockname()[1]
+    except OSError:
+        return None
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+    def handle_error(self, *_):
+        pass
+
+
+titles = {}
+
+
+def stand_in(server, port, faults, upstream):
+    """Keeps the stand-in up, but for the times it is to refuse."""
+    make, running, on = handler(faults, upstream), None, set()
+    say(f"standing in for server {server} at http://127.0.0.1:{port}")
+    while True:
+        now_on = {fault.text for fault in faults if fault.start is not None and any(map(fault.is_on, fault.items or {None}))}
+        for text in now_on - on:
+            say(f"begins: {text}")
+        for text in on - now_on:
+            say(f"over: {text}")
+        on = now_on
+        if active(faults, "refuse"):
+            if running:
+                running.shutdown()
+                running.server_close()
+                running = None
+                with lock:
+                    leaving = [one for one in open_sockets if port_of(one) == port]
+                for one in leaving:
+                    try:
+                        one.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+        elif running is None:
+            running = Server(("127.0.0.1", port), make)
+            threading.Thread(target=running.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        time.sleep(0.1)
+
+
+def main():
+    places = [found for found in (re.fullmatch(r"([ab]):(\d+)", text) for text in sys.argv[1:]) if found]
+    faults = [Fault(text) for text in sys.argv[1 + len(places):]]
+    if not places:
+        sys.exit(__doc__)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    dev = dev_servers()
+    for place in places:
+        server = place[1]
+        films = {film["Id"].replace("-", "").lower(): film["Name"] for film in dev.movies(server, dev.sign_in(server, dev.VIEWER))}
+        titles.update(films)
+        own = [fault for fault in faults if fault.server == server]
+        for fault in own:
+            if fault.title:
+                fault.items = {item for item, name in films.items() if fault.title.lower() in name.lower()}
+                if not fault.items:
+                    sys.exit(f"dev/stand-in: server {server} has no film named {fault.title!r}")
+        threading.Thread(target=stand_in, args=(server, int(place[2]), own, dev.PORTS[server]), daemon=True).start()
+    while True:
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

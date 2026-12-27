@@ -1,0 +1,13 @@
+# A server takes twenty seconds to start converting a film: it is waited for.
+through=a late=20:Tears of Steel
+through=b
+POTLUCK_PLAYLIST=Night;Tears of Steel;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_QUALITY=3mbps
+wait=55
+player=playing
+moving
+shot=after
+unlogged=skipped, on to

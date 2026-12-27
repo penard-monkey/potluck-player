@@ -1,0 +1,21 @@
+# On the TV over AirPlay (a pretend one), the app in the background: a film
+# that never comes is skipped, and the next one plays on the TV.
+through=a hang:Tears of Steel
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_AIRPLAY=Living Room TV
+POTLUCK_PRESS=20:next
+wait=14
+home
+wait=45
+activate
+wait=1
+ontv=Test Pattern
+player=playing
+moving
+shot=after
+logged=skipped, on to entry 3 of 3
+unlogged=Out of time in the background

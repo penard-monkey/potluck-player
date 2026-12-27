@@ -701,13 +701,16 @@ extension AppModel {
         if let found { id = found } else { id = await playlistsStore.create(named: name) }
         var left = Array(parts.dropFirst())
         for _ in 0 ..< 120 where !left.isEmpty {
-            for part in left {
-                guard let ids = launchItemIDs(part) else { continue }
+            // In the order given, whichever server lists its titles first.
+            while let part = left.first, let ids = launchItemIDs(part) {
                 await playlistsStore.add(ids, to: id)
-                left.removeAll { $0 == part }
+                left.removeFirst()
             }
             if !left.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
         }
+        // One is on no server: the rest go in without it.
+        for ids in left.compactMap(launchItemIDs) { await playlistsStore.add(ids, to: id) }
+        left.removeAll { launchItemIDs($0) != nil }
         if !left.isEmpty { Log.app("POTLUCK_PLAYLIST: \(left.count) with no film or show matching") }
         // The snapshot reaches the screens through the store's updates.
         try? await Task.sleep(for: .milliseconds(200))

@@ -1,0 +1,14 @@
+# A film's stream stops partway though its server still answers: it is asked
+# for again for half a minute, then the playlist goes on.
+through=a hang:Large File@12
+through=b
+POTLUCK_PLAYLIST=Night;Large File;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SEEK=16:3000
+wait=85
+moving
+shot=after
+logged=, though
+logged=skipped, on to entry 2 of 2

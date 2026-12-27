@@ -1,0 +1,14 @@
+# A playlist goes on to a film its server lists and never sends, though it
+# answers everything else: it is skipped with a note after 15 seconds.
+through=a hang:Tears of Steel
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=8:next
+wait=38
+player=playing
+moving
+shot=after
+logged=skipped, on to entry 3 of 3

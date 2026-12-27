@@ -1,0 +1,24 @@
+# A film's server stops partway through it: the player waits half a minute
+# for it, then goes on in the playlist, the film's place saved.
+through=a refuse@12-70
+through=b
+POTLUCK_PLAYLIST=Night;Large File;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SEEK=16:3000
+wait=40
+expect=127.0.0.1
+shot=waiting
+wait=32
+moving
+shot=after
+player=playing
+button=Close
+wait=2
+text=Potluck Awkward - Large File
+wait=10
+expect=Resume from 50:0
+shot=film
+logged=No other copy online; waiting
+logged=skipped, on to entry 2 of 2

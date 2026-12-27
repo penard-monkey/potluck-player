@@ -50,6 +50,15 @@ public final class AirPlayPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     /// or was stopped.
     public var isOpening: Bool { item != nil && !isReady }
 
+    /// The seconds and bytes AVPlayer has taken in. An AirPlay device that
+    /// fetches the stream itself may report neither.
+    public func intake() async -> Double? {
+        guard let item, isReady else { return nil }
+        let seconds = item.loadedTimeRanges.reduce(0) { $0 + $1.timeRangeValue.duration.seconds }
+        let bytes = item.accessLog()?.events.reduce(0) { $0 + max(0, $1.numberOfBytesTransferred) } ?? 0
+        return seconds == 0 && bytes == 0 ? nil : seconds + Double(bytes)
+    }
+
     /// The picture, when it is shown on this screen.
     package let surface: PlatformView
 

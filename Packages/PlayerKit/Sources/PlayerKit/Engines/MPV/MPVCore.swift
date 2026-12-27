@@ -191,13 +191,27 @@ final class MPVCore: @unchecked Sendable {
     /// keyframe after it: in a converted stream, the first segment once the
     /// second has begun to arrive.
     private func cacheCanSeek(to seconds: Double) -> Bool {
-        guard let text = mpv_get_property_string(handle, "demuxer-cache-state") else { return false }
-        defer { mpv_free(text) }
-        let state = try? JSONSerialization.jsonObject(with: Data(String(cString: text).utf8)) as? [String: Any]
-        let ranges = state?["seekable-ranges"] as? [[String: Any]] ?? []
+        let ranges = cacheState()?["seekable-ranges"] as? [[String: Any]] ?? []
         return ranges.contains { range in
             guard let start = range["start"] as? Double, let end = range["end"] as? Double else { return false }
             return start <= seconds && seconds < end
+        }
+    }
+
+    private func cacheState() -> [String: Any]? {
+        guard let text = mpv_get_property_string(handle, "demuxer-cache-state") else { return nil }
+        defer { mpv_free(text) }
+        return try? JSONSerialization.jsonObject(with: Data(String(cString: text).utf8)) as? [String: Any]
+    }
+
+    /// How much mpv has read ahead, in bytes: it changes as data comes in.
+    /// Nil until the stream has opened. Waits for mpv off the main thread.
+    func bytesCached() async -> Double? {
+        await withCheckedContinuation { continuation in
+            Self.cacheQueue.async {
+                let state = self.cacheState()
+                continuation.resume(returning: (state?["total-bytes"] ?? state?["fw-bytes"]) as? Double)
+            }
         }
     }
 

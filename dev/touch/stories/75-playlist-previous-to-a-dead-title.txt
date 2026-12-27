@@ -1,0 +1,19 @@
+# Previous goes back to a film that no longer comes: asked for by hand, it is
+# not skipped. The player says what is wrong, and Next still works.
+through=a hang:Tears of Steel@6
+through=b
+POTLUCK_PLAYLIST=Night;Tears of Steel;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=8:next,12:previous
+wait=42
+expect=This can't be played now
+shot=error
+wait=10
+expect=This can't be played now
+unlogged=skipped, on to
+button=Play Next
+wait=6
+player=playing
+moving

@@ -98,6 +98,9 @@ final class PlaybackModel: Identifiable {
         /// entry goes to it even if the system names no device just then,
         /// between two streams.
         var wasOnDevice = false
+        /// The titles skipped just before this one, which it says over its
+        /// picture.
+        var skips = SkipRun()
     }
 
     let item: Item
@@ -131,7 +134,11 @@ final class PlaybackModel: Identifiable {
     /// (`AppModel.logName`); `serverName` is the one shown and may.
     private var logName = ""
     /// A short message to show for a few seconds, such as a change of server.
-    private(set) var notice: String?
+    private(set) var notice: String? {
+        didSet { if notice != oldValue { skippedShown = 0 } }
+    }
+    /// How many titles the notice says were skipped, while it is that one.
+    private(set) var skippedShown = 0
     /// The subtitles in the stream that is playing.
     private(set) var subtitleTracks: [PlayerTrack] = []
     /// Its sound tracks.
@@ -296,6 +303,28 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private let followsAudioOnly: Bool
     @ObservationIgnored private let staysHere: Bool
     @ObservationIgnored private let followsDevice: Bool
+    /// The titles skipped in a row up to this one, until its picture shows,
+    /// and those it adds when it is skipped itself (`PlaybackTrouble`).
+    @ObservationIgnored private var skips: SkipRun
+    /// When the stream in use was asked for.
+    @ObservationIgnored private var askedAt = ContinuousClock.now
+    /// Where and when a title that had started stopped, until it has played
+    /// on past there.
+    @ObservationIgnored private var stoppedAt: (time: ContinuousClock.Instant, position: Duration)?
+    /// Whether the stream in use has shown its picture.
+    @ObservationIgnored private var hasPicture = false
+    /// What the engine had taken in at the last look, and when that last
+    /// changed.
+    @ObservationIgnored private var intake: (value: Double, changed: ContinuousClock.Instant)?
+    /// When the server last sent the start of it (`sendsData`).
+    @ObservationIgnored private var sentData: ContinuousClock.Instant?
+    /// The log has said that the stream in use is slow.
+    @ObservationIgnored private var saidSlow = false
+    /// The stream in use, to ask its server for the start of it.
+    @ObservationIgnored private var streamURL: URL?
+    /// Its stream was let go of while paused: Play asks for it again.
+    @ObservationIgnored private var asksAgainOnPlay = false
+    @ObservationIgnored private var waitTask: Task<Void, Never>?
 
     init(
         item: Item, startAt: Duration, player: any Player, app: AppModel, carrying carryover: Carryover = Carryover(),
@@ -310,6 +339,7 @@ final class PlaybackModel: Identifiable {
         followsAudioOnly = carryover.isAudioOnly
         staysHere = carryover.staysHere
         followsDevice = carryover.wasOnDevice
+        skips = carryover.skips
         // Until its stream is chosen, which says for sure.
         isAudioOnly = carryover.isAudioOnly
         switch item {
@@ -339,7 +369,8 @@ final class PlaybackModel: Identifiable {
     var carryover: Carryover {
         Carryover(
             rate: rate, volume: volume, nightMode: nightMode, tracks: trackOverride, sleepTimer: sleepTimer == .endOfItem ? nil : sleepTimer,
-            isAudioOnly: isAudioOnly, staysHere: isAudioOnly && output == .here, wasOnDevice: isOnDevice
+            isAudioOnly: isAudioOnly, staysHere: isAudioOnly && output == .here, wasOnDevice: isOnDevice,
+            skips: skips
         )
     }
 
@@ -440,6 +471,13 @@ final class PlaybackModel: Identifiable {
         setUpPictureInPicture()
         #endif
         listen(to: player)
+        // Up until the picture shows, and a few seconds more.
+        if let note = skips.note {
+            show(note, log: "Said that \(skips.count) were skipped", staysUp: true)
+            skippedShown = skips.count
+        }
+        lastMovement = .now
+        askedAt = .now
         tasks = [
             Task { [weak self] in
                 while !Task.isCancelled {
@@ -448,27 +486,36 @@ final class PlaybackModel: Identifiable {
                 }
             },
         ]
-        Task {
-            // An AirPlay device is given a server's copy, not the download.
-            if let localFile, !(isOnDevice && firstCopy != nil) {
-                #if os(iOS)
-                // A download AVPlayer cannot open is left for a server's
-                // copy while the picture is in the window.
-                if isInPictureInPicture, let firstCopy, !Self.avPlayerOpens(localFile) {
-                    await start(firstCopy)
-                    return
-                }
-                #endif
-                startLocal(localFile)
-                return
-            }
-            guard let firstCopy else {
-                fail("No server holding this is online.")
-                return
-            }
-            await start(firstCopy)
-        }
+        Task { await open() }
     }
+
+    /// Opens the download, or the nearest server's copy.
+    private func open() async {
+        // An AirPlay device is given a server's copy, not the download.
+        if let localFile, !(isOnDevice && firstCopy != nil) {
+            #if os(iOS)
+            // A download AVPlayer cannot open is left for a server's
+            // copy while the picture is in the window.
+            if isInPictureInPicture, let firstCopy, !Self.avPlayerOpens(localFile) {
+                await start(firstCopy)
+                return
+            }
+            #endif
+            startLocal(localFile)
+            return
+        }
+        guard let firstCopy else {
+            await noCopyLeft(mayComeBack: false, reason: "no server holding it is online", message: "No server holding this is online.")
+            return
+        }
+        await start(firstCopy)
+    }
+
+    /// Whether what plays is part of a playlist, which skips what will not
+    /// play.
+    private var isInPlaylist: Bool { sitting?.isPlaylist == true }
+    /// Whether this title has shown its picture, on whichever copy.
+    private var hasStarted: Bool { pictureSince != nil }
 
     /// Ends the playback: saves the position and tells the server.
     ///
@@ -494,6 +541,7 @@ final class PlaybackModel: Identifiable {
         #endif
         noticeTask?.cancel()
         countdownTask?.cancel()
+        waitTask?.cancel()
         sleepTask?.cancel()
         isRunning = false
         keepScreenOn()
@@ -504,9 +552,10 @@ final class PlaybackModel: Identifiable {
         player.stop()
         let ended = phase == .ended
         let leaving = session
+        let savesPlace = hasStarted
         session = nil
         let closing = Task {
-            if !ended { await leaving?.stopped(at: last) }
+            if !ended { await leaving?.stopped(at: last, savesPlace: savesPlace) }
             await stopConverting()
             try? FileManager.default.removeItem(at: subtitlesFolder)
         }
@@ -521,6 +570,23 @@ final class PlaybackModel: Identifiable {
     }
 
     private func start(_ copy: Copy) async {
+        let asked = ContinuousClock.now
+        askedAt = asked
+        hasPicture = false
+        intake = nil
+        sentData = nil
+        saidSlow = false
+        streamURL = nil
+        if isInPlaylist {
+            // The time a stream is given counts from here, not from when
+            // the server has said what it holds.
+            lastMovement = .now
+            // For `checkForStall`, should what follows fail.
+            self.copy = copy
+            streamAddress = nil
+            logName = app.logName(copy.remoteID)
+            serverName = app.serverName(copy.remoteID)
+        }
         guard let connection = try? await app.store.connection(for: copy.remoteID) else {
             await copyFailed(.connectionLost, at: position)
             return
@@ -528,6 +594,12 @@ final class PlaybackModel: Identifiable {
         let playSessionID = UUID().uuidString
         guard let stream = await stream(of: copy, from: connection, playSessionID: playSessionID) else {
             await copyFailed(.connectionLost, at: position)
+            return
+        }
+        guard !isInPlaylist || (isRunning && askedAt == asked && self.copy?.id == copy.id) else { return }
+        if isInPlaylist, phase == .paused {
+            // Paused while the server was asked.
+            asksAgainOnPlay = true
             return
         }
         self.copy = copy
@@ -542,7 +614,8 @@ final class PlaybackModel: Identifiable {
         }
         self.session = session
         phase = .loading
-        lastMovement = .now
+        if !isInPlaylist { lastMovement = .now }
+        streamURL = stream.url
         var how = stream.level.map { " at \($0.logName)" } ?? ""
         if let quality, let level = stream.level, quality != level {
             how += " (\(quality.logName) asked, the file is lighter)"
@@ -551,7 +624,7 @@ final class PlaybackModel: Identifiable {
         streamSubtitles = stream.subtitles
         player.play(stream.url, from: position, subtitles: stream.subtitles, shape: stream.shape)
         let start = position
-        Task { await session.started(at: start) }
+        Task { await session.started(at: start, savesPlace: false) }
     }
 
     /// The session that saves the place and tells the copy's server.
@@ -602,6 +675,10 @@ final class PlaybackModel: Identifiable {
         #endif
         phase = .loading
         lastMovement = .now
+        askedAt = .now
+        hasPicture = false
+        intake = nil
+        streamURL = nil
         #if !os(tvOS)
         // With no picture there is nothing to show them over; one left out
         // may be asked for.
@@ -617,7 +694,7 @@ final class PlaybackModel: Identifiable {
         Log.playback("Playing \(logItem) from its download\(sound) at \(position.formattedAsTime)\(beside)")
         player.play(file, from: position, subtitles: streamSubtitles)
         let start = position
-        Task { await session.started(at: start) }
+        Task { await session.started(at: start, savesPlace: false) }
     }
 
     // MARK: Controls
@@ -647,6 +724,16 @@ final class PlaybackModel: Identifiable {
             #endif
             phase = .loading
             begin()
+            return
+        }
+        if asksAgainOnPlay {
+            asksAgainOnPlay = false
+            stoppedAt = nil
+            phase = .loading
+            lastMovement = .now
+            Task {
+                if let copy { await start(copy) } else { await open() }
+            }
             return
         }
         #if os(iOS)
@@ -844,7 +931,7 @@ final class PlaybackModel: Identifiable {
         position = reached
         player.stop()
         if let session {
-            Task { await session.stopped(at: reached) }
+            Task { [hasStarted] in await session.stopped(at: reached, savesPlace: hasStarted) }
         }
         session = nil
         let leaving = conversion
@@ -908,6 +995,11 @@ final class PlaybackModel: Identifiable {
             player.pause()
             phase = .paused
             report(isPaused: true)
+        } else if isInPlaylist, case .waiting = phase {
+            // Nor does it go on to another title.
+            waitTask?.cancel()
+            asksAgainOnPlay = true
+            phase = .paused
         }
         screen.set(false)
         show("Paused by the sleep timer. Your place is saved.")
@@ -953,14 +1045,22 @@ final class PlaybackModel: Identifiable {
             position = newPosition
             nowPlayingChanged()
             app.keepOpenPlayback(self, now: false)
+            hasPicture = true
+            if let stoppedAt, newPosition > stoppedAt.position + PlaybackTrouble.playedOn { self.stoppedAt = nil }
             if !isConverted {
                 if player.subtitleTracks != subtitleTracks { subtitleTracks = player.subtitleTracks }
                 if player.audioTracks != audioTracks { audioTracks = player.audioTracks }
             }
-            if phase == .loading {
-                phase = .playing
+            if pictureSince == nil || phase == .loading {
+                lastMovement = .now
+                if phase == .loading { phase = .playing }
                 if pictureSince == nil {
                     pictureSince = .now
+                    if let note = skips.note {
+                        show(note, log: "On to one that plays")
+                        skippedShown = skips.count
+                        skips = SkipRun()
+                    }
                     #if os(iOS)
                     // The engine of the entry before lets go of the sound
                     // as it closes, which may be after this one took it.
@@ -1036,24 +1136,86 @@ final class PlaybackModel: Identifiable {
 
     /// An engine may sit on a dead connection without saying so. When the
     /// position has not moved for a while, the copy's server is checked, and
-    /// if it does not answer the copy is treated as dropped.
+    /// if it does not answer the copy is treated as dropped. In a playlist so
+    /// is one whose server answers and sends nothing (`PlaybackTrouble`).
     private func checkForStall() async {
-        guard phase == .playing || phase == .loading, !isChangingCopy, let copy else { return }
-        let patience: Duration = phase == .loading ? .seconds(15) : .seconds(6)
-        guard ContinuousClock.now - lastMovement > patience else { return }
-        let snapshot = await app.health.check([copy.remoteID])
-        guard copy.id == self.copy?.id, phase == .playing || phase == .loading else { return }
-        let address = await app.store.currentAddress(of: copy.remoteID)
-        if snapshot[copy.remoteID]?.isOnline == true, address == streamAddress {
-            // Slow, not gone. Give it the same time again.
-            lastMovement = .now
-        } else if snapshot[copy.remoteID]?.isOnline == true {
-            Log.playback("No picture for \(patience.components.seconds) s and \(logName) answers at another address")
-            await copyFailed(.connectionLost, at: position)
-        } else {
-            Log.playback("No picture for \(patience.components.seconds) s and \(logName) does not answer")
-            await copyFailed(.connectionLost, at: position)
+        guard phase == .playing || phase == .loading, !isChangingCopy else { return }
+        if isPlayingLocal {
+            await checkDownloadForStall()
+            return
         }
+        guard let copy else { return }
+        let asked = askedAt
+        func isSame() -> Bool {
+            copy.id == self.copy?.id && asked == askedAt && !isChangingCopy && (phase == .playing || phase == .loading)
+        }
+        let isOpening = phase == .loading || !hasPicture
+        var stream = PlaybackTrouble.Stream(
+            inPlaylist: isInPlaylist, isOpening: isOpening, isConverted: isConverted || isOnDevice, mayPlay: mayPlayHere,
+            isAway: isAway, quiet: ContinuousClock.now - lastMovement
+        )
+        if isInPlaylist, stream.quiet > PlaybackTrouble.standstill {
+            stream.sinceData = await sinceData()
+            if let sentData, ContinuousClock.now - sentData < .seconds(10) { stream.sendsData = true }
+            #if os(iOS)
+            // The sound may have run out: silence gets the app suspended.
+            if isAway { BackgroundTime.shared.begin() }
+            #endif
+        }
+        guard stream.action == .askServer else { return }
+        let snapshot = await app.health.check([copy.remoteID])
+        guard isSame() else { return }
+        let address = await app.store.currentAddress(of: copy.remoteID)
+        let isThere = snapshot[copy.remoteID]?.isOnline == true
+        // Not yet at an address in a playlist: it is being asked for one.
+        let isSameAddress = address == streamAddress || (isInPlaylist && streamAddress == nil)
+        stream.server = !isThere ? .silent : isSameAddress ? .answers : .answersElsewhere
+        stream.quiet = ContinuousClock.now - lastMovement
+        if stream.action == .askForData {
+            var sends = false
+            // None yet when the server has not even said what it holds.
+            if let streamURL, let connection = try? await app.store.connection(for: copy.remoteID) {
+                sends = await connection.sendsData(at: streamURL)
+            }
+            guard isSame() else { return }
+            stream.sendsData = sends
+            if sends { sentData = .now }
+            stream.quiet = ContinuousClock.now - lastMovement
+        }
+        let seconds = stream.quiet.components.seconds
+        guard stream.action == .leave else {
+            // Slow, not gone. Give it the same time again.
+            if !isInPlaylist {
+                lastMovement = .now
+            } else if stream.quiet > PlaybackTrouble.stopped, !saidSlow {
+                saidSlow = true
+                Log.playback("No picture for \(seconds) s, and \(logName) is still at it")
+            }
+            return
+        }
+        switch stream.server {
+        case .answersElsewhere: Log.playback("No picture for \(seconds) s and \(logName) answers at another address")
+        case .answers: Log.playback("No picture for \(seconds) s, though \(logName) answers")
+        default: Log.playback("No picture for \(seconds) s and \(logName) does not answer")
+        }
+        await copyFailed(.connectionLost, at: position)
+    }
+
+    /// A download an engine neither opens nor gives up on.
+    private func checkDownloadForStall() async {
+        guard isInPlaylist, mayPlayHere, ContinuousClock.now - lastMovement > PlaybackTrouble.stopped else { return }
+        Log.playback("No picture from the download for \(PlaybackTrouble.stopped.components.seconds) s")
+        await copyFailed(.unsupportedMedia, at: position)
+    }
+
+    /// How long ago the engine last took anything in, when it can say.
+    private func sinceData() async -> Duration? {
+        let asked = askedAt
+        guard let value = await player.intake(), asked == askedAt else { return nil }
+        // The first look at it: nothing says yet that more comes.
+        if let intake, intake.value == value { return ContinuousClock.now - intake.changed }
+        intake = (value, .now)
+        return .zero
     }
 
     // MARK: Carrying on from another copy
@@ -1062,6 +1224,7 @@ final class PlaybackModel: Identifiable {
         guard !isChangingCopy, phase != .ended else { return }
         isChangingCopy = true
         defer { isChangingCopy = false }
+        var failure = failure
 
         let from = serverName
         let logFrom = logName
@@ -1078,7 +1241,7 @@ final class PlaybackModel: Identifiable {
             Log.playback("Picture in Picture: AVPlayer could not open the file; trying the server's conversion")
             if let session {
                 let position = position
-                Task { await session.stopped(at: position) }
+                Task { [hasStarted] in await session.stopped(at: position, savesPlace: hasStarted) }
             }
             session = nil
             phase = .loading
@@ -1087,6 +1250,7 @@ final class PlaybackModel: Identifiable {
         }
         #endif
         // A download that does not play is left for a server's copy.
+        let wasLocal = isPlayingLocal
         if isPlayingLocal {
             isPlayingLocal = false
             localFile = nil
@@ -1095,9 +1259,31 @@ final class PlaybackModel: Identifiable {
         if let session {
             // The server may be gone: do not wait for it to take the report.
             let position = position
-            Task { await session.stopped(at: position) }
+            Task { [hasStarted] in await session.stopped(at: position, savesPlace: hasStarted) }
         }
         session = nil
+        if isInPlaylist {
+            if hasStarted, stoppedAt == nil { stoppedAt = (.now, position) }
+            if phase == .paused || !mayPlayHere {
+                // Nothing is decided, or played, until the person plays on.
+                Log.playback("Paused: asked for again on Play")
+                await stopConverting()
+                asksAgainOnPlay = true
+                phase = .paused
+                return
+            }
+            if failure != .connectionLost, !wasLocal, let copy {
+                // An engine says the same of a file it cannot open and of a
+                // server that refuses the connection. Once a picture has
+                // shown, the file is one it opens.
+                if hasPicture {
+                    failure = .connectionLost
+                } else {
+                    let snapshot = await app.health.check([copy.remoteID])
+                    if snapshot[copy.remoteID]?.isOnline != true { failure = .connectionLost }
+                }
+            }
+        }
         if let leaving = conversion {
             conversion = nil
             Task { try? await leaving.connection.stopConverting(playSessionID: leaving.playSessionID) }
@@ -1141,13 +1327,131 @@ final class PlaybackModel: Identifiable {
             #if !os(tvOS)
             await handBack(unseen: !isOnScreen)
             #endif
-        } else if dropped.isEmpty {
-            fail("This file could not be played.")
         } else {
-            phase = .waiting("\(from) stopped responding and no other server holding this is answering. Your place is saved.")
-            Log.playback("No other copy online; waiting")
-            tasks.append(Task { [weak self] in await self?.waitForACopy() })
+            let isFile = failure != .connectionLost
+            // A download that stopped partway may go on from a server.
+            let mayComeBack = !dropped.isEmpty || (wasLocal && hasStarted && isInPlaylist && !itemCopies.isEmpty)
+            await noCopyLeft(
+                mayComeBack: mayComeBack,
+                reason: wasLocal ? "its download could not be played" : isFile ? "the file could not be played" : "\(from) is not sending it",
+                from: from
+            )
         }
+    }
+
+    /// The servers holding this title.
+    private var itemCopies: Set<RemoteID> {
+        switch item {
+        case let .film(entry): Set(entry.movie.copies.map(\.id.remoteID))
+        case let .episode(entry, _): Set(entry.episode.copies.map(\.id.remoteID))
+        }
+    }
+
+    // MARK: When no copy is left
+
+    /// Nothing holding this title plays it now: waits, goes on in the list
+    /// or says so, as `PlaybackTrouble.Stuck` has it. `reason` is a clause
+    /// for the note; `message` is what is said outside a playlist.
+    private func noCopyLeft(
+        mayComeBack: Bool, reason: String, from: String = "The server", message: String = "This file could not be played."
+    ) async {
+        switch await actOnTrouble(mayComeBack: mayComeBack, reason: reason, message: message) {
+        case .wait:
+            if !isInPlaylist || hasStarted {
+                phase = .waiting("\(from) stopped responding and no other server holding this is answering. Your place is saved.")
+            } else {
+                phase = .waiting("\(from) is not answering, and no other server holding this is.")
+            }
+            Log.playback("No other copy online; waiting")
+            waitTask?.cancel()
+            waitTask = Task { [weak self] in await self?.waitForACopy(mayComeBack: mayComeBack, reason: reason) }
+        case .goOn, .stop, .stopAtTheEnd:
+            break
+        }
+    }
+
+    /// Decides, and acts on anything but waiting.
+    private func actOnTrouble(
+        mayComeBack: Bool, reason: String, message: String = "This file could not be played."
+    ) async -> PlaybackTrouble.Stuck.Action {
+        // Fresh: the servers were asked when the last copy failed, or just
+        // now while waiting.
+        let states = await app.health.snapshot
+        let holders = itemCopies
+        let silent = holders.filter { states[$0]?.isOnline != true }
+        let isServers = mayComeBack && !holders.isEmpty && silent == holders
+        let sitting = currentSitting
+        // After a server that does not answer, only what is ready.
+        let avoided = isServers ? skips.silent.union(silent) : skips.silent
+        let step = sitting.map { nextStep(in: $0, avoiding: isInPlaylist ? avoided : []) }
+        let stuck = PlaybackTrouble.Stuck(
+            inPlaylist: isInPlaylist, hasStarted: hasStarted, isByHand: sitting?.isByHand == true, isPaused: phase == .paused,
+            mayPlay: mayPlayHere, isAway: isAway, sleepsAfterThis: sleepTimer == .endOfItem, mayComeBack: mayComeBack,
+            serverAnswers: !isServers, waited: ContinuousClock.now - (stoppedAt?.time ?? askedAt), hasNext: step?.next != nil
+        )
+        let action = stuck.action
+        guard action != .wait else { return action }
+        guard isInPlaylist, let sitting, let step else {
+            fail(message)
+            return action
+        }
+        let why = isServers ? "no server holding it is answering" : reason
+        let place = hasStarted ? " Your place is saved." : ""
+        switch action {
+        case .goOn:
+            skips.skip(quoted(item, in: sitting), because: hasStarted ? "it stopped partway, and \(why)" : why, silent: isServers ? silent : [])
+            await skip(to: step, in: sitting)
+        case .stopAtTheEnd:
+            skips.skip(quoted(item, in: sitting), because: hasStarted ? "it stopped partway, and \(why)" : why)
+            skips.pass(over: step.skipped.count)
+            let which = skips.count == 1 ? ". \(skips.note ?? "")" : ": \(skips.count) titles were skipped."
+            stop("Nothing more in the playlist can be played now\(which)\(place)", isEnd: true)
+            Log.playback("Nothing more in the playlist can be played now; \(skips.count) skipped")
+        case .stop, .wait:
+            let timer = sleepTimer == .endOfItem ? " The sleep timer ends here, so nothing else starts." : ""
+            stop("This can't be played now: \(why).\(place)\(timer)")
+            Log.playback("\(logItem) cannot be played; stopping here")
+        }
+        return action
+    }
+
+    /// The title in a message: “Big Buck Bunny”.
+    private func quoted(_ entry: Item, in sitting: PlaybackSitting) -> String { "“\(entry.shortName(in: sitting))”" }
+
+    /// Goes on past a title that does not play, with no countdown. The
+    /// title stays as it was: in the playlist, unwatched, its place kept.
+    private func skip(to step: PlaybackQueue.Step, in sitting: PlaybackSitting) async {
+        guard let index = step.next, let entry = step.entry else { return }
+        skips.pass(over: step.skipped.count)
+        Log.playback("""
+        \(logItem) does not play: skipped, on to entry \(index + 1) of \(sitting.queue.entries.count)\(skippedForLog(step.skipped))
+        """)
+        #if os(iOS)
+        if isAway { BackgroundTime.shared.begin() }
+        #endif
+        waitTask?.cancel()
+        notice = nil
+        if change(to: entry) == .whenInFront {
+            startCountdown(to: entry, note: skips.note, atOnce: true)
+            return
+        }
+        let next = sitting.moving(to: index, from: item, having: [])
+        // Not from the task that is cancelled as this one finishes.
+        Task { await app.playOn(from: self, with: entry, in: next) }
+    }
+
+    /// Says what is wrong, once, and leaves it to the person.
+    private func stop(_ message: String, isEnd: Bool = false) {
+        notice = nil
+        if isEnd {
+            ending = .unavailable(message)
+            phase = .ended
+        } else {
+            phase = .failed(message)
+        }
+        #if os(iOS)
+        BackgroundTime.shared.end()
+        #endif
     }
 
     /// Nothing more can be done for this entry. In front, the player says
@@ -1165,11 +1469,21 @@ final class PlaybackModel: Identifiable {
     }
 
     /// While waiting, looks every few seconds for a server that came back.
-    private func waitForACopy() async {
+    /// A playlist looks more often, and goes on once it has waited enough.
+    private func waitForACopy(mayComeBack: Bool, reason: String) async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(5))
-            guard case .waiting = phase else { return }
+            try? await Task.sleep(for: .seconds(isInPlaylist ? 2 : 5))
+            guard !Task.isCancelled, case .waiting = phase else { return }
             await lookForACopy()
+            guard isInPlaylist else { continue }
+            guard !Task.isCancelled, !isChangingCopy, case .waiting = phase else { return }
+            guard await actOnTrouble(mayComeBack: mayComeBack, reason: reason) == .wait else { return }
+            #if os(iOS)
+            // Nothing to go on to: it waits here for its server.
+            if let stoppedAt, ContinuousClock.now - stoppedAt.time > PlaybackTrouble.comesBackAway + .seconds(5) {
+                BackgroundTime.shared.end()
+            }
+            #endif
         }
     }
 
@@ -1448,7 +1762,7 @@ final class PlaybackModel: Identifiable {
         case let .entry(index, entry):
             guard mayChange(to: entry) else { return }
             Log.playback("Previous: entry \(index + 1) of \(sitting.queue.entries.count)")
-            Task { await app.playOn(from: self, with: entry, in: sitting.moving(to: index, from: item, having: historyIDs)) }
+            Task { await app.playOn(from: self, with: entry, in: sitting.moving(to: index, from: item, having: historyIDs, byHand: true)) }
         case let .none(skipped):
             show(skipped.isEmpty
                 ? "This is the first \(sitting.entryName) in \(sitting.listName)."
@@ -1459,9 +1773,16 @@ final class PlaybackModel: Identifiable {
     /// The list's next entry that can be played where the person is. On an
     /// AirPlay device in the background, what only this device can play (a
     /// download no server online holds) is stepped over; with nothing else
-    /// left, it is the next one, and waits for the app.
-    private func nextStep(in sitting: PlaybackSitting) -> PlaybackQueue.Step {
+    /// left, it is the next one, and waits for the app. `avoiding` servers
+    /// found not to answer, only what would play at once will do.
+    private func nextStep(in sitting: PlaybackSitting, avoiding silent: Set<RemoteID> = []) -> PlaybackQueue.Step {
         let covered = sitting.covered.union(historyIDs)
+        if !silent.isEmpty {
+            func ready(_ entry: Item?) -> Item? { entry.flatMap { $0.isReady(without: silent) ? $0 : nil } }
+            let step = sitting.queue.step(after: sitting.index, covered: covered) { ready(self.stateForDevice($0)) }
+            if step.next != nil { return step }
+            return sitting.queue.step(after: sitting.index, covered: covered) { ready(self.app.playlistCatalog.current($0)) }
+        }
         if isOnDevice, !isOnScreen {
             let step = sitting.queue.step(after: sitting.index, covered: covered) { self.stateForDevice($0) }
             if step.next != nil { return step }
@@ -1593,7 +1914,8 @@ final class PlaybackModel: Identifiable {
         return true
     }
 
-    private func startCountdown(to next: Item, note: String?) {
+    /// `atOnce`: a title was skipped, and the next starts as soon as it may.
+    private func startCountdown(to next: Item, note: String?, atOnce: Bool = false) {
         ending = .next(next, note: note, secondsLeft: Self.countdown)
         countdownTask?.cancel()
         countdownTask = Task { [weak self] in
@@ -1602,7 +1924,7 @@ final class PlaybackModel: Identifiable {
             while left > 0 {
                 guard !Task.isCancelled, let self, case .next = self.ending else { return }
                 switch self.change(to: next) {
-                case .atOnce:
+                case .countdown where atOnce, .atOnce:
                     left = 0
                 case .countdown:
                     try? await Task.sleep(for: .seconds(1))
@@ -1610,7 +1932,7 @@ final class PlaybackModel: Identifiable {
                 case .whenInFront:
                     // Offered in front, and left for the background since:
                     // the AirPlay device may have another it can show.
-                    if let sitting = self.currentSitting, let other = self.nextStep(in: sitting).entry, other.allIDs != next.allIDs {
+                    if let sitting = self.currentSitting, !atOnce, let other = self.nextStep(in: sitting).entry, other.allIDs != next.allIDs {
                         _ = self.offerNext()
                         return
                     }
@@ -1650,10 +1972,12 @@ final class PlaybackModel: Identifiable {
 
     /// Shows a notice over the picture. `log` is what goes in the log when
     /// the message names a server, by its log name (`AppModel.logName`).
-    private func show(_ message: String, log: String? = nil) {
+    /// `staysUp`: until another takes its place.
+    private func show(_ message: String, log: String? = nil, staysUp: Bool = false) {
         Log.playback(log ?? message)
         notice = message
         noticeTask?.cancel()
+        guard !staysUp else { return }
         noticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
             if !Task.isCancelled { self?.notice = nil }
@@ -1958,7 +2282,7 @@ extension PlaybackModel {
             } else {
                 // The device played a server's copy of it.
                 let reached = position
-                if let leaving = session { Task { await leaving.stopped(at: reached) } }
+                if let leaving = session { Task { [hasStarted] in await leaving.stopped(at: reached, savesPlace: hasStarted) } }
                 session = nil
                 startLocal(localFile)
             }
@@ -2070,7 +2394,9 @@ extension PlaybackModel {
     /// needs no time of its own in the background.
     fileprivate func settledInBackground() {
         switch phase {
-        case .playing, .paused, .waiting: BackgroundTime.shared.end()
+        case .playing, .paused: BackgroundTime.shared.end()
+        // A playlist waits a moment only, and then goes on.
+        case .waiting: if !isInPlaylist || !isAway { BackgroundTime.shared.end() }
         // `fail` and the end of an entry see to theirs.
         case .loading, .failed, .ended: break
         }

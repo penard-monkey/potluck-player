@@ -1,0 +1,21 @@
+# In the Picture in Picture window: a film whose server is gone is skipped,
+# and the next one plays in the same window.
+through=a hang:Tears of Steel
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=5
+POTLUCK_PRESS=18:next
+wait=10
+home
+wait=42
+shot=window
+activate
+wait=6
+player=playing
+moving
+shot=after
+logged=skipped, on to entry 3 of 3
+logged=the window stays open
+unlogged=Out of time in the background

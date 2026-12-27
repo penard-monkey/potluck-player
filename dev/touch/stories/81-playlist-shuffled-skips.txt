@@ -1,0 +1,17 @@
+# A shuffled playlist skips two films that never come, one after the other,
+# and one note says how many.
+through=a hang:Tears of Steel
+through=a hang:Languages
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Languages and Chapters;Big Buck
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SHUFFLE=1
+POTLUCK_SHUFFLE_SEED=7
+POTLUCK_PRESS=70:next
+wait=95
+player=playing
+moving
+shot=after
+logged=does not play: skipped

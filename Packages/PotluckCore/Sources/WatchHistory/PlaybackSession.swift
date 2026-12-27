@@ -50,6 +50,9 @@ public actor PlaybackSession {
     private let isConverted: Bool
     private var lastReport: ContinuousClock.Instant?
     private var wasPaused = false
+    /// Set by a start with no picture yet: the first position saves the
+    /// place.
+    private var owesPlace = false
 
     /// `connection` must be the connection to the remote that holds `copy`,
     /// or nil when the file played is a download on the device.
@@ -105,9 +108,17 @@ public actor PlaybackSession {
     }
 
     /// Playback started at `position`. Returns whether the server was told.
+    ///
+    /// `savesPlace` is false when the stream was only asked for: a title
+    /// that never shows a picture leaves no trace in the history. The first
+    /// `progressed` saves the place then.
     @discardableResult
-    public func started(at position: Duration) async -> Bool {
-        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
+    public func started(at position: Duration, savesPlace: Bool = true) async -> Bool {
+        if savesPlace {
+            await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
+        } else {
+            owesPlace = true
+        }
         lastReport = .now
         let state = state(at: position, isPaused: false)
         return await tell { try await $0.send(Paths.reportPlaybackStart(state), timeout: $1) }
@@ -117,6 +128,10 @@ public actor PlaybackSession {
     /// most calls do nothing. Returns whether the server was told.
     @discardableResult
     public func progressed(to position: Duration, isPaused: Bool = false) async -> Bool {
+        if owesPlace {
+            owesPlace = false
+            await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
+        }
         let due = lastReport.map { ContinuousClock.now - $0 >= reportInterval } ?? true
         guard due || isPaused != wasPaused else { return false }
         lastReport = .now
@@ -129,9 +144,14 @@ public actor PlaybackSession {
     /// Playback of this copy ended at `position`, by choice, at the end of
     /// the film or through a failure. Returns whether the server was told;
     /// a server that has dropped cannot be, and that is fine.
+    ///
+    /// `savesPlace` is false for a title that never showed a picture.
     @discardableResult
-    public func stopped(at position: Duration) async -> Bool {
-        await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
+    public func stopped(at position: Duration, savesPlace: Bool = true) async -> Bool {
+        owesPlace = false
+        if savesPlace {
+            await history.record(position: position.seconds, duration: runtime, forEpisodes: historyIDs, otherIDs: otherIDs)
+        }
         let stop = PlaybackStopInfo(
             itemID: copyID.itemID,
             mediaSourceID: mediaSourceID,

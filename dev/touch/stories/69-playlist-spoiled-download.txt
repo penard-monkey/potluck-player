@@ -1,0 +1,17 @@
+# A playlist goes on to a film that is downloaded, on a server that is gone
+# by then, and whose file no engine can open: it is skipped at once.
+through=a refuse@35
+through=b
+damage=40
+POTLUCK_DOWNLOAD=Subtitle Names@original
+POTLUCK_PLAYLIST=Night;Elephants;Subtitle Names;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=90:next
+wait=105
+player=playing
+moving
+shot=after
+logged=Copy on the download failed
+logged=skipped, on to entry 3 of 3
