@@ -387,6 +387,15 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   (`POTLUCK_SCREEN_STATE=<file>`, which the runner sets), `key=`, `moved=30`,
   `focused=<field>`, `front=<button>` (nothing covers it). Written for the
   iPad: on an iPhone a tap can land on the keyboard over the form.
+- **A server that gets things wrong**, without taking a dev server from
+  other sessions: `through=a hang:Tears of Steel` has the app reach server a
+  through `dev/stand-in`, a localhost proxy that refuses, hangs, slows,
+  delays or spoils what is asked of it (its own help lists the faults;
+  `@20-50` are seconds after the first video was asked for).
+  `logged=`, `logged*1=` and `unlogged=` check the app's log, kept as
+  `app.log` with `stand-in.log` beside the pictures. `damage=30` and
+  `remove=30` spoil the downloaded files at that second. Such a story resets
+  the simulator's keychain before and after.
 - `slide=0.5:0.3>0.5:0.75` slides over the picture, `mini=playing` (or
   `paused`, `none`, `tap`) checks the mini player in the corner; while it is
   there `mark`, `moved`, `moving` and `still` read its time.
@@ -795,7 +804,8 @@ all on an iPad away from home over Tailscale.
 - **Failover does not wait for the window, and never goes to a reconnecting
   remote.** `MergedLibrary.nextCopy` asks `CopyChooser` with
   `answeringOnly`: after a copy fails, playback carries on from another
-  address, then another copy on a server answering now, or waits for one. The
+  address, then another copy on a server answering now, or waits for one
+  (a playlist only for a while: see "A playlist skips what will not play"). The
   stall check and "another address" use `isOnline` too.
 - **On screen** it is "Reconnecting…" with a yellow dot: the servers screen,
   the banner on Home (and the TV's), a title's server line. The servers
@@ -1095,6 +1105,56 @@ with Next and Previous and with the countdown at the end of each entry.
   after playback starts; `POTLUCK_FROM_COLLECTION=Blender` with
   `POTLUCK_OPEN` opens the film from the collection's page. Dev server a
   has the collection "Blender Open Movies" (dev/README.md).
+
+## A playlist skips what will not play
+
+A playlist (in order or shuffled, the shows and seasons in it too) goes on
+past a title that does not play. **A lone film, and a show or a collection
+played as itself, do not**: they wait for their server, or say what is wrong,
+since jumping past an episode can spoil a story.
+
+- **The decision is the core's** (`PlaybackTrouble`, tested with `swift
+  test`): `Stream` says whether to leave a stream whose picture does not
+  move, `Stuck` what to do once no other copy is left. `PlaybackModel`
+  measures the times and acts (`checkForStall`, `copyFailed`, `noCopyLeft`,
+  `actOnTrouble`). Change a rule there, never in the model.
+- **Never started**: 15 seconds for each copy, those on other servers that
+  answer included; 30 for a server's conversion, which it has to start (20
+  with nobody looking). A file no engine opens, or a download gone from the
+  device, is left at once. mpv says "unsupported media" of a server that
+  refuses the connection too, so the server is asked which it is.
+- **Slow is not dead**: while data comes in (`Player.intake`, or, before the
+  engine has opened the stream, `RemoteConnection.sendsData`) it is waited
+  for, up to 60 seconds.
+- **Stopped partway**: another address, another copy, then the waiting
+  message for 30 seconds (15 with nobody looking, since the system gives a
+  silent app about 30 in all), and it carries on if the server is back.
+  Else its place is saved and the list goes on. With nothing to go on to it
+  waits, unless its server answers and still does not play it. Stopping
+  again within 10 seconds of the same place is the same stop.
+- **Asked for by hand** (`PlaybackSitting.isByHand`: Previous, or Play on a
+  title brought back at launch) and never started: the player says so and
+  stays, with Play Next. With nobody looking it is skipped like any other.
+- **A skip has no countdown.** The next title carries the note ("“Big Buck
+  Bunny” was skipped: …"), one for several in a row with their number
+  (`SkipRun`, in `Carryover`), until a few seconds after its picture shows.
+  The corner says "2 titles skipped".
+- **After a server that does not answer, only what is ready**
+  (`PlaylistEntry.isReady`: downloaded, or on a server that answers now)
+  until a picture shows, so a sleeping server costs 15 seconds once, not for
+  each of its titles.
+- **Nothing is skipped while paused**, nor in the background with nothing
+  allowed to play: a stream that fails then is asked for again on Play.
+- **The sleep timer at "the end of this"** ends there too: nothing else
+  starts, and the player says why. One that runs out while the player waits
+  for a server pauses it.
+- **Nothing left**: one message, no going round again.
+- **History**: a title that never showed a picture leaves no trace
+  (`PlaybackSession.started` and `stopped`, `savesPlace`), whatever it was
+  played from. A skipped one stays in the playlist and is tried next time.
+- Stories 66 to 87, through `dev/stand-in`. **Untried on a device**: a real
+  server going to sleep, and a skip with the device locked, where the
+  system may suspend the app if several titles in a row hang.
 
 ## Chapters, speed, quality, sleep timer and languages
 
@@ -1583,6 +1643,8 @@ server.**
   entries once, from a seed (`SeededGenerator`). An entry nothing online
   holds and not downloaded is stepped over, and the countdown card says
   so; when nothing after it can be played, the player says that and stops.
+  One that turns out not to play is skipped: see "A playlist skips what will
+  not play".
 - **One `PlaybackModel` plays it**, in a `PlaybackSitting` of source
   `.playlist`: see "Next and Previous". Previous goes back in the
   shuffled order of that sitting.
@@ -1601,7 +1663,7 @@ server.**
   a playlist's name.
 - `POTLUCK_PLAYLIST='Night;Big Buck;Elephants;<show>@s2;<show>@s1e3'`
   makes a playlist at launch in a debug build (the first part is its
-  name), `POTLUCK_OPEN_PLAYLIST=Night` opens its page, and with
+  name, the titles in the order given), `POTLUCK_OPEN_PLAYLIST=Night` opens its page, and with
   `POTLUCK_AUTOPLAY=1` plays it (`POTLUCK_SHUFFLE=1`,
   `POTLUCK_SHUFFLE_SEED=7`). `POTLUCK_START=-20` applies to every entry,
   which reaches each countdown; `POTLUCK_PLAYLIST_SKIP=8` presses Next
