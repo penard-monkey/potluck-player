@@ -1152,7 +1152,9 @@ since jumping past an episode can spoil a story.
 - **History**: a title that never showed a picture leaves no trace
   (`PlaybackSession.started` and `stopped`, `savesPlace`), whatever it was
   played from. A skipped one stays in the playlist and is tried next time.
-- Stories 66 to 87, through `dev/stand-in`. **Untried on a device**: a real
+- Stories 66 to 87, through `dev/stand-in`, and 88 to 90 (places are still
+  kept outside a playlist); 78 needs an iPad, since an iPhone simulator opens
+  no Picture in Picture window. **Untried on a device**: a real
   server going to sleep, and a skip with the device locked, where the
   system may suspend the app if several titles in a row hang.
 

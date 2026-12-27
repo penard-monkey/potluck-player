@@ -1,0 +1,29 @@
+# A show's episode, from the device: stopped partway, its place is saved, and
+# playing it again goes on from there.
+data=stand-in-show
+POTLUCK_TAB=downloads
+wait=12
+maybe=See All
+text=Potluck Test Show
+wait=1
+text=S1 E1
+wait=4
+player=playing
+wait=15
+player=press
+wait=1
+player=paused
+mark
+button=Close
+wait=2
+shot=closed
+text=S1 E1
+wait=3
+player=playing
+moved=3
+player=press
+wait=1
+button=Close
+wait=2
+shot=again
+unlogged=skipped, on to

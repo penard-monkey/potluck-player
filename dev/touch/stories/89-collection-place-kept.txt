@@ -1,0 +1,17 @@
+# A film of a collection, then Next: both have their places saved, and
+# nothing is skipped.
+POTLUCK_FROM_COLLECTION=Blender
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=120
+POTLUCK_PRESS=8:next
+wait=16
+player=playing
+player=press
+wait=1
+player=paused
+button=Close
+wait=2
+expect=Resume from 2:0
+shot=closed
+unlogged=skipped, on to
