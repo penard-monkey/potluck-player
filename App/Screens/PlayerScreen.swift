@@ -342,8 +342,11 @@ struct PlayerScreen: View {
             }
         case let .failed(text):
             message(text, systemImage: "exclamationmark.triangle") {
-                Button("Close") { app.closePlayback() }
-                    .buttonStyle(.bordered)
+                HStack(spacing: 12) {
+                    Button("Close") { app.closePlayback() }
+                    if playback.canGoNext { Button("Play Next") { playback.skipToNext() } }
+                }
+                .buttonStyle(.bordered)
             }
         case .playing, .paused, .ended:
             EmptyView()

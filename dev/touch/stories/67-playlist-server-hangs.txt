@@ -1,0 +1,14 @@
+# The same with a server that went to sleep: it takes connections and
+# answers nothing.
+through=a silent@14
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=20:next
+wait=60
+player=playing
+moving
+shot=after
+logged=skipped, on to entry 3 of 3

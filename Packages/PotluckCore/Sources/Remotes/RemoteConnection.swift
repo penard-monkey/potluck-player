@@ -527,6 +527,24 @@ public final class RemoteConnection: Sendable {
         }
     }
 
+    /// Whether the server sends the start of the stream at `url` within
+    /// `timeout`. Nothing more of it is read.
+    public func sendsData(at url: URL, timeout: Duration = .seconds(3)) async -> Bool {
+        guard let base = address.url, url.host() == base.host(), url.port == base.port, url.scheme == base.scheme else {
+            return false
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout.seconds
+        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        let session = URLSession(configuration: Self.sessionConfiguration())
+        defer { session.invalidateAndCancel() }
+        guard let (bytes, response) = try? await session.bytes(for: request),
+              let status = (response as? HTTPURLResponse)?.statusCode, (200 ..< 300).contains(status)
+        else { return false }
+        var iterator = bytes.makeAsyncIterator()
+        return await (try? iterator.next()) != nil
+    }
+
     /// A converted stream's segments: the master playlist at `url` is read,
     /// then the one variant it lists.
     public func hlsSegments(at url: URL, timeout: Duration = defaultTimeout) async throws -> HLSMediaPlaylist {

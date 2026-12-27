@@ -1,0 +1,17 @@
+# A playlist goes on to a film whose server has just stopped (it refuses
+# connections, and is still "reconnecting"): after 15 seconds the film is
+# skipped with a note, and the next one plays.
+through=a refuse@14
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=20:next
+wait=42
+shot=note
+player=playing
+moving
+shot=after
+logged=skipped, on to entry 3 of 3
+logged*1=On to one that plays

@@ -1,0 +1,16 @@
+# The same with the server back after some twenty seconds: the film carries
+# on from its place.
+through=a refuse@12-38
+through=b
+POTLUCK_PLAYLIST=Night;Large File;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SEEK=16:3000
+wait=70
+player=playing
+moving
+shot=after
+logged=, at 50:00
+logged=No other copy online; waiting
+unlogged=skipped, on to

@@ -101,7 +101,7 @@ extension AppModel {
             source = .playlist(id, shuffled: shuffle != nil)
             queue = shuffle.map { PlaybackQueue(rows: rows, shuffledWith: $0) } ?? PlaybackQueue(rows: rows)
         }
-        return queue.index(of: entry).map { PlaybackSitting(source: source, queue: queue, index: $0, seed: seed) }
+        return queue.index(of: entry).map { PlaybackSitting(source: source, queue: queue, index: $0, seed: seed, isByHand: true) }
     }
     #endif
 }

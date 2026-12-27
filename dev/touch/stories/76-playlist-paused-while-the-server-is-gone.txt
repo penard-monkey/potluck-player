@@ -1,0 +1,21 @@
+# Paused, a film whose server goes away is still there, paused, however long
+# it takes; Play waits for the server as usual, and it is back.
+through=a refuse@14-85
+through=b
+POTLUCK_PLAYLIST=Night;Large File;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+wait=6
+player=press
+player=paused
+wait=70
+player=paused
+still
+shot=still-paused
+wait=20
+player=press
+wait=8
+player=playing
+moving
+unlogged=skipped, on to

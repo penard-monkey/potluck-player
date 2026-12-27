@@ -1,0 +1,18 @@
+# A server goes to sleep with four of a playlist's films on it, the last of
+# them downloaded: the first is given its 15 seconds, the next two are passed
+# over, and the download plays, with its server gone. One note says it all.
+through=a silent@40
+through=b
+POTLUCK_DOWNLOAD=Subtitle Names@original
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Large File;Languages and Chapters;Subtitle Names
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=46:next
+wait=74
+player=playing
+moving
+shot=after
+logged=skipped, on to entry 5 of 5, stepping over 2 not available
+logged=from its download
+unlogged=Next in the list

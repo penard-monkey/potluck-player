@@ -192,6 +192,7 @@ struct TVPlayerScreen: View {
             message(text, systemImage: "exclamationmark.triangle") {
                 Button("Close") { app.closePlayback() }
                     .focused($focus, equals: .message)
+                if playback.canGoNext { Button("Play Next") { playback.skipToNext() } }
             }
         case .paused:
             if playback.ending == nil {

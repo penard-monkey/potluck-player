@@ -1,0 +1,15 @@
+# A film that comes slowly, but comes, is not skipped, though it takes more
+# than 15 seconds to start.
+through=a slow=30:Tears of Steel@0-22
+through=b
+POTLUCK_PLAYLIST=Night;Tears of Steel;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+wait=50
+player=playing
+moving
+shot=after
+logged=is still at it
+logged=Picture from
+unlogged=skipped, on to

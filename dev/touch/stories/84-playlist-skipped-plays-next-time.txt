@@ -1,0 +1,24 @@
+# A skipped film stays in the playlist as it was, with no place saved in it, and plays the next time.
+fresh
+through=a hang:Tears of Steel@0-50
+through=b
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_PRESS=8:next
+wait=38
+player=playing
+button=Close
+wait=2
+expect=Tears of Steel
+shot=playlist
+text=Tears of Steel
+wait=2
+gone=Resume from
+shot=film
+wait=12
+button=Play
+wait=8
+player=playing
+moving
+logged*1=skipped, on to entry 3 of 3

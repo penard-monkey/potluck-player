@@ -90,6 +90,12 @@ public protocol Player: AnyObject {
     var nightMode: Bool { get }
 
     func setNightMode(_ isOn: Bool)
+
+    /// A number that changes whenever the engine takes in more of the
+    /// stream, to tell a slow server from a dead one. It means nothing by
+    /// itself. Nil while the engine cannot say: before the stream has
+    /// opened, or never.
+    func intake() async -> Double?
 }
 
 /// What an engine that cannot do these gets: one sound track it does not
@@ -114,6 +120,7 @@ extension Player {
     public var offersNightMode: Bool { false }
     public var nightMode: Bool { false }
     public func setNightMode(_: Bool) {}
+    public func intake() async -> Double? { nil }
 }
 
 /// A subtitle file on the device that goes with a stream: one the server

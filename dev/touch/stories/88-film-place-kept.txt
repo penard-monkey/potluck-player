@@ -1,0 +1,26 @@
+# A film played as itself: closed partway its place is saved, it resumes from
+# there, and ended without closing the player its place is saved too.
+POTLUCK_OPEN=Big Buck
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=0
+POTLUCK_SEEK=6:300
+wait=12
+player=playing
+player=press
+wait=1
+player=paused
+button=Close
+wait=2
+expect=Resume from 5:0
+shot=closed
+text=Resume from
+wait=4
+player=playing
+moving
+player=press
+wait=1
+player=paused
+button=Close
+wait=2
+expect=Resume from 5:
+shot=resumed

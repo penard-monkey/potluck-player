@@ -106,6 +106,9 @@ struct MiniPlayer: View {
         case nil:
             break
         }
+        if playback.skippedShown > 0, playback.phase == .loading || playback.phase == .playing {
+            return ("forward.end.fill", playback.skippedShown == 1 ? "1 title skipped" : "\(playback.skippedShown) titles skipped")
+        }
         switch playback.phase {
         case .loading: return (nil, "")
         case .waiting: return ("wifi.slash", "Waiting for a server")
