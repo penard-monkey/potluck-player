@@ -1,0 +1,24 @@
+# From a show's episodes in a playlist there is a way to the show's own page.
+# Taken out of the playlist there, the page it came from says so.
+through=a show
+through=b
+POTLUCK_PLAYLIST=Night;Potluck Test Show;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+wait=14
+text=Potluck Test Show
+wait=2
+expect=4 episodes in this playlist
+button=Go to Show
+wait=2
+gone=4 episodes in this playlist
+expect=Season 2
+shot=show
+button=Add to Playlist
+wait=1
+shot=menu
+button=Night
+wait=2
+button=BackButton
+wait=2
+expect=No longer in this playlist
+shot=no-longer

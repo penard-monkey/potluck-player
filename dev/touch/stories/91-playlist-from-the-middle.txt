@@ -1,0 +1,35 @@
+# The button at the end of a playlist's row plays the playlist from there on:
+# Next goes to what is below the row, Previous to what is above it. The row
+# itself still opens the film's page.
+POTLUCK_PLAYLIST=Night;Big Buck;Elephants;Tears of Steel
+POTLUCK_OPEN_PLAYLIST=Night
+wait=12
+shot=page
+button=Play from here: Elephants Dream
+wait=6
+player=playing
+expect=Elephants Dream
+player=press
+button=Next
+wait=6
+player=playing
+expect=Tears of Steel
+player=press
+button=Previous
+wait=2
+player=press
+button=Previous
+wait=6
+expect=Elephants Dream
+player=press
+button=Close
+wait=1
+text=Tears of Steel
+wait=2
+expect=Tears of Steel
+gone=Play from here: Big Buck Bunny
+expect=More Like This
+shot=film
+logged=from a row, entry 2
+logged=Next: entry 3 of 3
+logged=Previous: entry 2 of 3

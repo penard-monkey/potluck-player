@@ -455,6 +455,36 @@ final class Touch: XCTestCase {
             case "swipe":
                 if value == "down" { app.swipeDown() } else { app.swipeUp() }
                 Thread.sleep(forTimeInterval: 0.6)
+            case "row":
+                // row=Big Buck>left swipes that row of a list, as to take it
+                // out; row=Sintel>Big Buck drags it by its handle, the list
+                // being edited, to where the other row is.
+                let ends = value.components(separatedBy: ">")
+                func cell(_ name: String) -> XCUIElement {
+                    app.cells.containing(NSPredicate(format: "label BEGINSWITH[c] %@", name)).firstMatch
+                }
+                guard ends.count == 2, cell(ends[0]).waitForExistence(timeout: 5) else { return XCTFail("No row for \"\(step)\"") }
+                if ends[1] == "left" {
+                    cell(ends[0]).swipeLeft()
+                } else {
+                    let handle = cell(ends[0]).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -30, dy: 0))
+                    let to = cell(ends[1]).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -30, dy: 0))
+                    handle.press(forDuration: 0.6, thenDragTo: to, withVelocity: 200, thenHoldForDuration: 0.5)
+                }
+                Thread.sleep(forTimeInterval: 1)
+            case "order":
+                // order=Big Buck>Sintel fails unless the first is above the
+                // second on the page.
+                let ends = value.components(separatedBy: ">")
+                func top(_ name: String) -> CGFloat? {
+                    let named = NSPredicate(format: "label BEGINSWITH[c] %@", name)
+                    let found = app.staticTexts.matching(named).firstMatch
+                    return found.waitForExistence(timeout: 5) ? found.frame.minY : nil
+                }
+                guard ends.count == 2, let first = top(ends[0]), let second = top(ends[1]), first < second else {
+                    keepPicture("failed")
+                    return XCTFail("\(step): they are not in that order")
+                }
             case "wait":
                 Thread.sleep(forTimeInterval: Double(value) ?? 1)
             case "shot":

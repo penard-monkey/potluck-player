@@ -173,6 +173,40 @@ extension AppModel {
         begin(entry, at: position, sitting: sitting)
     }
 
+    /// Plays a playlist in its order from one of its rows on: from the first
+    /// of what the row holds that can be played now, or from `episode`.
+    /// What plays in the corner already, in the same playlist and going on
+    /// the same way, is brought back. `shuffled`, what comes after it is
+    /// shuffled anew each time, and nothing above it plays.
+    func playPlaylist(_ id: PlaylistID, from item: PlaylistItemID, episode: MovieID? = nil, shuffled: Bool = false) {
+        guard playback == nil || isPlayerMini else { return }
+        let rows = rows(in: id)
+        #if DEBUG
+        let seed = shuffled ? Self.shuffleSeed ?? UInt64.random(in: 0 ... .max) : nil
+        #else
+        let seed = shuffled ? UInt64.random(in: 0 ... .max) : nil
+        #endif
+        guard let start = PlaybackQueue.start(
+            in: rows, from: item, episode: episode, shuffledWith: seed, current: playlistCatalog.current
+        ) else {
+            Log.playback("Nothing of that row can be played now")
+            return
+        }
+        if !shuffled, let model = playback, let sitting = model.sitting, sitting.source == .playlist(id, shuffled: false),
+           // In the list twice, it may be the other one that plays.
+           rows.flatMap(\.entries).count(where: { $0.id == start.entry.id }) == 1
+           || sitting.queue.continues(from: sitting.index, as: start.queue, from: start.index),
+           !makeWay(for: start.entry) { return }
+        Log.playback("Playing a playlist of \(start.queue.entries.count)\(shuffled ? ", shuffled" : "") from a row, entry \(start.index + 1)")
+        let sitting = PlaybackSitting(
+            source: .playlist(id, shuffled: shuffled), queue: start.queue, index: start.index, seed: seed, from: item,
+            first: shuffled ? start.entry.id : nil
+        )
+        let position = startPosition(for: start.entry)
+        guard makeWay() else { return }
+        begin(start.entry, at: position, sitting: sitting)
+    }
+
     /// Where a playlist's entry starts: where it was stopped partway
     /// through, else its start.
     func startPosition(for entry: PlaylistEntry) -> TimeInterval {

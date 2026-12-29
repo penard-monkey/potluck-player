@@ -1,0 +1,50 @@
+# With a row's film in the corner, its button brings it back where it is;
+# another row's takes its place, and the first keeps its own. Shuffled, a
+# row's button puts the playlist in order.
+POTLUCK_PLAYLIST=Night;Big Buck;Elephants;Tears of Steel
+POTLUCK_OPEN_PLAYLIST=Night
+wait=12
+button=Play from here: Big Buck Bunny
+wait=6
+player=press
+scrub=thumb>0.4
+player=press
+wait=2
+slide=0.5:0.3>0.5:0.75
+mini=playing
+shot=in-the-corner
+mark
+button=Play from here: Big Buck Bunny
+wait=1
+mini=none
+player=playing
+moved=0
+slide=0.5:0.3>0.5:0.75
+mini=playing
+mark
+button=Play from here: Elephants Dream
+wait=6
+mini=none
+expect=Elephants Dream
+slide=0.5:0.3>0.5:0.75
+mini=playing
+button=Play from here: Big Buck Bunny
+wait=6
+player=press
+expect=Big Buck Bunny
+moved=0
+button=Close
+wait=1
+button=Shuffle
+wait=6
+slide=0.5:0.3>0.5:0.75
+mini=playing
+button=Play from here: Elephants Dream
+wait=6
+mini=none
+expect=Elephants Dream
+player=press
+button=Next
+wait=6
+expect=Tears of Steel
+logged*4=from a row, entry

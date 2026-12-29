@@ -171,6 +171,37 @@ public struct PlaybackQueue: Sendable, Equatable {
         entries = rows.flatMap(\.entries).filter { seen.insert($0.id).inserted }
     }
 
+    /// The playlist's rows as they play from the row saved as `item` on:
+    /// that row and everything below it, each once, after what is above. A
+    /// title both above and below keeps its place below, so nothing under
+    /// the row is left out for having come before it. With no such row, the
+    /// same as with none named.
+    public init(rows: [PlaylistRow], from item: PlaylistItemID?) {
+        guard let item, let row = rows.firstIndex(where: { $0.item == item }) else {
+            self.init(rows: rows)
+            return
+        }
+        let onwards = PlaybackQueue(rows: Array(rows[row...])).entries
+        let below = Set(onwards.map(\.id))
+        self.init(entries: PlaybackQueue(rows: Array(rows[..<row])).entries.filter { !below.contains($0.id) } + onwards)
+    }
+
+    /// `first`, in the row saved as `item`, then only what comes after it in
+    /// the playlist, shuffled once with `seed`: the rest of its row together
+    /// with the rows below, each once, and nothing that is only above. Nil
+    /// when the playlist no longer has it.
+    public init?(rows: [PlaylistRow], from item: PlaylistItemID, startingWith first: MovieID, shuffledWith seed: UInt64) {
+        guard let row = rows.firstIndex(where: { $0.item == item }),
+              let start = rows[row].entries.firstIndex(where: { $0.allIDs.contains(first) })
+        else { return nil }
+        let entry = rows[row].entries[start]
+        var seen: Set<MovieID> = [entry.id]
+        let after = (rows[row].entries.dropFirst(start + 1) + rows[(row + 1)...].flatMap(\.entries))
+            .filter { seen.insert($0.id).inserted }
+        var generator = SeededGenerator(seed: seed)
+        entries = [entry] + after.shuffled(using: &generator)
+    }
+
     /// The same, shuffled once with `seed`: the same seed gives the same
     /// order on every device and every run.
     public init(rows: [PlaylistRow], shuffledWith seed: UInt64) {
@@ -237,6 +268,70 @@ public struct PlaybackQueue: Sendable, Equatable {
             skipped.append(current(entry) ?? entry)
         }
         return Step(next: nil, entry: nil, skipped: skipped)
+    }
+}
+
+extension PlaybackQueue {
+    /// Where a playlist played from one of its rows begins.
+    public struct Start: Sendable, Equatable {
+        public let queue: PlaybackQueue
+        public let index: Int
+        /// The entry as it is now.
+        public let entry: PlaylistEntry
+    }
+
+    /// Playing a playlist from the row saved as `item`: from the first of
+    /// what the row holds that can be played now, or from its episode
+    /// `episode` alone when one is named. With a `seed`, what comes after it
+    /// is shuffled and what is above is left out. Nil when that cannot be
+    /// played, or the playlist no longer has it.
+    public static func start(
+        in rows: [PlaylistRow], from item: PlaylistItemID, episode: MovieID? = nil, shuffledWith seed: UInt64? = nil,
+        current: (PlaylistEntry) -> PlaylistEntry? = { $0 }
+    ) -> Start? {
+        guard let row = rows.first(where: { $0.item == item }) else { return nil }
+        for entry in row.entries where episode.map(entry.allIDs.contains) ?? true {
+            guard let fresh = current(entry), fresh.isPlayable else { continue }
+            let queue = if let seed {
+                PlaybackQueue(rows: rows, from: item, startingWith: entry.id, shuffledWith: seed)
+            } else {
+                PlaybackQueue(rows: rows, from: item)
+            }
+            if let queue, let index = queue.index(of: entry) { return Start(queue: queue, index: index, entry: fresh) }
+        }
+        return nil
+    }
+
+    /// True when `other` goes on from its entry at `otherIndex` as this one
+    /// does from `index`.
+    public func continues(from index: Int, as other: PlaybackQueue, from otherIndex: Int) -> Bool {
+        entries.dropFirst(index + 1).map(\.id) == other.entries.dropFirst(otherIndex + 1).map(\.id)
+    }
+}
+
+/// An episode of a show as a playlist holds it.
+public struct PlaylistEpisode: Sendable, Equatable, Identifiable {
+    public let episode: EpisodeEntry
+    public let show: ShowEntry
+    /// The row it is in: the show, its season, or itself.
+    public let item: PlaylistItemID
+
+    public var id: MovieID { episode.id }
+}
+
+extension [PlaylistRow] {
+    /// The show's episodes among these rows, however they got in, in the
+    /// rows' order and each once.
+    public func episodes(of show: ShowID) -> [PlaylistEpisode] {
+        var seen: Set<MovieID> = []
+        return flatMap { row in
+            row.entries.compactMap { entry in
+                guard case let .episode(episode, of) = entry, of.show.allIDs.contains(show),
+                      seen.insert(episode.id).inserted
+                else { return nil }
+                return PlaylistEpisode(episode: episode, show: of, item: row.item)
+            }
+        }
     }
 }
 

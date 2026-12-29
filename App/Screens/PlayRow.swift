@@ -28,12 +28,21 @@ struct PlayRow<Picture: View>: View {
     /// Its downloaded versions, and those on their way: the best first.
     let downloads: [Download]
     let pictureWidth: CGFloat
+    /// In a playlist: also buttons that play it on from here, in its order
+    /// (`play`) and shuffled.
+    var shuffleFromHere: (() -> Void)?
     let play: () -> Void
     let setPlayed: (Bool) -> Void
     @ViewBuilder let picture: Picture
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        // Three buttons beside a narrow row would leave its name no room.
+        let isStacked = shuffleFromHere != nil && (pictureWidth < 100 || typeSize.isAccessibilitySize)
+        let layout = isStacked
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        layout {
             Button(action: play) {
                 HStack(alignment: .top, spacing: 12) {
                     framedPicture
@@ -81,18 +90,23 @@ struct PlayRow<Picture: View>: View {
             .buttonStyle(.plain)
             .disabled(reason != nil)
 
-            Button {
-                setPlayed(!isPlayed)
-            } label: {
-                Image(systemName: isPlayed ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isPlayed ? AnyShapeStyle(.green) : AnyShapeStyle(.tertiary))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                if let shuffleFromHere {
+                    FromHereButtons(title: heading, isPlayable: reason == nil, play: play, shuffle: shuffleFromHere)
+                }
+                Button {
+                    setPlayed(!isPlayed)
+                } label: {
+                    Image(systemName: isPlayed ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isPlayed ? AnyShapeStyle(.green) : AnyShapeStyle(.tertiary))
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isPlayed ? "Mark as Unwatched" : "Mark as Watched")
+                .accessibilityLabel(isPlayed ? "Watched. Mark as unwatched" : "Mark as watched")
             }
-            .buttonStyle(.plain)
-            .help(isPlayed ? "Mark as Unwatched" : "Mark as Watched")
-            .accessibilityLabel(isPlayed ? "Watched. Mark as unwatched" : "Mark as watched")
         }
         .padding(.vertical, 10)
     }
@@ -119,5 +133,48 @@ struct PlayRow<Picture: View>: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// At the end of a playlist's row: play the playlist from there on, in its
+/// order, or shuffled after it. Greyed when nothing of the row can be played
+/// now.
+struct FromHereButtons: View {
+    let title: String
+    let isPlayable: Bool
+    let play: () -> Void
+    let shuffle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            button("Play from Here", spoken: "Play from here", systemImage: "play.circle", action: play)
+            button("Shuffle from Here", spoken: "Shuffle from here", systemImage: "shuffle.circle", action: shuffle)
+        }
+    }
+
+    private func button(_ name: String, spoken: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.title2)
+                .foregroundStyle(isPlayable ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        // Its own target beside the row's in a list.
+        .buttonStyle(.borderless)
+        .disabled(!isPlayable)
+        .help(name)
+        .accessibilityLabel("\(spoken): \(title)")
+    }
+}
+
+/// The same two in a row's held menu.
+struct FromHereItems: View {
+    let play: () -> Void
+    let shuffle: () -> Void
+
+    var body: some View {
+        Button("Play from Here", systemImage: "play", action: play)
+        Button("Shuffle from Here", systemImage: "shuffle", action: shuffle)
     }
 }

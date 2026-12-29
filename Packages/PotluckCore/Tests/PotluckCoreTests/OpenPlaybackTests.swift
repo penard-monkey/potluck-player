@@ -71,6 +71,25 @@ import Testing
         #expect(older.position == 95)
     }
 
+    /// A playlist played from one of its rows keeps the row; one noted by an
+    /// earlier version has none and still loads.
+    @Test func theRowAPlaylistWasPlayedFromIsKept() throws {
+        let file = F.temporaryDirectory().appending(path: "open-playback.json")
+        let night = PlaylistID(rawValue: "night")
+        let open = open(try film(), list: .playlist(night, seed: nil, from: .film(.tmdb("10378"))))
+        try open.save(to: file)
+        #expect(OpenPlayback.load(from: file) == open)
+        let shuffled = self.open(try film(), list: .playlist(night, seed: 7, from: .film(.tmdb("9761")), first: .tmdb("9761")))
+        try shuffled.save(to: file)
+        #expect(OpenPlayback.load(from: file) == shuffled)
+        let whole = #"{"position":30,"title":{"film":{"_0":"tmdb:10378"}},"savedAt":1,"isMini":false,"list":{"playlist":{"_0":"night","seed":7}}}"#
+        try Data(whole.utf8).write(to: file)
+        #expect(OpenPlayback.load(from: file)?.list == .playlist(night, seed: 7))
+        let older = #"{"position":30,"title":{"film":{"_0":"tmdb:10378"}},"savedAt":1,"isMini":false,"list":{"playlist":{"_0":"night"}}}"#
+        try Data(older.utf8).write(to: file)
+        #expect(OpenPlayback.load(from: file)?.list == .playlist(night, seed: nil))
+    }
+
     @Test func aFileThatIsNotOneIsNothing() throws {
         let file = F.temporaryDirectory().appending(path: "open-playback.json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

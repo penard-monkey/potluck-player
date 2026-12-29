@@ -1,0 +1,48 @@
+# From one of a show's episodes in the playlist: it plays first, then the
+# show's later ones shuffled with the film below. Ended and started again, it
+# goes on in the same order.
+data=playlist-with-a-repeat
+POTLUCK_SHUFFLE_SEED=7
+through=a show
+through=b
+wait=14
+text=Night
+wait=2
+text=Potluck Test Show
+wait=2
+button=Shuffle from here: S2 E1 · Back Again
+wait=6
+player=playing
+expect=S2 E1
+player=press
+button=Next
+wait=6
+player=playing
+player=press
+wait=3
+expect=Elephants Dream
+shot=second
+relaunch
+wait=9
+player=paused
+expect=Elephants Dream
+shot=back
+player=press
+wait=5
+player=playing
+player=press
+button=Next
+wait=6
+player=press
+expect=S2 E2
+shot=third
+button=Next
+wait=6
+player=press
+shot=fourth
+button=Previous
+wait=2
+logged=of 5, shuffled from a row, entry 1
+logged=Next: entry 2 of 5
+logged=Next: entry 3 of 5
+logged=Next: entry 4 of 5

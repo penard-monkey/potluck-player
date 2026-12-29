@@ -16,11 +16,13 @@ public struct OpenPlayback: Codable, Sendable, Equatable {
         case episode(MovieID, show: ShowID)
     }
 
-    /// The list it was played in. A shuffled one has the seed of its order.
+    /// The list it was played in. A shuffled one has the seed of its order;
+    /// a playlist played from one of its rows, that row; one shuffled from
+    /// there, also what it started with.
     public enum List: Codable, Sendable, Equatable {
         case show
         case collection(CollectionID, seed: UInt64?)
-        case playlist(PlaylistID, seed: UInt64?)
+        case playlist(PlaylistID, seed: UInt64?, from: PlaylistItemID? = nil, first: MovieID? = nil)
     }
 
     public let title: Title

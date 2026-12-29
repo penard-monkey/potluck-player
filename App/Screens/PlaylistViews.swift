@@ -161,11 +161,12 @@ extension PlaylistRow {
         }
     }
 
-    /// The route to the title's page.
-    var route: Route? {
+    /// What the row opens: a film's page, or the episodes of the show that
+    /// are in this playlist.
+    func route(in playlist: PlaylistID) -> Route? {
         switch self {
         case let .film(entry, _): .title(entry.id)
-        case let .show(show, _), let .season(_, show, _), let .episode(_, show, _): .show(show.id)
+        case let .show(show, _), let .season(_, show, _), let .episode(_, show, _): .playlistShow(playlist, show.id)
         case .missing: nil
         }
     }

@@ -29,6 +29,10 @@ struct PlaybackSitting: Equatable {
     var covered: Set<MovieID> = []
     /// What a shuffled list was shuffled with, to make its order again.
     var seed: UInt64?
+    /// The playlist's row it was played from, to make its order again.
+    var from: PlaylistItemID?
+    /// What a playlist shuffled from that row started with.
+    var first: MovieID?
     /// The person asked for this very entry, with Previous or by playing
     /// one brought back at launch: it is not skipped for not starting.
     var isByHand = false
@@ -39,7 +43,7 @@ struct PlaybackSitting: Equatable {
         let own = Set(entry.allIDs)
         return PlaybackSitting(
             source: source, queue: queue, index: index, covered: covered.union(ids.filter { !own.contains($0) }),
-            seed: seed, isByHand: byHand
+            seed: seed, from: from, first: first, isByHand: byHand
         )
     }
 
