@@ -1,0 +1,13 @@
+# A film is here at 480p, at 1080p and as sound alone: the size picked is the
+# version that plays, though another has the better picture.
+data=picked-sizes
+POTLUCK_QUALITY=1.5mbps
+POTLUCK_OPEN=Tears of Steel
+POTLUCK_AUTOPLAY=1
+wait=14
+player=playing
+expect=From your downloads
+moving
+shot=playing
+logged=from its download (480p)
+unlogged=from its download (1080p)

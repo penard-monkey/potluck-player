@@ -9,10 +9,8 @@ import Merging
 import Remotes
 import WatchHistory
 
-/// A playlist this device keeps downloaded: what it holds now and what is
-/// added to it later, all at one size.
-public struct KeptPlaylist: Codable, Sendable, Equatable, Identifiable {
-    public let playlist: PlaylistID
+/// One size a playlist is kept downloaded at, and how far that has come.
+public struct KeptSize: Codable, Sendable, Equatable {
     public let quality: DownloadQuality
     /// The sound a converted download keeps.
     public let sound: DownloadSound
@@ -26,10 +24,7 @@ public struct KeptPlaylist: Codable, Sendable, Equatable, Identifiable {
     /// once that is queued, so nothing is fetched a second time by itself.
     var asksForEveryTitle: Bool?
 
-    public var id: PlaylistID { playlist }
-
-    init(playlist: PlaylistID, quality: DownloadQuality, sound: DownloadSound) {
-        self.playlist = playlist
+    init(quality: DownloadQuality, sound: DownloadSound) {
         self.quality = quality
         self.sound = sound
     }
@@ -46,6 +41,52 @@ public struct KeptPlaylist: Codable, Sendable, Equatable, Identifiable {
             if !ids.isEmpty { handled[row.item, default: []].formUnion(ids) }
         }
         return new
+    }
+}
+
+/// A playlist this device keeps downloaded: what it holds now and what is
+/// added to it later, at one size or at two.
+///
+/// Saved as versions up to 0.9.5 did, with the first size's fields beside the
+/// playlist's, and the second, which they did not have, in a field of its own.
+public struct KeptPlaylist: Codable, Sendable, Equatable, Identifiable {
+    /// How many sizes one can be kept at.
+    public static let most = 2
+
+    public let playlist: PlaylistID
+    /// One or two, the lighter first: every title is fetched at the first
+    /// before any is at the second.
+    public internal(set) var sizes: [KeptSize]
+
+    public var id: PlaylistID { playlist }
+    public var qualities: [DownloadQuality] { sizes.map(\.quality) }
+
+    init(playlist: PlaylistID, sizes: [KeptSize]) {
+        self.playlist = playlist
+        self.sizes = sizes.sorted { $0.quality.rank < $1.quality.rank }
+    }
+
+    /// Which titles a size asks for: with two, sound alone does not pass for
+    /// a picture.
+    func scope(of size: KeptSize) -> DownloadScope {
+        size.asksForEveryTitle == true ? .everyTitle : sizes.count > 1 ? .missingSize : .missing
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case playlist, second
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let second = try container.decodeIfPresent(KeptSize.self, forKey: .second)
+        self.init(playlist: try container.decode(PlaylistID.self, forKey: .playlist), sizes: [try KeptSize(from: decoder)] + (second.map { [$0] } ?? []))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try sizes[0].encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(playlist, forKey: .playlist)
+        if sizes.count > 1 { try container.encode(sizes[1], forKey: .second) }
     }
 }
 
@@ -72,20 +113,39 @@ public actor KeptPlaylists {
         broadcast.stream(startingWith: kept)
     }
 
-    /// Keeps a playlist downloaded at this size from now on. Nothing is
-    /// queued yet: `pickUp` does that, for what it holds now as for what is
-    /// added later. Kept already, it starts over at the new size; what is
-    /// downloaded stays as it is.
+    /// Keeps a playlist downloaded at these sizes from now on, one or two.
+    /// Nothing is queued yet: `pickUp` does that, for what it holds now as
+    /// for what is added later. Kept already, it starts over at the new
+    /// sizes; what is downloaded stays as it is.
     ///
     /// `scope` is for what it holds now: whether titles here at another size
-    /// are fetched at this one too. What comes later is only ever fetched
-    /// when the device has no version of it.
+    /// are fetched at these too. What comes later is only ever fetched when
+    /// the device has no version of it that will do.
     public func keep(
+        _ playlist: PlaylistID, at qualities: [DownloadQuality], sound: DownloadSound = .myLanguages, scope: DownloadScope = .missing
+    ) {
+        let sizes = DownloadQuality.lighterFirst(qualities).prefix(KeptPlaylist.most).map { quality in
+            var size = KeptSize(quality: quality, sound: sound)
+            if scope == .everyTitle { size.asksForEveryTitle = true }
+            return size
+        }
+        guard !sizes.isEmpty else { return }
+        kept[playlist] = KeptPlaylist(playlist: playlist, sizes: sizes)
+        changed()
+    }
+
+    /// Keeps a playlist at `quality` beside the one size it is kept at, which
+    /// goes on as it was: what was seen to at that one is not fetched again.
+    public func keepAlso(
         _ playlist: PlaylistID, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, scope: DownloadScope = .missing
     ) {
-        var new = KeptPlaylist(playlist: playlist, quality: quality, sound: sound)
-        if scope == .everyTitle { new.asksForEveryTitle = true }
-        kept[playlist] = new
+        guard let before = kept[playlist], before.sizes.count < KeptPlaylist.most, !before.qualities.contains(quality) else {
+            keep(playlist, at: [quality], sound: sound, scope: scope)
+            return
+        }
+        var size = KeptSize(quality: quality, sound: sound)
+        if scope == .everyTitle { size.asksForEveryTitle = true }
+        kept[playlist] = KeptPlaylist(playlist: playlist, sizes: before.sizes + [size])
         changed()
     }
 
@@ -102,7 +162,7 @@ public actor KeptPlaylists {
     }
 
     /// Queues what the kept playlists hold that was not seen to yet, each
-    /// at its playlist's size. Call it when a playlist or the catalog
+    /// at its playlist's sizes. Call it when a playlist or the catalog
     /// changes. A playlist that was deleted is no longer kept.
     ///
     /// `existing` gives every download on the device; `queue` adds
@@ -117,16 +177,20 @@ public actor KeptPlaylists {
         for before in kept.values.sorted(by: { $0.playlist < $1.playlist }) {
             let items = playlists.items(in: before.playlist)
             var after = before
-            let new = after.takeNew(items: items, rows: catalog.rows(for: items))
-            guard after != before else { continue }
-            after.asksForEveryTitle = nil
-            if !new.isEmpty {
+            let rows = catalog.rows(for: items)
+            // Every title at the first size, then every title at the second.
+            for index in after.sizes.indices {
+                let size = before.sizes[index]
+                let new = after.sizes[index].takeNew(items: items, rows: rows)
+                guard after.sizes[index] != size else { continue }
+                after.sizes[index].asksForEveryTitle = nil
+                guard !new.isEmpty else { continue }
                 let batch = PlaylistBatch(
-                    new, at: before.quality, sound: before.sound, existing: await existing(),
-                    scope: before.asksForEveryTitle == true ? .everyTitle : .missing, detail: detail
+                    new, at: size.quality, sound: size.sound, existing: await existing(), scope: before.scope(of: size), detail: detail
                 )
                 if !batch.isEmpty { await queue(batch) }
             }
+            guard after != before else { continue }
             // Noted once queued, so that nothing is lost if the app stops in
             // between; and only when nobody changed it meanwhile.
             guard kept[before.playlist] == before else { continue }

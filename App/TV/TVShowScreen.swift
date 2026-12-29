@@ -99,7 +99,7 @@ struct TVShowScreen: View {
                         )
                     }
                     // Select held: the sizes to play at until the app quits.
-                    .contextMenu { PlayAtItems(file: PlayableFile(next.episode)) { app.play(next.episode, of: entry) } }
+                    .contextMenu { PlayAtItems(next.episode) { app.play(next.episode, of: entry) } }
                 }
                 Button {
                     app.setPlayed(!isWatched, for: entry.episodes)
@@ -355,7 +355,7 @@ struct TVEpisodeCard: View {
                     Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
                 }
                 Menu("Play At") {
-                    PlayAtItems(file: PlayableFile(episode), play: play)
+                    PlayAtItems(episode, play: play)
                 }
             }
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {

@@ -1,0 +1,21 @@
+# In a playlist the stream of the size picked stops partway, its server gone:
+# the film goes on from the closest download, from its place, and is not
+# skipped.
+data=picked-sizes
+through=a refuse@12
+through=b
+POTLUCK_QUALITY=3mbps
+POTLUCK_PLAYLIST=Night;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_SEEK=18:480
+wait=45
+player=playing
+expect=From your downloads
+moving
+shot=playing
+logged*1=does not play it; carrying on from a download
+logged=from its download (1080p) at 8:
+unlogged=skipped, on to
+unlogged=No other copy online

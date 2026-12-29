@@ -205,7 +205,7 @@ struct ShowDetailScreen: View {
             // Held, the sizes to play at until the app quits.
             .contextMenu {
                 if episode.isPlayable {
-                    PlayAtItems(file: PlayableFile(episode)) { app.play(episode, of: entry) }
+                    PlayAtItems(episode) { app.play(episode, of: entry) }
                 }
             }
 
@@ -471,7 +471,7 @@ struct EpisodeRow: View {
                     Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
                 }
                 Menu("Play At") {
-                    PlayAtItems(file: PlayableFile(episode), play: play)
+                    PlayAtItems(episode, play: play)
                 }
             }
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {

@@ -49,7 +49,10 @@ extension Download {
     /// How much picture it has, by the number of lines its shape would have
     /// on a full screen: the file's, or the conversion's when that is less.
     /// An original from before the size was noted counts as the most.
-    private var pictureClass: Int {
+    var pictureClass: Int { pictureClass(at: effectiveQuality) }
+
+    /// The same, had its file been downloaded at `quality`.
+    private func pictureClass(at quality: DownloadQuality) -> Int {
         func lines(_ width: Int, _ height: Int) -> Int {
             switch max(height, width * 9 / 16) {
             case 1600...: 2160
@@ -59,13 +62,22 @@ extension Download {
             }
         }
         let file = (sourceWidth != nil || sourceHeight != nil) ? lines(sourceWidth ?? 0, sourceHeight ?? 0) : 2160
-        switch effectiveQuality {
+        switch quality {
         case .audio: return 0
         case .original: return file
         case .p480: return min(file, 480)
         case .p720: return min(file, 720)
         case .p1080: return min(file, 1080)
         }
+    }
+
+    /// Whether it does for a playlist that keeps `quality` beside another
+    /// size: sound alone is only met by sound alone, and a picture by one at
+    /// least as good, never by sound alone.
+    public func meets(_ quality: DownloadQuality) -> Bool {
+        if quality == .audio || effectiveQuality == .audio { return quality == effectiveQuality }
+        let (mine, wanted) = ([pictureClass, effectiveQuality.rank], [pictureClass(at: quality), quality.rank])
+        return !mine.lexicographicallyPrecedes(wanted)
     }
 
     /// The place of its sound among `languages`, the person's: the lower
@@ -90,14 +102,7 @@ extension Download {
     /// languages, and the newer. Sound alone comes after any picture.
     fileprivate func plays(before other: Download, languages: [String]) -> Bool {
         func key(_ download: Download) -> [Int] {
-            let size: Int = switch download.effectiveQuality {
-            case .original: 4
-            case .p1080: 3
-            case .p720: 2
-            case .p480: 1
-            case .audio: 0
-            }
-            return [download.pictureClass, size, -download.soundRank(in: languages)]
+            [download.pictureClass, download.effectiveQuality.rank, -download.soundRank(in: languages)]
         }
         let (mine, theirs) = (key(self), key(other))
         if mine != theirs { return theirs.lexicographicallyPrecedes(mine) }
@@ -155,6 +160,10 @@ public enum DownloadScope: Sendable, Hashable {
     /// Those with no version at all: a title that has any counts as
     /// downloaded, so nothing is kept twice by surprise.
     case missing
+    /// Those with no version that does for the size (`Download.meets`): what
+    /// a playlist kept at two sizes asks for, so that the sound alone does
+    /// not pass for the picture, nor the smaller picture for the larger.
+    case missingSize
     /// Every title that lacks the version asked for.
     case everyTitle
 }
@@ -173,10 +182,15 @@ struct DownloadsThere {
     }
 
     /// Whether the title known by `ids` needs nothing. `quality` is what the
-    /// size resolves to for its file.
-    func has(_ ids: [MovieID], at quality: DownloadQuality) -> Bool {
+    /// size `asked` resolves to for its file.
+    func has(_ ids: [MovieID], at quality: DownloadQuality, asked: DownloadQuality) -> Bool {
         ids.contains(where: planned.contains) || existing.contains {
-            $0.covers(ids) && (scope == .missing || $0.isVersion(quality, sound: sound))
+            guard $0.covers(ids) else { return false }
+            return switch scope {
+            case .missing: true
+            case .missingSize: $0.meets(asked) || $0.meets(quality) || $0.isVersion(quality, sound: sound)
+            case .everyTitle: $0.isVersion(quality, sound: sound)
+            }
         }
     }
 

@@ -1,0 +1,32 @@
+# Play held in a playlist, 1.5 Mbps chosen: a film here at 480p, 1080p and as
+# sound alone plays its 480p, one here as sound alone streams with its
+# picture, and so does one that is not here.
+data=picked-sizes
+POTLUCK_PLAYLIST=Night;Tears of Steel;Elephants;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+wait=14
+press=Play
+wait=1
+shot=menu
+text=1.5 Mbps
+wait=4
+player=playing
+expect=From your downloads
+shot=first
+player=playing
+player=press
+button=Next
+wait=8
+player=playing
+gone=From your downloads
+gone=Audio Only
+shot=second
+player=playing
+player=press
+button=Next
+wait=8
+player=playing
+gone=From your downloads
+shot=third
+logged*1=from its download (480p)
+logged*1=from its download

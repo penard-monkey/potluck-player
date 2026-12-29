@@ -1,0 +1,24 @@
+# The same with Shuffle held, whichever film comes first.
+data=picked-sizes
+POTLUCK_PLAYLIST=Night;Tears of Steel;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+wait=14
+press=Shuffle
+wait=1
+shot=menu
+text=1.5 Mbps
+wait=6
+player=playing
+gone=Audio Only
+shot=first
+button=Close
+wait=2
+expect=1.5 Mbps until you quit
+shot=page
+# Until another is picked, for everything: the other film alone too.
+button=Play
+wait=6
+player=playing
+gone=Audio Only
+unlogged=from its download (1080p)
+unlogged=from its download (audio)

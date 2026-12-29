@@ -87,7 +87,7 @@ struct TVTitleScreen: View {
                         )
                     }
                     // Select held: the sizes to play at until the app quits.
-                    .contextMenu { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
+                    .contextMenu { PlayAtItems(entry) { app.play(entry) } }
                     if resume > 0 {
                         Button("From the Beginning") { app.play(entry, fromBeginning: true) }
                     }

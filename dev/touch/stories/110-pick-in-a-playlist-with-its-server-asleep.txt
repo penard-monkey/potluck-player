@@ -1,0 +1,20 @@
+# In a playlist, a size nobody downloaded, and the server goes to sleep: the
+# film that is on the device plays from there, at once once the server is known
+# to be away, and none that is here is skipped.
+data=picked-sizes
+through=a silent@14
+through=b
+POTLUCK_QUALITY=3mbps
+POTLUCK_PLAYLIST=Night;Anamorphic DVD;Tears of Steel;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=30
+POTLUCK_PRESS=30:next
+wait=44
+player=playing
+expect=From your downloads
+moving
+shot=second
+logged=from its download (1080p)
+unlogged=skipped, on to
+unlogged=does not play it; carrying

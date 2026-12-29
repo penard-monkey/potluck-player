@@ -62,7 +62,7 @@ public struct PlaylistBatch: DownloadBatch {
                 estimate = EpisodeBatch.estimate(source, episode: episode, at: quality)
                 isWaiting = episode.nearestCopy == nil
             }
-            if there.has(ids, at: source?.resolved(quality) ?? quality) {
+            if there.has(ids, at: source?.resolved(quality) ?? quality, asked: quality) {
                 alreadyThere += 1
                 continue
             }
@@ -81,9 +81,56 @@ public struct PlaylistBatch: DownloadBatch {
     }
 }
 
+/// What a playlist asks for at two sizes, worked out together: every title at
+/// the lighter, then every title at the other. A batch of one is that one.
+public struct PlaylistSizesBatch: DownloadBatch {
+    /// One for each size, the lighter first.
+    public let parts: [PlaylistBatch]
+    public let scope: DownloadScope
+
+    public var quality: DownloadQuality { parts[0].quality }
+    public var downloads: [Download] { parts.flatMap(\.downloads) }
+    /// The titles that need nothing at any of the sizes.
+    public let alreadyThere: Int
+    public let titleCount: Int
+    public var estimatedBytes: Int64 { parts.reduce(0) { $0 + $1.estimatedBytes } }
+    public var unknownSizes: Int { parts.reduce(0) { $0 + $1.unknownSizes } }
+    /// How many titles wait, not how many files.
+    public var waitingCount: Int { parts.map(\.waitingCount).max() ?? 0 }
+
+    /// `qualities`: at least one. `besides`: those the playlist is kept at
+    /// already, which are not asked for again but count: what does for a size
+    /// is then worked out as for two.
+    public init(
+        _ entries: [PlaylistEntry], at qualities: [DownloadQuality], besides kept: [DownloadQuality] = [],
+        sound: DownloadSound = .myLanguages, existing: [Download], scope: DownloadScope = .missing,
+        detail: (EpisodeEntry) -> String? = { _ in nil }, now: Date = .now
+    ) {
+        let isPair = Set(qualities + kept).count > 1
+        var there = existing
+        var parts: [PlaylistBatch] = []
+        for (index, quality) in DownloadQuality.lighterFirst(qualities).enumerated() {
+            let part = PlaylistBatch(
+                entries, at: quality, sound: sound, existing: there, scope: scope == .everyTitle ? .everyTitle : isPair ? .missingSize : .missing,
+                // After every title at the size before it.
+                detail: detail, now: now.addingTimeInterval(Double(index * entries.count) / 1000)
+            )
+            there += part.downloads
+            parts.append(part)
+        }
+        self.parts = parts
+        self.scope = scope
+        let asked = Set(parts.flatMap { $0.downloads.flatMap(\.historyIDs) })
+        let complete = entries.count { !$0.allIDs.contains(where: asked.contains) }
+        alreadyThere = parts.count == 1 ? parts[0].alreadyThere : complete
+        titleCount = parts.count == 1 ? parts[0].count : entries.count - complete
+    }
+}
+
 extension EpisodeDownloadState {
-    /// Where the downloads of what a playlist plays stand.
-    public init(of entries: [PlaylistEntry], in downloads: [Download]) {
-        self.init(ofTitles: entries.map(\.allIDs), in: downloads)
+    /// Where the downloads of what a playlist plays stand. Kept at two
+    /// `sizes`, a title is downloaded once it is here at both.
+    public init(of entries: [PlaylistEntry], keeping sizes: [DownloadQuality] = [], in downloads: [Download]) {
+        self.init(ofTitles: entries.map(\.allIDs), keeping: sizes.count > 1 ? sizes : [], in: downloads)
     }
 }

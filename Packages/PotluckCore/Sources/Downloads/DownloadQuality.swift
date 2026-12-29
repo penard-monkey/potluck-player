@@ -29,6 +29,14 @@ public enum DownloadQuality: String, Codable, Sendable, CaseIterable, Identifiab
     /// The file as it is, then the conversions by size, then sound alone.
     public static let bestFirst: [DownloadQuality] = [.original, .p1080, .p720, .p480, .audio]
 
+    /// The more, the larger: sound alone is 0.
+    var rank: Int { Self.bestFirst.count - 1 - Self.bestFirst.firstIndex(of: self)! }
+
+    /// Sizes in the order they are fetched in, the lighter first, each once.
+    public static func lighterFirst(_ sizes: [DownloadQuality]) -> [DownloadQuality] {
+        bestFirst.reversed().filter(sizes.contains)
+    }
+
     public var id: String { rawValue }
 
     /// The streaming level a size is made at.

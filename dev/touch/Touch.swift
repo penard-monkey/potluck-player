@@ -206,7 +206,10 @@ final class Touch: XCTestCase {
                 // press=Play holds the first button whose name starts so
                 // ("Play", "Resume from 11:05"), as a long press does: its
                 // context menu opens.
-                let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", String(value))).firstMatch
+                // One named just that comes before "Playlists".
+                let exact = app.buttons[String(value)].firstMatch
+                let button = exact.waitForExistence(timeout: 1)
+                    ? exact : app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", String(value))).firstMatch
                 guard button.waitForExistence(timeout: 5) else { return XCTFail("No button \"\(value)\"") }
                 button.press(forDuration: 1.2)
                 Thread.sleep(forTimeInterval: 1)

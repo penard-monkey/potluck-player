@@ -1,0 +1,37 @@
+# A size chosen from a playlist's Play counts on the page of a show's
+# episodes in it: the episode here at 720p plays that file, played on from or
+# shuffled from, and the one here at 1080p and as sound alone streams.
+data=stand-in-show
+through=a show
+through=b
+POTLUCK_PLAYLIST=Night;Potluck Test Show;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+wait=16
+press=Play
+wait=1
+text=3 Mbps
+wait=6
+player=playing
+expect=S1 E1
+gone=From your downloads
+player=press
+button=Close
+wait=2
+text=Potluck Test Show
+wait=2
+expect=In the playlist Night
+text=S2 E1
+wait=5
+player=playing
+expect=From your downloads
+shot=episode
+player=press
+button=Close
+wait=2
+button=Shuffle from here: S2 E1 · Back Again
+wait=5
+player=playing
+expect=From your downloads
+logged=shuffled from a row, entry 1
+logged*2=from its download (720p)
+logged*2=from its download

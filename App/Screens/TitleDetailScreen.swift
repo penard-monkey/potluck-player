@@ -103,7 +103,7 @@ struct TitleDetailScreen: View {
                         HStack(spacing: 12) { playButtons(entry, resume: resume) }
                         VStack(alignment: .leading, spacing: 12) { playButtons(entry, resume: resume) }
                     }
-                    .playAtMenuForPictures(file: PlayableFile(entry)) { app.play(entry) }
+                    .playAtMenuForPictures(entry) { app.play(entry) }
                     SessionQualityNote()
                 }
             }
@@ -173,7 +173,7 @@ struct TitleDetailScreen: View {
         .controlSize(.large)
         .keyboardShortcut(.defaultAction)
         // Held, the sizes to play at until the app quits.
-        .contextMenu { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
+        .contextMenu { PlayAtItems(entry) { app.play(entry) } }
 
         if resume > 0 {
             Button("From the Beginning") { app.play(entry, fromBeginning: true) }

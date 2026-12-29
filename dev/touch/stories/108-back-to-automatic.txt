@@ -1,0 +1,35 @@
+# A film plays in the corner from its 480p. Play held, another size: the
+# stream takes over at the same place; Automatic: the best download does.
+data=picked-sizes
+POTLUCK_QUALITY=1.5mbps
+POTLUCK_OPEN=Tears of Steel
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=100
+wait=14
+player=playing
+slide=0.5:0.3>0.5:0.75
+wait=2
+mini=playing
+mark
+press=Resume
+wait=1
+expect=Downloaded
+shot=menu
+text=3 Mbps
+wait=8
+player=playing
+gone=From your downloads
+shot=streams
+slide=0.5:0.3>0.5:0.75
+wait=2
+press=Resume
+wait=1
+text=Automatic
+wait=4
+player=playing
+expect=From your downloads
+moving
+shot=automatic
+logged=from its download (480p) at 1:40
+logged=at 3mbps
+logged=from its download (1080p) at 2:

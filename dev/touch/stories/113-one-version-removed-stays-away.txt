@@ -1,0 +1,19 @@
+# Of a playlist kept at two sizes the 480p of one film is removed: it stays
+# away, its sound stays, and the page says so, after a new launch too.
+data=kept-at-one-size
+POTLUCK_DOWNLOAD_PLAYLIST=Night@audio+480p
+POTLUCK_DOWNLOAD_CONFIRM=1
+wait=40
+expect=Audio Only: 2 of 2 · 480p: 2 of 2
+button=Downloads
+wait=2
+text=Elephants Dream
+wait=2
+shot=versions
+button=Delete 480p
+wait=2
+shot=removed
+relaunch
+wait=14
+expect=Audio Only: 2 of 2 · 480p: 1 of 2
+shot=still-away

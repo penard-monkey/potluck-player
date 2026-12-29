@@ -1,0 +1,19 @@
+# On Automatic a list goes on in the background from a film here as sound alone
+# to one here with a picture, which plays its sound, and on to a stream. In
+# front again the picture is back.
+data=picked-sizes
+POTLUCK_PLAYLIST=Night;Elephants;Tears of Steel;Big Buck
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=560
+wait=14
+player=playing
+home
+wait=40
+activate
+wait=3
+player=playing
+gone=Audio Only
+shot=in-front
+logged=from its download (audio)
+logged=from its download (1080p)

@@ -184,11 +184,12 @@ struct PlaylistScreen: View {
     private func takeLaunchDownload() {
         guard let asked = app.launchPlaylistDownload, asked.playlist == id, let playlist = app.playlist(id) else { return }
         app.launchPlaylistDownload = nil
-        downloadRequest = EpisodeDownloadRequest(playlist, at: asked.quality, in: app)
+        downloadRequest = EpisodeDownloadRequest(playlist, at: asked.qualities, in: app)
     }
 
     private func header(_ playlist: Playlist, rows: [PlaylistRow]) -> some View {
         let canPlay = rows.contains(where: \.isPlayable)
+        let titles = PlaybackQueue(rows: rows).entries.map(\.allIDs)
         return VStack(alignment: .leading, spacing: 12) {
             Text(app.countLine(of: id))
                 .foregroundStyle(.secondary)
@@ -201,7 +202,7 @@ struct PlaylistScreen: View {
                 }
                 .buttonStyle(.borderedProminent)
                 // Held, the sizes to play at until the app quits.
-                .contextMenu { PlayAtItems(file: nil) { app.playPlaylist(id) } }
+                .contextMenu { PlayAtItems(titles: titles) { app.playPlaylist(id) } }
                 Button {
                     app.playPlaylist(id, shuffled: true)
                 } label: {
@@ -209,7 +210,7 @@ struct PlaylistScreen: View {
                         .frame(minWidth: 90)
                 }
                 .buttonStyle(.bordered)
-                .contextMenu { PlayAtItems(file: nil) { app.playPlaylist(id, shuffled: true) } }
+                .contextMenu { PlayAtItems(titles: titles) { app.playPlaylist(id, shuffled: true) } }
             }
             .controlSize(.large)
             .disabled(!canPlay)
@@ -226,18 +227,26 @@ struct PlaylistScreen: View {
 }
 
 extension EpisodeDownloadRequest {
-    /// What a playlist plays, at this size.
+    /// What a playlist plays, at one size or two. `also`: beside the size it
+    /// is kept at, which stays.
     @MainActor
-    init(_ playlist: Playlist, at quality: DownloadQuality, sound: DownloadSound = .myLanguages, in app: AppModel) {
-        self.init(name: playlist.name, noun: .title, sound: sound, playlist: playlist.id) {
-            app.downloadPlan(playlist.id, at: quality, sound: sound, scope: $0)
+    init(
+        _ playlist: Playlist, at qualities: [DownloadQuality], also: Bool = false, sound: DownloadSound = .myLanguages, in app: AppModel
+    ) {
+        let kept = app.downloads.keptPlaylists[playlist.id]?.qualities ?? []
+        let keep = Keep(
+            playlist: playlist.id, adds: qualities, also: also, sizes: DownloadQuality.lighterFirst(also ? kept + qualities : qualities),
+            drops: also ? [] : kept.filter { !qualities.contains($0) }
+        )
+        self.init(name: playlist.name, noun: .title, sound: sound, keep: keep) {
+            app.downloadPlan(playlist.id, at: qualities, besides: also ? kept : [], sound: sound, scope: $0)
         }
     }
 }
 
 /// "Download Playlist", as a season's: a tap is 1080p, held for the other
-/// sizes, with how many are downloaded; and, while this device keeps it
-/// downloaded, at what size.
+/// sizes and for two at once, with how many are downloaded; and, while this
+/// device keeps it downloaded, at what size or sizes and how far each is.
 private struct PlaylistDownloads: View {
     @Environment(AppModel.self) private var app
     let playlist: Playlist
@@ -249,7 +258,7 @@ private struct PlaylistDownloads: View {
     var body: some View {
         let entries = app.playlistEntries(playlist.id)
         let kept = app.downloads.keptPlaylists[playlist.id]
-        let state = EpisodeDownloadState(of: entries, in: app.downloads.all)
+        let state = EpisodeDownloadState(of: entries, keeping: kept?.qualities ?? [], in: app.downloads.all)
         // The first title's copy, whose sound languages are offered for all.
         let sample = entries.lazy.compactMap(\.downloadCopy).first
         if !entries.isEmpty || kept != nil {
@@ -259,20 +268,27 @@ private struct PlaylistDownloads: View {
                         Menu { items(state, kept: kept, sample: sample) } label: { label(state) }
                     } else {
                         Menu { items(state, kept: kept, sample: sample) } label: { label(state) } primaryAction: {
-                            // Kept already: the rest at the same size.
-                            ask(at: kept?.quality ?? .standard, sound: kept?.sound ?? .myLanguages)
+                            // Kept already: the rest at the same sizes.
+                            ask(at: kept?.qualities ?? [.standard], sound: kept?.sizes[0].sound ?? .myLanguages)
                         }
                     }
                 }
                 .menuStyle(.button)
                 .buttonStyle(.borderless)
                 .fixedSize(horizontal: false, vertical: true)
-                .help("Download the playlist at \((kept?.quality ?? .standard).name); hold for other sizes")
+                .help("Download the playlist at \(DownloadState.names(kept?.qualities ?? [.standard])); hold for other sizes")
                 if let kept {
-                    Label("Kept downloaded at \(kept.quality.name)", systemImage: "pin.fill")
-                        .font(.callout)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Kept downloaded at \(DownloadState.names(kept.qualities))", systemImage: "pin.fill")
+                        // With two, all of one says nothing of the other.
+                        if !state.kept.isEmpty, state.episodes > 0 {
+                            Text(state.kept.map { "\($0.quality.name): \($0.titles) of \(state.episodes)" }.joined(separator: " · "))
+                                .font(.caption)
+                        }
+                    }
+                    .font(.callout)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
                 }
             }
             .task(id: sample?.id) { await app.downloads.loadSoundLanguages(of: sample) }
@@ -298,8 +314,19 @@ private struct PlaylistDownloads: View {
     @ViewBuilder
     private func items(_ state: EpisodeDownloadState, kept: KeptPlaylist?, sample: DownloadCopy?) -> some View {
         if state.episodes > 0 {
-            Section(DownloadState.heading(state.isComplete ? "Keep Downloaded At" : "Download Playlist", state)) {
-                DownloadBatchSizes(languages: sample.flatMap { app.downloads.soundLanguages[$0.id] } ?? []) { ask(at: $0, sound: $1) }
+            let languages = sample.flatMap { app.downloads.soundLanguages[$0.id] } ?? []
+            if let kept {
+                // Adding a size and changing it are told apart.
+                if kept.sizes.count < KeptPlaylist.most {
+                    Section(DownloadState.heading("Also Keep, Beside \(DownloadState.names(kept.qualities))", state)) {
+                        ForEach(offeredSizes.filter { !kept.qualities.contains($0) }) { quality in
+                            Button("Add \(quality.name)", systemImage: "plus") { ask(at: [quality], also: true, sound: kept.sizes[0].sound) }
+                        }
+                    }
+                }
+                Menu("Keep at Another Size Instead", systemImage: "arrow.triangle.2.circlepath") { sizes(languages) }
+            } else {
+                Section(DownloadState.heading(state.isComplete ? "Keep Downloaded At" : "Download Playlist", state)) { sizes(languages) }
             }
         }
         if kept != nil {
@@ -308,8 +335,31 @@ private struct PlaylistDownloads: View {
         DownloadBatchRemoval(state: state, playlist: playlist.id)
     }
 
-    private func ask(at quality: DownloadQuality, sound: DownloadSound) {
-        request = EpisodeDownloadRequest(playlist, at: quality, sound: sound, in: app)
+    /// One size, or two: the sound alone with a small picture first, the
+    /// other pairs in a menu of their own.
+    @ViewBuilder
+    private func sizes(_ languages: [String]) -> some View {
+        DownloadBatchSizes(languages: languages) { ask(at: [$0], sound: $1) }
+        pair([.audio, .p480], languages)
+        Menu("Two Other Sizes", systemImage: "square.stack") {
+            ForEach(Self.otherPairs, id: \.self) { pair($0, languages) }
+        }
+    }
+
+    private func pair(_ sizes: [DownloadQuality], _ languages: [String]) -> some View {
+        DownloadSizeItem(title: sizes.map(\.name).joined(separator: " + "), quality: sizes[0], languages: languages) {
+            ask(at: sizes, sound: $0)
+        }
+    }
+
+    private static let otherPairs: [[DownloadQuality]] = {
+        let sizes = DownloadQuality.lighterFirst(DownloadQuality.allCases)
+        let pairs = sizes.indices.flatMap { first in sizes[(first + 1)...].map { [sizes[first], $0] } }
+        return pairs.filter { $0 != [.audio, .p480] }
+    }()
+
+    private func ask(at qualities: [DownloadQuality], also: Bool = false, sound: DownloadSound) {
+        request = EpisodeDownloadRequest(playlist, at: qualities, also: also, sound: sound, in: app)
     }
 }
 

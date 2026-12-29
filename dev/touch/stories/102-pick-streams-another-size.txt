@@ -1,0 +1,12 @@
+# No download is of the size picked: it streams at that size, though the film
+# is here at two others.
+data=picked-sizes
+POTLUCK_QUALITY=3mbps
+POTLUCK_OPEN=Tears of Steel
+POTLUCK_AUTOPLAY=1
+wait=18
+player=playing
+moving
+shot=playing
+logged= at 3mbps
+unlogged=from its download

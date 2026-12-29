@@ -546,7 +546,7 @@ struct ContinueWatchingRow: View {
                     switch item {
                     case let .film(entry, _):
                         if entry.isPlayable {
-                            Menu("Play At") { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
+                            Menu("Play At") { PlayAtItems(entry) { app.play(entry) } }
                         }
                         Button("Go to Film") { app.path = [.title(entry.id)] }
                         FavouriteMenuItem(movie: entry.movie)
@@ -555,7 +555,7 @@ struct ContinueWatchingRow: View {
                     case let .episode(next, show):
                         if next.episode.isPlayable {
                             Menu("Play At") {
-                                PlayAtItems(file: PlayableFile(next.episode)) { app.play(next.episode, of: show) }
+                                PlayAtItems(next.episode) { app.play(next.episode, of: show) }
                             }
                         }
                         Button("Go to Show") { app.path = [.show(show.id)] }

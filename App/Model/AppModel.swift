@@ -761,6 +761,15 @@ final class AppModel {
         Log.playback("Quality chosen for the session: \(choice.level?.logName ?? "automatic")")
     }
 
+    /// A size picked from a Play button ("Play At"), for what it then plays:
+    /// a version of that title played by its name in the corner gives way.
+    func pickQuality(_ choice: QualityChoice) {
+        #if !os(tvOS)
+        playback?.forgetNamedVersion()
+        #endif
+        chooseQuality(choice)
+    }
+
     func closePlayback() {
         guard let model = playback else { return }
         playback = nil

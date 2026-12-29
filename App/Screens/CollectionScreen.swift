@@ -119,7 +119,7 @@ struct CollectionScreen: View {
                 HStack(spacing: 12) { buttons(next, in: collection, summary: summary) }
                 VStack(alignment: .leading, spacing: 12) { buttons(next, in: collection, summary: summary) }
             }
-            .playAtMenuForPictures(file: PlayableFile(next.film)) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
+            .playAtMenuForPictures(next.film) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
             if summary.playableCount == 0 {
                 Label("Nothing in this collection can be played now: no server holding it is online.", systemImage: "wifi.slash")
                     .font(.callout)
@@ -158,7 +158,7 @@ struct CollectionScreen: View {
         // Held, the sizes to play at until the app quits.
         .contextMenu {
             if next.film.isPlayable {
-                PlayAtItems(file: PlayableFile(next.film)) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
+                PlayAtItems(next.film) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
             }
         }
 
@@ -172,7 +172,7 @@ struct CollectionScreen: View {
             .controlSize(.large)
             .disabled(summary.playableCount == 0)
             .contextMenu {
-                if summary.playableCount > 0 { PlayAtItems(file: nil) { app.shuffle(collection) } }
+                if summary.playableCount > 0 { PlayAtItems(titles: collection.movies.map(\.movie.allIDs)) { app.shuffle(collection) } }
             }
         }
     }
@@ -237,7 +237,7 @@ private struct CollectionFilmRow: View {
                 Button("Play", systemImage: "play.fill") { app.play(film, in: collection) }
                 Button("Play from the Beginning") { app.play(film, in: collection, fromBeginning: true) }
                 Menu("Play At") {
-                    PlayAtItems(file: PlayableFile(film)) { app.play(film, in: collection) }
+                    PlayAtItems(film) { app.play(film, in: collection) }
                 }
             }
             Button("Go to Film", systemImage: "film") { app.path.append(.title(film.id)) }

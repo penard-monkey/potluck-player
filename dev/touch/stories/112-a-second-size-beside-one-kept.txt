@@ -1,0 +1,23 @@
+# A playlist 0.9.5 kept at 480p is kept as it was. Sound alone is added beside
+# it: only the sound is fetched, and the 480p stays.
+data=kept-at-one-size
+POTLUCK_OPEN_PLAYLIST=Night
+wait=12
+expect=Kept downloaded at 480p
+gone=480p: 
+shot=as-before
+button=Playlist Downloaded
+wait=1
+expect=Add Audio Only
+shot=menu
+text=Add Audio Only
+wait=2
+expect=Download Night?
+shot=asked
+button=Download 2 Titles
+wait=2
+expect=Kept downloaded at Audio Only and 480p
+wait=25
+expect=Audio Only: 2 of 2 · 480p: 2 of 2
+shot=both
+logged=A playlist is kept downloaded at one more size: audio

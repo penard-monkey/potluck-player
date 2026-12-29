@@ -1,0 +1,17 @@
+# The size picked is not here and the film's server is gone: the closest
+# version plays from the device at once, with no waiting.
+data=picked-sizes
+offline=a@22
+POTLUCK_QUALITY=3mbps
+POTLUCK_PLAYLIST=Night;Tears of Steel
+POTLUCK_OPEN_PLAYLIST=Night
+wait=32
+button=Play
+wait=5
+player=playing
+expect=From your downloads
+moving
+shot=playing
+# 480p and 1080p are as near to 720p: the better one.
+logged=from its download (1080p)
+unlogged=No picture for

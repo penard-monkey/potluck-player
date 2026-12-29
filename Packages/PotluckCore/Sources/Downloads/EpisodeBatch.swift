@@ -109,7 +109,7 @@ public struct EpisodeBatch: Sendable {
             let ids = episode.episode.allIDs
             let copy = episode.nearestCopy ?? episode.episode.copies.first
             let source = copy.map(DownloadCopy.init)
-            if there.has(ids, at: source?.resolved(quality) ?? quality) {
+            if there.has(ids, at: source?.resolved(quality) ?? quality, asked: quality) {
                 alreadyThere += 1
                 continue
             }
@@ -158,6 +158,9 @@ public struct EpisodeDownloadState: Sendable, Equatable {
     /// Which sizes are on the device, the best first, and how many of the
     /// set each has: "1080p: 4, 480p: 10".
     public let versions: [VersionCount]
+    /// For a set kept at two sizes: how many of it have each, the lighter
+    /// first, by what does for the size (`Download.meets`). Else empty.
+    public let kept: [VersionCount]
     /// How far the unfinished ones have come together, from 0 to 1, when
     /// any is under way.
     public let progress: Double?
@@ -177,8 +180,9 @@ public struct EpisodeDownloadState: Sendable, Equatable {
         self.init(ofTitles: films.map(\.movie.allIDs), in: downloads)
     }
 
-    /// Each title by every ID it is known by.
-    init(ofTitles episodes: [[MovieID]], in downloads: [Download]) {
+    /// Each title by every ID it is known by. `kept`: the sizes a title must
+    /// be here at to count; none for any version.
+    init(ofTitles episodes: [[MovieID]], keeping kept: [DownloadQuality] = [], in downloads: [Download]) {
         self.episodes = episodes.count
         var downloaded = 0, active = 0, stopped = 0
         var ids = Set<UUID>(), unfinished = Set<UUID>()
@@ -186,13 +190,17 @@ public struct EpisodeDownloadState: Sendable, Equatable {
         // and the progress are about.
         var coming = Set<UUID>()
         var sizes: [DownloadQuality: Int] = [:]
+        var keptCounts: [DownloadQuality: Int] = [:]
         for episode in episodes {
             let holding = downloads.filter { $0.covers(episode) }
             let waited = holding.filter { !$0.isDone }
             ids.formUnion(holding.map(\.id))
             unfinished.formUnion(waited.map(\.id))
-            for quality in Set(holding.filter(\.isDone).map(\.effectiveQuality)) { sizes[quality, default: 0] += 1 }
-            if waited.count < holding.count {
+            let done = holding.filter(\.isDone)
+            let met = kept.filter { quality in done.contains { $0.meets(quality) } }
+            for quality in met { keptCounts[quality, default: 0] += 1 }
+            for quality in Set(done.map(\.effectiveQuality)) { sizes[quality, default: 0] += 1 }
+            if kept.isEmpty ? !done.isEmpty : met.count == kept.count {
                 downloaded += 1
             } else if !waited.isEmpty {
                 coming.formUnion(waited.map(\.id))
@@ -201,6 +209,7 @@ public struct EpisodeDownloadState: Sendable, Equatable {
         }
         let progressed = downloads.filter { coming.contains($0.id) }.map { $0.progress ?? 0 }
         versions = DownloadQuality.bestFirst.compactMap { quality in sizes[quality].map { VersionCount(quality: quality, titles: $0) } }
+        self.kept = DownloadQuality.lighterFirst(kept).map { VersionCount(quality: $0, titles: keptCounts[$0] ?? 0) }
         self.downloaded = downloaded
         self.active = active
         self.stopped = stopped

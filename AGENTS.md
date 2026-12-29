@@ -865,7 +865,10 @@ Siri, an alarm, another app taking the sound.
   clock (`watchTheClock`): stopped, with nothing mpv knows of to explain it
   and the position standing still, it pauses mpv and sends the event. The
   position creeps on for the two seconds of sound mpv is ahead by, so this
-  takes up to about three seconds. `AirPlayPlayer` compares AVPlayer's
+  takes up to about three seconds. It heeds its own clock only (the last
+  to start while it was to play): the clock of the entry before stops up to
+  two seconds into the next one in the background, and used to pause it
+  (story 114). `AirPlayPlayer` compares AVPlayer's
   `timeControlStatus` with what the app asked for.
 - **The system says so too, at once** (iPhone and iPad): `AirPlay` follows
   `AVAudioSession`'s route changes and interruptions and gives them to the
@@ -1135,7 +1138,8 @@ since jumping past an episode can spoil a story.
 - **Stopped partway**: another address, another copy, then the waiting
   message for 30 seconds (15 with nobody looking, since the system gives a
   silent app about 30 in all), and it carries on if the server is back.
-  Else its place is saved and the list goes on. With nothing to go on to it
+  Else its place is saved and the list goes on. A title with a finished
+  download plays on from it before any of this waiting or skipping. With nothing to go on to it
   waits, unless its server answers and still does not play it. Stopping
   again within 10 seconds of the same place is the same stop.
 - **Asked for by hand** (`PlaybackSitting.isByHand`: Previous, or Play on a
@@ -1419,9 +1423,12 @@ which keeps its styling).
   background keeps it; quitting the app, or the system ending it, goes
   back to the setting. **Automatic**, first in both menus, clears it. A
   change in the player plays on from the same place. Downloads choose
-  their own size, and playing one is the file.
+  their own size; which one plays, or whether it streams, follows the
+  choice: see "Which version plays" under "Downloads".
 - **The Play At menu** says what Automatic is on the file's network, marks
-  the choice in force "Until you quit", the sizes the file is lighter than
+  the choice in force "Until you quit", the sizes that play from the device
+  ("Downloaded", or for a playlist or a collection "3 of 12 downloaded"),
+  the sizes the file is lighter than
   ("plays as it is", `StreamLevel.playsAsItIs`) and, for an HDR film, the
   sizes whose colours the server's conversion gets wrong (see "HDR and
   Dolby Vision"). While a size is chosen, the page says so under Play
@@ -1952,13 +1959,37 @@ written to a server.
   download starts, is it certain what it gives: one that would be the file a
   finished version already is leaves the list then
   (`Runner.dropIfThere`), so no file is kept twice.
-- **Play takes the best** by one rule, `versionToPlay` in the core: the
+- **Which version plays** is one rule in the core, `source(picking:canStream:)`
+  (`PlaybackPick.swift`, tested with `swift test`), asked wherever a
+  playback is chosen; never pick a version any other way.
+  - **Automatic**: the best version (`versionToPlay`, below).
+  - **A size picked** (Play At, the Quality menu): the version of that size
+    (an original counts for a size its file is lighter than); with none, a
+    stream at that size from a server that answers; with no such server, the
+    closest version, the better one on a tie, sound alone only when it is all
+    there is.
+  - **Audio Only picked**: the version of sound alone, else the sound of the
+    best. It never streams with something on the device.
+  - **A stream that does not start, or stops for good**, gives way to the
+    closest version, from the place reached (`carryOnFromDownload`): after
+    every address and copy, before waiting, a playlist's skip or an error. A
+    server known to be away costs no wait. With a version to fall back on, a
+    stream with no picture is left as in a playlist, outside one too
+    (`leavesDeadStream`).
+  - `PlaybackModel` asks again when another size is picked for what plays
+    (`followPick`), when it is handed back from AirPlay or the window, and
+    on Play after waiting. A version played by its name stays, until a size
+    is picked on that very title. A file that did not play is not tried again.
+  - Play from Here, Shuffle from Here and the page of a show's episodes in a
+    playlist follow the size picked like any other start.
+  - Stories 101 to 110, 115 and 116.
+- **The best version** (`versionToPlay`): the
   better picture (the file's size, or the conversion's when smaller), then
   the original before a conversion, the larger conversion, the sound earlier
   in the person's languages, the newer; Audio Only only when it is all there
   is. **A version played from its row plays that once and is not
   remembered** (`AppModel.play(_ version:)`): the page marks the one that
-  "Plays First". `PlaybackModel` holds the one version it started with
+  "Plays First" at the size picked, or none when it would stream. `PlaybackModel` holds the one version it started with
   (`localVersion`), so that file, subtitles and sound alone always belong
   together. The place in a film is the title's, shared by its versions.
 - **Any version counts as downloaded for several titles at once** (a season,
@@ -2169,6 +2200,18 @@ written to a server.
   arriving through iCloud, downloads at the same size and sound with no
   question, a new episode of a show in it too. A season's or a show's
   downloads have no such thing.
+  - **One size or two** (`KeptPlaylist.sizes`), the lighter first: every
+    title at the first, then every title at the second ("Audio Only + 480p"
+    in the menu, "Two Other Sizes" for the rest). With one kept, "Also Keep"
+    adds a second and "Keep at Another Size Instead" replaces it. Each size
+    has its own `handled`, so a second one fetches only itself. With two,
+    `DownloadScope.missingSize` says what is missing (`Download.meets`):
+    sound alone never passes for a picture, nor a picture for the sound,
+    and a picture at least as large does for a smaller one. The page counts
+    each size (`EpisodeDownloadState.kept`), and a title is downloaded once
+    it is here at both.
+  - **Saved as 0.9.5 did**: the first size in the fields it had, the second
+    in the optional `second`, which an older version ignores.
   - **The keep is each device's own, never synced**, and no part of the
     CloudKit schema: `kept-playlists.json`, in the `Downloads` folder, so
     out of backups too.
@@ -2185,8 +2228,10 @@ written to a server.
     Remove Downloads removes everything the playlist plays and stops, and
     so does Delete All on the Downloads page. Stop Keeping Downloaded
     removes nothing. The page says "12 of 14 Downloaded" and "Kept downloaded at 1080p".
+  - Stories 39 and 111 to 114.
 - `POTLUCK_DOWNLOAD_PLAYLIST='Night@480p'` opens the playlist's page with
-  the confirmation up; `POTLUCK_DOWNLOAD_CONFIRM=1` downloads and keeps it
+  the confirmation up (`Night@audio+480p` for two sizes);
+  `POTLUCK_DOWNLOAD_CONFIRM=1` downloads and keeps it
   at once. `POTLUCK_DOWNLOAD_MENU=playlist` with `POTLUCK_OPEN_PLAYLIST`
   shows its menu in a popover. Story 39 adds a film to a kept playlist.
 - `POTLUCK_DOWNLOAD_SOUND=es` gives `POTLUCK_DOWNLOAD`'s sound language;
