@@ -520,10 +520,14 @@ final class PlaybackModel: Identifiable {
     #endif
 
     /// Whether audio only can be left for the picture here: not when all
-    /// that is downloaded is sound alone.
+    /// that is downloaded is sound alone, nor when the person picked the
+    /// sound alone by its name.
     var canShowPicture: Bool {
         #if !os(tvOS)
-        if isPlayingLocal { return isAudioOnly && app.downloads.hasPicture(for: item.allIDs, besides: failedVersions) }
+        if isPlayingLocal {
+            return isAudioOnly && !(isSoundAloneVersion && isNamedVersion)
+                && app.downloads.hasPicture(for: item.allIDs, besides: failedVersions)
+        }
         #endif
         return isAudioOnly && quality != nil
     }
