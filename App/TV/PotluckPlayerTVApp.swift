@@ -55,6 +55,8 @@ struct TVRootView: View {
                         TVPlaylistsScreen()
                     case let .playlist(id):
                         TVPlaylistScreen(id: id)
+                    case let .playlistShow(playlist, show):
+                        TVPlaylistShowScreen(playlist: playlist, show: show)
                     }
                 }
         }

@@ -142,7 +142,7 @@ import UIKit
 /// - `POTLUCK_OPEN_PLAYLIST=Night`: open the first playlist whose name
 ///   contains this. With `POTLUCK_AUTOPLAY=1` it plays once something in it
 ///   can, shuffled with `POTLUCK_SHUFFLE=1` (`POTLUCK_SHUFFLE_SEED=42` for
-///   the same order each time). `POTLUCK_START` then applies to every
+///   the same order each time, a row's Shuffle from Here too). `POTLUCK_START` then applies to every
 ///   entry of the sitting (`-20` is 20 seconds before each one's end, for
 ///   the countdown into the next), and `POTLUCK_PLAYLIST_SKIP=15` presses
 ///   Next 15 seconds after each entry starts.
@@ -218,7 +218,7 @@ extension AppModel {
     static let mayBringBack: Bool = {
         let harmless: Set = [
             "POTLUCK_DATA_DIR", "POTLUCK_REMOTES", "POTLUCK_DEBUG_BUTTON", "POTLUCK_SCREEN_STATE", "POTLUCK_WINDOW",
-            "POTLUCK_SNAPSHOT", "POTLUCK_SNAPSHOT_DELAY", "POTLUCK_ORFIS_URL", "POTLUCK_ORFIS_KEY",
+            "POTLUCK_SNAPSHOT", "POTLUCK_SNAPSHOT_DELAY", "POTLUCK_SHUFFLE_SEED", "POTLUCK_ORFIS_URL", "POTLUCK_ORFIS_KEY",
         ]
         return ProcessInfo.processInfo.environment.keys.allSatisfy { !$0.hasPrefix("POTLUCK_") || harmless.contains($0) }
     }()
@@ -678,6 +678,8 @@ extension AppModel {
     static let playlistStart: Double? = ProcessInfo.processInfo.environment["POTLUCK_OPEN_PLAYLIST"] == nil
         ? nil : ProcessInfo.processInfo.environment["POTLUCK_START"].flatMap(Double.init)
     static let playlistSkip: Double? = ProcessInfo.processInfo.environment["POTLUCK_PLAYLIST_SKIP"].flatMap(Double.init)
+    /// `POTLUCK_SHUFFLE_SEED`, also for Shuffle from Here.
+    static let shuffleSeed = ProcessInfo.processInfo.environment["POTLUCK_SHUFFLE_SEED"].flatMap(UInt64.init)
     static let opensPlaylistMenu = ProcessInfo.processInfo.environment["POTLUCK_PLAYLIST_MENU"] != nil
 
     /// Where a playlist's entry starts when `POTLUCK_START` asks: a negative
@@ -746,7 +748,7 @@ extension AppModel {
     private func openPlaylist(named wanted: String, environment: [String: String]) async {
         let autoplay = environment["POTLUCK_AUTOPLAY"] != nil
         let shuffled = environment["POTLUCK_SHUFFLE"] == "1"
-        let seed = environment["POTLUCK_SHUFFLE_SEED"].flatMap(UInt64.init)
+        let seed = Self.shuffleSeed
         var opened = false
         for _ in 0 ..< 120 {
             if let playlist = playlists.playlists.first(where: { $0.name.localizedCaseInsensitiveContains(wanted) }) {

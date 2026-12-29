@@ -1,0 +1,44 @@
+# The second button at the end of a playlist's row plays that title, then only
+# what is below it, shuffled: nothing from above, each once, and Previous
+# stops at the title pressed. Pressed again from the corner, it starts anew.
+POTLUCK_PLAYLIST=Night;Big Buck;Elephants;Tears of Steel;Test Pattern;Languages and Chapters
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_SHUFFLE_SEED=7
+wait=12
+button=Shuffle from here: Elephants Dream
+wait=6
+player=playing
+expect=Elephants Dream
+shot=first
+player=press
+button=Next
+wait=6
+player=press
+expect=Potluck Test Pattern
+shot=second
+button=Next
+wait=6
+player=press
+expect=Tears of Steel
+shot=third
+button=Next
+wait=6
+player=press
+expect=Potluck Awkward - Languages
+shot=fourth
+button=Previous
+wait=2
+player=press
+button=Close
+wait=1
+button=Shuffle from here: Tears of Steel
+wait=6
+slide=0.5:0.3>0.5:0.75
+mini=playing
+button=Shuffle from here: Tears of Steel
+wait=6
+mini=none
+expect=Tears of Steel
+logged=of 4, shuffled from a row, entry 1
+logged=Next: entry 4 of 4
+logged*2=of 3, shuffled from a row, entry 1

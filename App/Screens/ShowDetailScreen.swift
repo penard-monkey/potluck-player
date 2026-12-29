@@ -428,12 +428,15 @@ private struct SeasonChip: View {
 }
 
 /// One episode in a season's list. Pressing it plays it, from where it was
-/// stopped when it was.
-private struct EpisodeRow: View {
+/// stopped when it was. In a playlist it plays the playlist on from there.
+struct EpisodeRow: View {
     @Environment(AppModel.self) private var app
     let episode: EpisodeEntry
     let show: ShowEntry
     let isNext: Bool
+    /// The playlist it is listed in, and the row of it that holds it.
+    var playlist: (id: PlaylistID, item: PlaylistItemID)?
+    var pictureWidth: CGFloat = 150
 
     var body: some View {
         let merged = episode.episode
@@ -442,7 +445,7 @@ private struct EpisodeRow: View {
         let isPlayed = watch?.isPlayed == true
 
         PlayRow(
-            heading: merged.number.map { "\($0.episode). \(merged.title)" } ?? merged.title,
+            heading: heading,
             facts: PlayRowFacts.line(runtime: merged.runtime, watch: watch, servers: episode.copies.map(\.copy.remoteID), app: app),
             overview: merged.overview,
             reason: reason,
@@ -450,8 +453,9 @@ private struct EpisodeRow: View {
             isPlayed: isPlayed,
             progress: PlayRowFacts.progress(watch, runtime: merged.runtime),
             downloads: app.downloads.versions(for: episode),
-            pictureWidth: 150,
-            play: { app.play(episode, of: show) },
+            pictureWidth: pictureWidth,
+            shuffleFromHere: playlist.map { playlist in { shuffle(playlist) } },
+            play: play,
             setPlayed: { app.setPlayed($0, for: [episode]) }
         ) {
             PosterImage(
@@ -461,9 +465,13 @@ private struct EpisodeRow: View {
         }
         .contextMenu {
             if reason == nil {
-                Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
+                if let playlist {
+                    FromHereItems(play: play) { shuffle(playlist) }
+                } else {
+                    Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
+                }
                 Menu("Play At") {
-                    PlayAtItems(episode) { app.play(episode, of: show) }
+                    PlayAtItems(episode, play: play)
                 }
             }
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
@@ -472,5 +480,24 @@ private struct EpisodeRow: View {
             AddToPlaylistMenu(ids: show.show.playlistItemIDs(episode: episode.episode))
             DownloadMenuItems(target: .episode(episode, of: show))
         }
+    }
+
+    /// With its season in a playlist, which may hold several.
+    private var heading: String {
+        let merged = episode.episode
+        if playlist != nil { return merged.label }
+        return merged.number.map { "\($0.episode). \(merged.title)" } ?? merged.title
+    }
+
+    private func play() {
+        if let playlist {
+            app.playPlaylist(playlist.id, from: playlist.item, episode: episode.id)
+        } else {
+            app.play(episode, of: show)
+        }
+    }
+
+    private func shuffle(_ playlist: (id: PlaylistID, item: PlaylistItemID)) {
+        app.playPlaylist(playlist.id, from: playlist.item, episode: episode.id, shuffled: true)
     }
 }

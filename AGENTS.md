@@ -396,6 +396,12 @@ worktrees run --slot gate -- scripts/touch 'iPad (A16)' \
   `app.log` with `stand-in.log` beside the pictures. `damage=30` and
   `remove=30` spoil the downloaded files at that second. Such a story resets
   the simulator's keychain before and after.
+- **A show without the virtual machine**: `through=a show` gives the server a
+  pretend one, "Potluck Test Show", two seasons of two episodes, each
+  playing Big Buck Bunny (`show=1` on one server and `show=2` on the other
+  split it by season).
+- `row=Sintel>left` swipes a list's row, `row=Sintel>Big Buck` drags it while
+  the list is edited, `order=Big Buck>Sintel` checks which is above.
 - `slide=0.5:0.3>0.5:0.75` slides over the picture, `mini=playing` (or
   `paused`, `none`, `tap`) checks the mini player in the corner; while it is
   there `mark`, `moved`, `moving` and `still` read its time.
@@ -1654,6 +1660,33 @@ server.**
   so; when nothing after it can be played, the player says that and stops.
   One that turns out not to play is skipped: see "A playlist skips what will
   not play".
+- **Play from here**: the first button at the end of a row (and "Play from
+  Here" in its held menu, the only way on the TV) plays the playlist in its order from
+  that row on (`AppModel.playPlaylist(_:from:)`), a show or a season from its
+  first episode that can be played now. The start is the core's
+  (`PlaybackQueue.start`, `init(rows:from:)`): what is above the row, for
+  Previous, then the row and all below it. A title both above and below keeps
+  its place below, so nothing under the row is left out for having come
+  before it; from the top, a repeat plays at its first place as ever. The row
+  is kept in the sitting and in `OpenPlayback`, so the order is the same after
+  a relaunch. The same title of the same playlist in the corner comes back
+  up; playing shuffled, the playlist is put in order from the row.
+- **Shuffle from here**: the second button (and the held menu's item) plays the
+  row's title first, then only what comes after it, shuffled once: the rest of
+  a show's or a season's episodes together with the rows below
+  (`PlaybackQueue.init(rows:from:startingWith:shuffledWith:)`). What is only
+  above never plays, and Previous stops at the title pressed. Pressed again it
+  is a fresh shuffle. The row, what it started with and the seed are in the
+  sitting and in `OpenPlayback`, so a relaunch gives the same order.
+- Both buttons are gone while the list is edited and greyed when nothing of
+  the row can be played now. They go under the text in very large type and on
+  a narrow page (an episode's on an iPhone too), or the title has no room.
+- **A show's, a season's or an episode's row opens the show's episodes in this
+  playlist** (`Route.playlistShow`, `PlaylistShowScreen`,
+  `TVPlaylistShowScreen`): `[PlaylistRow].episodes(of:)`, in the playlist's
+  order, each once. Pressing one plays the playlist on from it, not the show;
+  "Go to Show" is the way to the show's own page. A film's row opens the
+  film's page. Stories 91 to 99.
 - **One `PlaybackModel` plays it**, in a `PlaybackSitting` of source
   `.playlist`: see "Next and Previous". Previous goes back in the
   shuffled order of that sitting.
@@ -1947,7 +1980,9 @@ written to a server.
     (`followPick`), when it is handed back from AirPlay or the window, and
     on Play after waiting. A version played by its name stays, until a size
     is picked on that very title. A file that did not play is not tried again.
-  - Stories 101 to 110.
+  - Play from Here, Shuffle from Here and the page of a show's episodes in a
+    playlist follow the size picked like any other start.
+  - Stories 101 to 110, 115 and 116.
 - **The best version** (`versionToPlay`): the
   better picture (the file's size, or the conversion's when smaller), then
   the original before a conversion, the larger conversion, the sound earlier

@@ -1,0 +1,5 @@
+{"version":1,"pendingPlaylists":[],"pendingItems":[],"playlists":[{"name":"Night","id":"5c625048-6574-4b25-8929-969d3296dcf4","position":1,"updatedAt":820088359,"isDeleted":false}],"items":[
+{"isRemoved":false,"item":"show/tmdb:990001","position":1,"updatedAt":820088359,"playlist":"5c625048-6574-4b25-8929-969d3296dcf4"},
+{"isRemoved":false,"item":"film/tmdb:9761","position":2,"updatedAt":820088359,"playlist":"5c625048-6574-4b25-8929-969d3296dcf4"},
+{"isRemoved":false,"item":"episode/tmdb:990001/s1e2","position":3,"updatedAt":820088359,"playlist":"5c625048-6574-4b25-8929-969d3296dcf4"},
+{"isRemoved":false,"item":"film/tmdb:133701","position":4,"updatedAt":820088359,"playlist":"5c625048-6574-4b25-8929-969d3296dcf4"}]}

@@ -1,0 +1,39 @@
+# A size chosen from a playlist's Play counts for Play from Here and Shuffle
+# from Here on its rows too: the film here at 480p, 1080p and as sound alone
+# plays its 480p, and one here as sound alone streams with its picture.
+data=picked-sizes
+POTLUCK_PLAYLIST=Night;Test Pattern;Tears of Steel;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+wait=14
+press=Play
+wait=1
+text=1.5 Mbps
+wait=5
+player=playing
+gone=From your downloads
+player=press
+button=Close
+wait=2
+button=Play from here: Tears of Steel
+wait=5
+player=playing
+expect=From your downloads
+shot=from-here
+player=press
+button=Close
+wait=2
+button=Shuffle from here: Tears of Steel
+wait=5
+player=playing
+expect=From your downloads
+player=press
+button=Next
+wait=8
+player=playing
+gone=From your downloads
+gone=Audio Only
+shot=shuffled-on
+logged=from a row, entry 2
+logged=shuffled from a row, entry 1
+logged*2=from its download (480p)
+logged*2=from its download

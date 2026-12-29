@@ -28,7 +28,7 @@ extension AppModel {
         let list: OpenPlayback.List? = switch model.sitting?.source {
         case .show: .show
         case let .collection(id): .collection(id, seed: model.sitting?.seed)
-        case let .playlist(id, _): .playlist(id, seed: model.sitting?.seed)
+        case let .playlist(id, _): .playlist(id, seed: model.sitting?.seed, from: model.sitting?.from, first: model.sitting?.first)
         case nil: nil
         }
         let open = OpenPlayback(model.item, list: list, position: model.position.inSeconds, isMini: isPlayerMini, version: model.namedVersion)
@@ -84,6 +84,8 @@ extension AppModel {
         let source: PlaybackSitting.Source
         let queue: PlaybackQueue
         var seed: UInt64?
+        var from: PlaylistItemID?
+        var first: MovieID?
         switch open.list {
         case nil:
             return nil
@@ -95,13 +97,23 @@ extension AppModel {
             seed = shuffle
             source = .collection(id)
             queue = shuffle.map { PlaybackQueue(collection: collection, shuffledWith: $0) } ?? PlaybackQueue(collection: collection)
-        case let .playlist(id, shuffle):
+        case let .playlist(id, shuffle, row, start):
             let rows = rows(in: id)
             seed = shuffle
+            from = row
+            first = start
             source = .playlist(id, shuffled: shuffle != nil)
-            queue = shuffle.map { PlaybackQueue(rows: rows, shuffledWith: $0) } ?? PlaybackQueue(rows: rows)
+            if let shuffle, let row, let start {
+                // Its row gone, what was above it is not known: it plays alone.
+                guard let made = PlaybackQueue(rows: rows, from: row, startingWith: start, shuffledWith: shuffle) else { return nil }
+                queue = made
+            } else {
+                queue = shuffle.map { PlaybackQueue(rows: rows, shuffledWith: $0) } ?? PlaybackQueue(rows: rows, from: row)
+            }
         }
-        return queue.index(of: entry).map { PlaybackSitting(source: source, queue: queue, index: $0, seed: seed, isByHand: true) }
+        return queue.index(of: entry).map {
+            PlaybackSitting(source: source, queue: queue, index: $0, seed: seed, from: from, first: first, isByHand: true)
+        }
     }
     #endif
 }

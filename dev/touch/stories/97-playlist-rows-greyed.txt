@@ -1,0 +1,29 @@
+# With a server gone, a row nothing of which can be played has its button
+# greyed, and a show starts at its first episode that can.
+through=a show=2
+through=b show=1
+through=b refuse@8
+POTLUCK_PLAYLIST=Night;Big Buck;Potluck Test Show;Elephants;Tears of Steel
+POTLUCK_OPEN_PLAYLIST=Night
+wait=14
+button=Play from here: Tears of Steel
+wait=4
+player=press
+button=Close
+wait=62
+shot=greyed
+text=Potluck Test Show
+wait=2
+shot=episodes-greyed
+button=Play from here: S2 E2 · The Quiet One
+wait=6
+expect=S2 E2
+player=press
+button=Close
+wait=1
+button=BackButton
+button=Play from here: Potluck Test Show
+wait=6
+player=press
+expect=S2 E1
+logged=from a row, entry 4

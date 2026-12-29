@@ -78,8 +78,9 @@ struct TVPlaylistsScreen: View {
 }
 
 /// A playlist's page: Play and Shuffle, then its titles in order, those
-/// that cannot be played now greyed out with the reason. Each opens its
-/// title's page; holding one takes it out of the playlist.
+/// that cannot be played now greyed out with the reason. Each opens the
+/// film's page, or the show's episodes in this playlist; holding one plays
+/// the playlist from it on, in order or shuffled, or takes it out.
 struct TVPlaylistScreen: View {
     @Environment(AppModel.self) private var app
     let id: PlaylistID
@@ -145,7 +146,7 @@ private struct TVPlaylistRow: View {
     var body: some View {
         let reason = app.unavailableReason(of: row)
         Button {
-            if let route = row.route { app.path.append(route) }
+            if let route = row.route(in: playlist) { app.path.append(route) }
         } label: {
             HStack(spacing: 30) {
                 PosterImage(title: row.title, systemImage: row.systemImage, sources: app.posterSources(for: row))
@@ -172,9 +173,52 @@ private struct TVPlaylistRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contextMenu {
+            if row.isPlayable {
+                Button("Play from Here", systemImage: "play") { app.playPlaylist(playlist, from: row.item) }
+                Button("Shuffle from Here", systemImage: "shuffle") { app.playPlaylist(playlist, from: row.item, shuffled: true) }
+            }
             Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
                 app.remove(row, from: playlist)
             }
+        }
+    }
+}
+
+/// The episodes of one show that a playlist holds, in the playlist's order.
+/// Pressing one plays the playlist on from there.
+struct TVPlaylistShowScreen: View {
+    @Environment(AppModel.self) private var app
+    let playlist: PlaylistID
+    let show: ShowID
+
+    var body: some View {
+        let episodes = app.rows(in: playlist).episodes(of: show)
+        if let entry = episodes.first?.show, let name = app.playlist(playlist)?.name {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 40) {
+                    TVPageHeader(
+                        title: entry.show.title,
+                        line: "\(name) · \(episodes.count == 1 ? "1 episode" : "\(episodes.count) episodes") in this playlist"
+                    )
+                    Button("Go to Show", systemImage: "tv") { app.path.append(.show(entry.id)) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .focusSection()
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 440), spacing: 40, alignment: .top)], alignment: .leading, spacing: 48) {
+                        ForEach(episodes) { episode in
+                            TVEpisodeCard(
+                                episode: episode.episode, show: episode.show, isNext: false, playlist: (playlist, episode.item)
+                            )
+                        }
+                    }
+                    .focusSection()
+                }
+            }
+        } else {
+            ContentUnavailableView(
+                "No longer in this playlist",
+                systemImage: "tv",
+                description: Text("The show's episodes were taken out of it on another of your devices.")
+            )
         }
     }
 }

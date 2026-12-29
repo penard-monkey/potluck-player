@@ -280,11 +280,14 @@ private struct TVSeasonButton: View {
 
 /// One episode in a season's row. Pressing it plays it, from where it was
 /// stopped when it was; holding it gives the rest.
-private struct TVEpisodeCard: View {
+struct TVEpisodeCard: View {
     @Environment(AppModel.self) private var app
     let episode: EpisodeEntry
     let show: ShowEntry
     let isNext: Bool
+    /// The playlist it is listed in, which it then plays on from there, and
+    /// the row of it that holds it.
+    var playlist: (id: PlaylistID, item: PlaylistItemID)?
 
     var body: some View {
         let merged = episode.episode
@@ -294,9 +297,7 @@ private struct TVEpisodeCard: View {
 
         // Not disabled when it cannot be played: a disabled button cannot
         // be focused, and it must still be reachable to mark it watched.
-        Button {
-            app.play(episode, of: show)
-        } label: {
+        Button(action: play) {
             VStack(alignment: .leading, spacing: 0) {
                 PosterImage(
                     title: merged.title, systemImage: "tv", aspectRatio: 16 / 9,
@@ -345,9 +346,16 @@ private struct TVEpisodeCard: View {
         .buttonStyle(.card)
         .contextMenu {
             if reason == nil {
-                Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
+                if let playlist {
+                    Button("Play from Here", systemImage: "play", action: play)
+                    Button("Shuffle from Here", systemImage: "shuffle") {
+                        app.playPlaylist(playlist.id, from: playlist.item, episode: episode.id, shuffled: true)
+                    }
+                } else {
+                    Button("Play from the Beginning") { app.play(episode, of: show, fromBeginning: true) }
+                }
                 Menu("Play At") {
-                    PlayAtItems(episode) { app.play(episode, of: show) }
+                    PlayAtItems(episode, play: play)
                 }
             }
             Button(isPlayed ? "Mark as Unwatched" : "Mark as Watched") {
@@ -356,8 +364,17 @@ private struct TVEpisodeCard: View {
         }
     }
 
+    private func play() {
+        if let playlist {
+            app.playPlaylist(playlist.id, from: playlist.item, episode: episode.id)
+        } else {
+            app.play(episode, of: show)
+        }
+    }
+
     private func heading(_ episode: MergedEpisode) -> String {
-        episode.number.map { "\($0.episode). \(episode.title)" } ?? episode.title
+        if playlist != nil { return episode.label }
+        return episode.number.map { "\($0.episode). \(episode.title)" } ?? episode.title
     }
 
     private func facts(_ merged: MergedEpisode, watch: WatchEntry?) -> String {

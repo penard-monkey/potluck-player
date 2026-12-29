@@ -374,15 +374,69 @@ extension PlaylistEntry {
 }
 
 /// One title of a playlist: its poster, name and kind, greyed out with the
-/// reason when nothing of it can be played now. It opens the title's page.
+/// reason when nothing of it can be played now. It opens the film's page, or
+/// the show's episodes in this playlist; the buttons at its end play the
+/// playlist from it on, in order or shuffled.
 private struct PlaylistRowView: View {
     @Environment(AppModel.self) private var app
+    #if os(iOS)
+    @Environment(\.editMode) private var editMode
+    private var isEditing: Bool { editMode?.wrappedValue.isEditing == true }
+    #else
+    private let isEditing = false
+    #endif
+    @Environment(\.dynamicTypeSize) private var typeSize
     let row: PlaylistRow
     let playlist: PlaylistID
 
     var body: some View {
+        let content = Group {
+            if isEditing || row.route(in: playlist) == nil {
+                title
+            } else {
+                // In a narrow window or very large text the buttons go under
+                // the title, which would have no room beside them.
+                ViewThatFits(in: .horizontal) {
+                    if !typeSize.isAccessibilitySize {
+                        HStack(spacing: 8) {
+                            title.frame(minWidth: 190, idealWidth: 190, maxWidth: .infinity, alignment: .leading)
+                            buttons
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        title
+                        buttons
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+
+        Group {
+            if let route = row.route(in: playlist) {
+                NavigationLink(value: route) { content }
+            } else {
+                content
+            }
+        }
+        .contextMenu {
+            if row.isPlayable { FromHereItems(play: play, shuffle: shuffle) }
+            Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
+                app.remove(row, from: playlist)
+            }
+        }
+    }
+
+    private func play() { app.playPlaylist(playlist, from: row.item) }
+    private func shuffle() { app.playPlaylist(playlist, from: row.item, shuffled: true) }
+
+    private var buttons: some View {
+        FromHereButtons(title: row.title, isPlayable: row.isPlayable, play: play, shuffle: shuffle)
+    }
+
+    private var title: some View {
         let reason = app.unavailableReason(of: row)
-        let content = HStack(spacing: 12) {
+        return HStack(spacing: 12) {
             PosterImage(title: row.title, systemImage: row.systemImage, sources: app.posterSources(for: row))
                 .frame(width: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -391,7 +445,7 @@ private struct PlaylistRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
                     .font(.headline)
-                    .lineLimit(1)
+                    .lineLimit(2)
                 Text(row.kindLine)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -405,18 +459,69 @@ private struct PlaylistRowView: View {
             }
             .opacity(row.isPlayable ? 1 : 0.6)
         }
-        .padding(.vertical, 2)
+    }
+}
 
+/// The episodes of one show that a playlist holds, in the playlist's order
+/// and however they got in, each playing the playlist on from there; with
+/// the way to the show's own page.
+struct PlaylistShowScreen: View {
+    @Environment(AppModel.self) private var app
+    let playlist: PlaylistID
+    let show: ShowID
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        // Looked up each time, so it follows the playlist and the servers.
+        let episodes = app.rows(in: playlist).episodes(of: show)
         Group {
-            if let route = row.route {
-                NavigationLink(value: route) { content }
+            if let entry = episodes.first?.show, let name = app.playlist(playlist)?.name {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        header(entry, playlist: name, count: episodes.count)
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(episodes) { episode in
+                                EpisodeRow(
+                                    episode: episode.episode, show: episode.show, isNext: false,
+                                    playlist: (playlist, episode.item), pictureWidth: width < 500 ? 88 : 150
+                                )
+                                Divider()
+                            }
+                        }
+                    }
+                    .padding()
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .navigationTitle(entry.show.title)
             } else {
-                content
+                ContentUnavailableView(
+                    "No longer in this playlist",
+                    systemImage: "tv",
+                    description: Text("The show's episodes were taken out of it, here or on another of your devices.")
+                )
             }
         }
-        .contextMenu {
-            Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive) {
-                app.remove(row, from: playlist)
+        #if !os(macOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func header(_ entry: ShowEntry, playlist: String, count: Int) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            PosterImage(title: entry.show.title, systemImage: "tv", sources: app.posterSources(for: entry))
+                .frame(width: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 8) {
+                Label(playlist, systemImage: "music.note.list")
+                    .font(.headline)
+                    .accessibilityLabel("In the playlist \(playlist)")
+                Text(count == 1 ? "1 episode in this playlist" : "\(count) episodes in this playlist")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                NavigationLink(value: Route.show(entry.id)) {
+                    Label("Go to Show", systemImage: "tv")
+                }
+                .buttonStyle(.bordered)
             }
         }
     }
