@@ -126,7 +126,7 @@ import WatchHistory
         let other = await device.playlists.create(named: "Other")
         await device.playlists.add([Self.film(1)], to: night)
         await device.playlists.add([Self.film(3)], to: other)
-        await device.kept.keep(night, at: .p480, sound: .language("es"))
+        await device.kept.keep(night, at: [.p480], sound: .language("es"))
         await device.pickUp()
         #expect(Self.ids(await device.store.all) == ["tmdb:1"])
 
@@ -148,7 +148,7 @@ import WatchHistory
         let night = await device.playlists.create(named: "Night")
         await device.playlists.add([Self.film(1)], to: night)
         await device.playlists.add([Self.film(2)], to: night)
-        await device.kept.keep(night, at: .p720)
+        await device.kept.keep(night, at: [.p720])
         await device.pickUp()
         await device.store.remove(await device.store.all[0].id)
         await device.pickUp()
@@ -172,7 +172,7 @@ import WatchHistory
         let night = await device.playlists.create(named: "Night")
         await device.playlists.add([.show(Self.showID)], to: night)
         await device.playlists.add([Self.film(2)], to: night)
-        await device.kept.keep(night, at: .p480)
+        await device.kept.keep(night, at: [.p480])
         // Before the library is read, nothing is known, and nothing is lost.
         await device.setCatalog(PlaylistCatalog(films: [], shows: []))
         await device.pickUp()
@@ -191,7 +191,7 @@ import WatchHistory
         let device = Device(folder: folder, catalog: Self.catalog())
         let night = await device.playlists.create(named: "Night")
         await device.playlists.add([Self.film(1)], to: night)
-        await device.kept.keep(night, at: .p480)
+        await device.kept.keep(night, at: [.p480])
         await device.pickUp()
         await device.playlists.delete(night)
         await device.pickUp()
@@ -205,19 +205,164 @@ import WatchHistory
         let device = Device(folder: folder, catalog: Self.catalog())
         let night = await device.playlists.create(named: "Night")
         await device.playlists.add([Self.film(1)], to: night)
-        await device.kept.keep(night, at: .audio)
+        await device.kept.keep(night, at: [.audio])
         await device.pickUp()
 
         let again = KeptPlaylists(dataDirectory: folder)
         let saved = await again.all
         #expect(saved == (await device.kept.all))
-        #expect(saved[night]?.quality == .audio)
-        #expect(saved[night]?.sound == .myLanguages)
+        #expect(saved[night]?.qualities == [.audio])
+        #expect(saved[night]?.sizes[0].sound == .myLanguages)
 
         await device.kept.stop(night)
         await device.playlists.add([Self.film(2)], to: night)
         await device.pickUp()
         #expect(await device.store.all.count == 1)
         #expect(await KeptPlaylists(dataDirectory: folder).all.isEmpty)
+    }
+
+    // MARK: Two sizes
+
+    /// "tmdb:1 audio", in the list's order, which is the queue's.
+    private static func versions(_ downloads: [Download]) -> [String] {
+        downloads.map { "\($0.item.historyID.rawValue) \($0.quality.rawValue)" }
+    }
+
+    /// Everything on its way is here now, as it was asked for.
+    private static func finishAll(_ store: DownloadStore) async {
+        for download in await store.all where !download.isDone {
+            await store.update(download.id) {
+                $0.resolvedQuality = $0.quality
+                $0.sourceWidth = 1920
+                $0.sourceHeight = 1080
+                $0.finished()
+            }
+        }
+    }
+
+    @Test func everyTitleAtTheLighterSizeThenEveryTitleAtTheOther() async {
+        let folder = F.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let device = Device(folder: folder, catalog: Self.catalog())
+        let night = await device.playlists.create(named: "Night")
+        await device.playlists.add([Self.film(1)], to: night)
+        await device.playlists.add([Self.film(2)], to: night)
+        await device.kept.keep(night, at: [.p480, .audio])
+        #expect(await device.kept.all[night]?.qualities == [.audio, .p480])
+        await device.pickUp()
+        await device.pickUp()
+        let first = ["tmdb:1 audio", "tmdb:2 audio", "tmdb:1 480p", "tmdb:2 480p"]
+        #expect(Self.versions(await device.store.all) == first)
+
+        // Added later: both.
+        await Self.finishAll(device.store)
+        await device.playlists.add([Self.film(3)], to: night)
+        await device.pickUp()
+        #expect(Self.versions(await device.store.all) == first + ["tmdb:3 audio", "tmdb:3 480p"])
+
+        // Read back after a relaunch, with nothing more to fetch.
+        let again = KeptPlaylists(dataDirectory: folder)
+        #expect(await again.all == (await device.kept.all))
+        await again.pickUp(
+            from: await device.playlists.snapshot, in: await device.catalog, existing: { [] }, queue: { _ in Issue.record("Nothing is new") }
+        )
+    }
+
+    @Test func aSecondSizeAddedFetchesOnlyThatOne() async {
+        let folder = F.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let device = Device(folder: folder, catalog: Self.catalog())
+        let night = await device.playlists.create(named: "Night")
+        await device.playlists.add([Self.film(1)], to: night)
+        await device.playlists.add([Self.film(2)], to: night)
+        await device.kept.keep(night, at: [.audio])
+        await device.pickUp()
+        await Self.finishAll(device.store)
+        // One the person removed.
+        await device.store.remove(await device.store.all[0].id)
+
+        await device.kept.keepAlso(night, at: .p480)
+        await device.pickUp()
+        #expect(Self.versions(await device.store.all) == ["tmdb:2 audio", "tmdb:1 480p", "tmdb:2 480p"])
+
+        // Removing one version of a title brings nothing back either.
+        await Self.finishAll(device.store)
+        await device.store.remove(await device.store.all[2].id)
+        await device.pickUp()
+        #expect(Self.versions(await device.store.all) == ["tmdb:2 audio", "tmdb:1 480p"])
+
+        // Two is the most: a third takes their place.
+        await device.kept.keepAlso(night, at: .p720)
+        #expect(await device.kept.all[night]?.qualities == [.p720])
+    }
+
+    @Test func aLargerPictureDoesForTheSmallerButNotForTheSound() async {
+        let folder = F.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let device = Device(folder: folder, catalog: Self.catalog())
+        await device.store.add([
+            Download(item: .film(.tmdb("1")), title: "Film 1", quality: .p1080),
+            Download(item: .film(.tmdb("2")), title: "Film 2", quality: .audio),
+        ])
+        await Self.finishAll(device.store)
+        let items = [Self.film(1), Self.film(2), Self.film(3)]
+        let entries = Self.entries(items, in: await device.catalog)
+        let there = await device.store.all
+
+        let plan = PlaylistSizesBatch(entries, at: [.audio, .p480], existing: there)
+        #expect(plan.parts.map { Self.versions($0.downloads) } == [["tmdb:1 audio", "tmdb:3 audio"], ["tmdb:2 480p", "tmdb:3 480p"]])
+        #expect(plan.count == 4 && plan.titleCount == 3 && plan.alreadyThere == 0)
+        #expect(plan.estimatedBytes == plan.parts[0].estimatedBytes + plan.parts[1].estimatedBytes)
+        #expect(plan.downloads.map(\.addedAt) == plan.downloads.map(\.addedAt).sorted())
+        // Every title at both, whatever is here.
+        #expect(PlaylistSizesBatch(entries, at: [.audio, .p480], existing: there, scope: .everyTitle).count == 5)
+        // The second beside one kept already: planned as a pair.
+        #expect(Self.versions(PlaylistSizesBatch(entries, at: [.p480], besides: [.audio], existing: there).downloads) == ["tmdb:2 480p", "tmdb:3 480p"])
+        // One size is what it was.
+        #expect(Self.versions(PlaylistSizesBatch(entries, at: [.p480], existing: there).downloads) == ["tmdb:3 480p"])
+
+        // What is confirmed is what is queued.
+        let night = await device.playlists.create(named: "Night")
+        for item in items { await device.playlists.add([item], to: night) }
+        await device.kept.keep(night, at: [.audio, .p480])
+        let store = device.store
+        await device.kept.pickUp(
+            from: await device.playlists.snapshot, in: await device.catalog, existing: { await store.all },
+            queue: { await store.add($0.downloads, scope: $0.scope) }
+        )
+        #expect(Set(Self.versions(await store.all).dropFirst(2)) == Set(Self.versions(plan.downloads)))
+    }
+
+    @Test func aSizeHereDoesThoughTheFileWouldNowComeAsItIs() async {
+        // The nearest copy is no larger than 480p, and so would come as the
+        // original; the 480p here was made from a larger one.
+        var copy = F.copy(F.a, "film-1", "Film 1", tmdb: "1", runtime: 600)
+        copy.sources = [MovieCopy.Source(id: "s", container: "mov", sizeInBytes: 9_000_000, video: VideoInfo(width: 640, height: 360))]
+        let film = MovieMerger.merge([F.catalog(F.a, [copy])]).map { LibraryEntry(movie: $0, health: [F.a: F.online(10)]) }[0]
+        var there = Download(item: .film(.tmdb("1")), title: "Film 1", quality: .p480)
+        there.resolvedQuality = .p480
+        there.sourceWidth = 1920
+        there.sourceHeight = 1080
+        there.finished()
+        let plan = PlaylistSizesBatch([.film(film)], at: [.audio, .p480], existing: [there])
+        #expect(Self.versions(plan.downloads) == ["tmdb:1 audio"])
+    }
+
+    @Test func twoSizesAreDoneOnlyWithBoth() async {
+        let folder = F.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DownloadStore(dataDirectory: folder)
+        let entries = Self.entries([Self.film(1), Self.film(2), Self.film(3)], in: Self.catalog())
+        await store.add((1 ... 3).map { Download(item: .film(.tmdb("\($0)")), title: "Film", quality: .audio) })
+        await store.add([Download(item: .film(.tmdb("1")), title: "Film", quality: .p480)])
+        await Self.finishAll(store)
+        await store.add([Download(item: .film(.tmdb("2")), title: "Film", quality: .p480)])
+        let state = EpisodeDownloadState(of: entries, keeping: [.audio, .p480], in: await store.all)
+        #expect(state.kept.map(\.quality) == [.audio, .p480])
+        #expect(state.kept.map(\.titles) == [3, 1])
+        #expect(state.downloaded == 1 && !state.isComplete && state.active == 1)
+        // At one size, any version is the title, as before.
+        let one = EpisodeDownloadState(of: entries, keeping: [.audio], in: await store.all)
+        #expect(one.isComplete && one.kept.isEmpty)
     }
 }

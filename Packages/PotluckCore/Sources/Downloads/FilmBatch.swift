@@ -25,11 +25,15 @@ public protocol DownloadBatch: Sendable {
     var unknownSizes: Int { get }
     /// How many have no copy online now, and will wait for one.
     var waitingCount: Int { get }
+    /// How many titles it adds something for: one asked for at two sizes
+    /// counts once.
+    var titleCount: Int { get }
 }
 
 extension DownloadBatch {
     /// How many downloads it adds.
     public var count: Int { downloads.count }
+    public var titleCount: Int { count }
     public var isEmpty: Bool { downloads.isEmpty }
 
     /// True when the estimate is more than `available` bytes.
@@ -69,7 +73,7 @@ public struct FilmBatch: DownloadBatch {
             let ids = film.movie.allIDs
             let copy = film.nearestCopy ?? film.movie.copies.first
             let source = copy.map(DownloadCopy.init)
-            if there.has(ids, at: source?.resolved(quality) ?? quality) {
+            if there.has(ids, at: source?.resolved(quality) ?? quality, asked: quality) {
                 alreadyThere += 1
                 continue
             }

@@ -146,10 +146,31 @@ import WatchHistory
         let kept = KeptPlaylists(dataDirectory: folder)
         let one = try #require(await kept.all.values.first)
         #expect(await kept.all.count == 1)
-        #expect(one.quality == .p480)
-        #expect(one.sound == .language("es"))
-        #expect(one.handled == [.film(.tmdb("1")): [.tmdb("1")]])
-        #expect(one.asksForEveryTitle == nil)
+        #expect(one.qualities == [.p480])
+        #expect(one.sizes[0].sound == .language("es"))
+        #expect(one.sizes[0].handled == [.film(.tmdb("1")): [.tmdb("1")]])
+        #expect(one.sizes[0].asksForEveryTitle == nil)
+
+        // Nothing is asked for: what it holds was seen to.
+        let playlists = PlaylistsSnapshot(
+            playlists: [Playlist(id: one.playlist, name: "Night", position: 0, updatedAt: .now)], items: [one.playlist: [.film(.tmdb("1"))]]
+        )
+        let film = Fixtures.copy(Fixtures.a, "film", "Finished Film", tmdb: "1")
+        let catalog = PlaylistCatalog(
+            films: MovieMerger.merge([Fixtures.catalog(Fixtures.a, [film])]).map { LibraryEntry(movie: $0, health: [:]) }, shows: []
+        )
+        await kept.pickUp(from: playlists, in: catalog, existing: { [] }, queue: { _ in Issue.record("Nothing is new") })
+        #expect(await kept.all[one.playlist] == one)
+    }
+
+    /// What is saved for one size is what 0.9.5 reads and wrote: no new field.
+    @Test func oneSizeIsSavedAsBefore() async throws {
+        let folder = try Self.dataFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kept = KeptPlaylists(dataDirectory: folder)
+        let one = try #require(await kept.all.values.first)
+        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode([one])) as? NSArray
+        #expect(saved == (try JSONSerialization.jsonObject(with: Data(Self.keptPlaylists.utf8)) as? NSArray))
     }
 
     // MARK: Written by 0.9.3

@@ -11,7 +11,8 @@ import Remotes
 /// What to do about a title that does not play: the stream does not start,
 /// stops partway, or fails. A playlist skips what will not play; anything
 /// else (a lone film, a show or a collection played as itself) waits for its
-/// server, or says what is wrong and leaves it to the person.
+/// server, or says what is wrong and leaves it to the person. With a
+/// downloaded version on the device, that plays before any of it.
 ///
 /// Two questions, each a value made from how things are now: whether to
 /// leave the stream in use (`Stream`), and what to do once no other copy is
@@ -63,6 +64,7 @@ public enum PlaybackTrouble {
             case leave
         }
 
+        /// Or a download can take over: a dead stream is left, not waited for.
         public var inPlaylist: Bool
         /// No picture of this stream has shown yet.
         public var isOpening: Bool
@@ -201,11 +203,19 @@ extension PlaylistEntry {
     /// has only just stopped answering. `silent` are servers known not to
     /// answer whatever that check said.
     public func isReady(without silent: Set<RemoteID> = []) -> Bool {
+        let isDownloaded = switch self {
+        case let .film(entry): entry.isDownloaded
+        case let .episode(entry, _): entry.isDownloaded
+        }
+        return isDownloaded || answers(without: silent)
+    }
+
+    /// Whether a server holding it answered at the last check, not counting
+    /// the `silent` ones.
+    public func answers(without silent: Set<RemoteID> = []) -> Bool {
         switch self {
-        case let .film(entry):
-            entry.isDownloaded || entry.copies.contains { $0.health.isOnline && !silent.contains($0.copy.id.remoteID) }
-        case let .episode(entry, _):
-            entry.isDownloaded || entry.copies.contains { $0.health.isOnline && !silent.contains($0.copy.id.remoteID) }
+        case let .film(entry): entry.copies.contains { $0.health.isOnline && !silent.contains($0.copy.id.remoteID) }
+        case let .episode(entry, _): entry.copies.contains { $0.health.isOnline && !silent.contains($0.copy.id.remoteID) }
         }
     }
 }

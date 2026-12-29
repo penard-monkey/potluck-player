@@ -116,6 +116,17 @@ public struct PlaylistCatalog: Sendable {
     public func film(_ id: MovieID) -> LibraryEntry? { films[id] }
     public func show(_ id: ShowID) -> ShowEntry? { shows[id] }
 
+    /// The film or episode known by one of `ids`.
+    public func entry(for ids: [MovieID]) -> PlaylistEntry? {
+        for id in ids {
+            if let film = films[id] { return .film(film) }
+            if let (show, number) = id.episode, let entry = shows[show], let episode = entry.episode(number) {
+                return .episode(episode, of: entry)
+            }
+        }
+        return nil
+    }
+
     /// The title an item names, as the catalog has it now.
     public func row(for item: PlaylistItemID) -> PlaylistRow {
         switch item.kind {

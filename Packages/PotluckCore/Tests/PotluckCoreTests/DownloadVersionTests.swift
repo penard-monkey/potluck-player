@@ -271,19 +271,19 @@ import WatchHistory
         let night = await playlists.create(named: "Night")
         await playlists.add([.film(.tmdb("1"))], to: night)
         await playlists.add([.film(.tmdb("2"))], to: night)
-        await kept.keep(night, at: .p1080)
+        await kept.keep(night, at: [.p1080])
         await pickUp()
         #expect(await store.versions(for: [.tmdb("1")]).count == 1)
         #expect(await store.versions(for: [.tmdb("2")]).count == 1)
 
         // Asked for everything at the size, what it holds now comes too, but
         // not what is added later and is here already.
-        await kept.keep(night, at: .p1080, scope: .everyTitle)
-        #expect(await KeptPlaylists(dataDirectory: folder).all[night]?.asksForEveryTitle == true)
+        await kept.keep(night, at: [.p1080], scope: .everyTitle)
+        #expect(await KeptPlaylists(dataDirectory: folder).all[night]?.sizes[0].asksForEveryTitle == true)
         await pickUp()
         #expect(await store.versions(for: [.tmdb("1")]).count == 2)
         #expect(await store.versions(for: [.tmdb("2")]).count == 1)
-        #expect(await kept.all[night]?.asksForEveryTitle == nil)
+        #expect(await kept.all[night]?.sizes[0].asksForEveryTitle == nil)
         await playlists.add([.film(.tmdb("3"))], to: night)
         await pickUp()
         #expect(await store.versions(for: [.tmdb("3")]).count == 1)

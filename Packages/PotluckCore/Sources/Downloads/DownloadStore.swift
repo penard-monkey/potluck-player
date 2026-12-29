@@ -152,13 +152,20 @@ public actor DownloadStore {
 
     /// Adds several downloads in order, saving once. Each one whose item
     /// already has that version gives the one there instead; with the scope
-    /// `.missing`, each one whose item has any.
+    /// `.missing`, each one whose item has any, and with `.missingSize` one
+    /// that does for the size.
     @discardableResult
     public func add(_ new: [Download], scope: DownloadScope = .everyTitle) -> [Download] {
         var added = false
         let result = new.map { download in
             if let existing = downloads.first(where: {
-                $0.id == download.id || $0.covers([download.item.historyID]) && (scope == .missing || $0.answers(download))
+                guard $0.id != download.id else { return true }
+                guard $0.covers([download.item.historyID]) else { return false }
+                return switch scope {
+                case .missing: true
+                case .missingSize: $0.meets(download.quality) || $0.meets(download.effectiveQuality) || $0.answers(download)
+                case .everyTitle: $0.answers(download)
+                }
             }) {
                 return existing
             }
