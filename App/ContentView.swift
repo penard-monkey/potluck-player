@@ -135,6 +135,7 @@ private struct RouteScreen: View {
         case let .downloadedShow(id): DownloadedShowScreen(id: id)
         case .playlists: PlaylistsScreen()
         case let .playlist(id): PlaylistScreen(id: id)
+        case let .playlistShow(playlist, show): PlaylistShowScreen(playlist: playlist, show: show)
         }
     }
 }

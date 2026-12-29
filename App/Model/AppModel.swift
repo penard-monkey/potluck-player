@@ -49,6 +49,8 @@ enum Route: Hashable {
     /// Every playlist.
     case playlists
     case playlist(PlaylistID)
+    /// The episodes of one show that a playlist holds.
+    case playlistShow(PlaylistID, ShowID)
 }
 
 /// The two halves of the catalog, as the grid's switch names them.

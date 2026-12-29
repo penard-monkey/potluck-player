@@ -1,0 +1,33 @@
+# A show's row opens its episodes in this playlist, however they got in and no
+# others. One pressed plays the playlist: on through the show's, then the film
+# after them.
+through=a show=1
+through=b show=2
+POTLUCK_PLAYLIST=Night;Elephants;Potluck Test Show@s1;Potluck Test Show@s2e2;Tears of Steel
+POTLUCK_OPEN_PLAYLIST=Night
+POTLUCK_START=-15
+wait=14
+shot=playlist
+text=Potluck Test Show
+wait=2
+expect=In the playlist Night
+expect=3 episodes in this playlist
+expect=S1 E1
+expect=S1 E2
+expect=S2 E2
+gone=S2 E1
+order=S1 E2>S2 E2
+shot=episodes
+text=S1 E2
+wait=6
+expect=S1 E2
+shot=playing
+wait=24
+expect=S2 E2
+wait=26
+player=press
+expect=Tears of Steel
+shot=on-to-the-film
+logged=from a row, entry 3
+logged=entry 4 of 5
+logged=entry 5 of 5

@@ -28,6 +28,10 @@ either server (left out: always).
                 takes long to start
     missing     video is answered 404
     garbage     video is answered with bytes that are none
+    show        no fault: the server also has a show, "Potluck Test Show", of
+                two seasons with two episodes each, every one of them server
+                a's or b's Big Buck Bunny. show=2 gives it season 2 only, so
+                that two servers can hold a part each
 
 Needs the dev servers up. Ctrl-C stops it. Python standard library only.
 """
@@ -35,16 +39,19 @@ Needs the dev servers up. Ctrl-C stops it. Python standard library only.
 import http.client
 import importlib.machinery
 import importlib.util
+import json
 import re
 import signal
 import socket
 import sys
 import threading
 import time
+import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-FAULTS = {"refuse", "silent", "hang", "slow", "late", "missing", "garbage"}
+FAULTS = {"refuse", "silent", "hang", "slow", "late", "missing", "garbage", "show"}
 VIDEO = re.compile(r"/videos/([0-9a-f-]+)/(?!.*subtitles)", re.IGNORECASE)
 HOP = {"connection", "keep-alive", "transfer-encoding", "host", "proxy-connection"}
 
@@ -93,7 +100,7 @@ def active(faults, name, item=None):
     return next((fault for fault in faults if fault.name == name and fault.is_on(item)), None)
 
 
-def handler(faults, upstream):
+def handler(faults, upstream, shows, stands_for):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -117,8 +124,27 @@ def handler(faults, upstream):
             while active(faults, name, item):
                 time.sleep(0.1)
 
+        def answer_shows(self):
+            """The pretend show's part of what the server has. Its episodes
+            have IDs of their own, which stand for the film's from here on."""
+            kinds = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query.lower()).get("includeitemtypes")
+            if self.command != "GET" or not shows or kinds not in (["series"], ["episode"]):
+                return False
+            listed = shows[kinds[0]]
+            body = json.dumps({"Items": listed, "TotalRecordCount": len(listed), "StartIndex": 0}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+
         def forward(self):
             global first_video
+            if self.answer_shows():
+                return
+            for episode, film in stands_for.items():
+                self.path = self.path.replace(episode, film)
             found = VIDEO.search(self.path)
             item = found[1].replace("-", "").lower() if found else None
             if item and self.command == "GET":
@@ -146,6 +172,9 @@ def handler(faults, upstream):
                     return
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
+            for episode, film in stands_for.items() if body else ():
+                # Of the same length, so the header stays true.
+                body = body.replace(episode.encode(), film.encode())
             connection = http.client.HTTPConnection("127.0.0.1", upstream, timeout=120)
             try:
                 headers = {name: value for name, value in self.headers.items() if name.lower() not in HOP}
@@ -205,9 +234,9 @@ class Server(ThreadingHTTPServer):
 titles = {}
 
 
-def stand_in(server, port, faults, upstream):
+def stand_in(server, port, faults, upstream, shows, stands_for):
     """Keeps the stand-in up, but for the times it is to refuse."""
-    make, running, on = handler(faults, upstream), None, set()
+    make, running, on = handler(faults, upstream, shows, stands_for), None, set()
     say(f"standing in for server {server} at http://127.0.0.1:{port}")
     while True:
         now_on = {fault.text for fault in faults if fault.start is not None and any(map(fault.is_on, fault.items or {None}))}
@@ -234,6 +263,29 @@ def stand_in(server, port, faults, upstream):
         time.sleep(0.1)
 
 
+def pretend_show(dev, server, token, season):
+    """What a server says of the pretend show, and which film each of its
+    episodes stands for."""
+    query = urllib.parse.urlencode({
+        "IncludeItemTypes": "Movie", "Recursive": "true", "Fields": "MediaSources,DateCreated", "SearchTerm": "Big Buck Bunny",
+    })
+    film = dev.api(server, "GET", f"/Items?{query}", token=token)["Items"][0]
+    series = {"Id": uuid.uuid5(uuid.NAMESPACE_URL, "show").hex, "Name": "Potluck Test Show", "Type": "Series",
+              "ProductionYear": 2026, "ProviderIds": {"Tmdb": "990001"}}
+    episodes, stands_for = [], {}
+    for number, name in {(1, 1): "Pilot", (1, 2): "The Long Way Round", (2, 1): "Back Again", (2, 2): "The Quiet One"}.items():
+        if season and number[0] != season:
+            continue
+        own = uuid.uuid5(uuid.NAMESPACE_URL, f"{server} {number}").hex
+        stands_for[own] = film["Id"].replace("-", "")
+        episodes.append({
+            "Id": own, "Name": name, "Type": "Episode", "SeriesId": series["Id"], "SeriesName": series["Name"],
+            "ParentIndexNumber": number[0], "IndexNumber": number[1],
+            **{field: film[field] for field in ("RunTimeTicks", "MediaSources", "DateCreated", "ImageTags") if field in film},
+        })
+    return {"series": [series], "episode": episodes}, stands_for
+
+
 def main():
     places = [found for found in (re.fullmatch(r"([ab]):(\d+)", text) for text in sys.argv[1:]) if found]
     faults = [Fault(text) for text in sys.argv[1 + len(places):]]
@@ -243,7 +295,8 @@ def main():
     dev = dev_servers()
     for place in places:
         server = place[1]
-        films = {film["Id"].replace("-", "").lower(): film["Name"] for film in dev.movies(server, dev.sign_in(server, dev.VIEWER))}
+        token = dev.sign_in(server, dev.VIEWER)
+        films = {film["Id"].replace("-", "").lower(): film["Name"] for film in dev.movies(server, token)}
         titles.update(films)
         own = [fault for fault in faults if fault.server == server]
         for fault in own:
@@ -251,7 +304,13 @@ def main():
                 fault.items = {item for item, name in films.items() if fault.title.lower() in name.lower()}
                 if not fault.items:
                     sys.exit(f"dev/stand-in: server {server} has no film named {fault.title!r}")
-        threading.Thread(target=stand_in, args=(server, int(place[2]), own, dev.PORTS[server]), daemon=True).start()
+        shows, stands_for = {}, {}
+        for fault in own:
+            if fault.name == "show":
+                shows, stands_for = pretend_show(dev, server, token, int(fault.amount))
+        threading.Thread(
+            target=stand_in, args=(server, int(place[2]), own, dev.PORTS[server], shows, stands_for), daemon=True
+        ).start()
     while True:
         time.sleep(1)
 

@@ -1,0 +1,31 @@
+# A playlist's rows are still dragged and swiped, the play buttons out of the
+# way meanwhile; played from a row, it goes in the new order.
+POTLUCK_PLAYLIST=Night;Big Buck;Elephants;Tears of Steel;Test Pattern
+POTLUCK_OPEN_PLAYLIST=Night
+wait=12
+expect=Play from here: Elephants Dream
+button=Edit
+wait=1
+gone=Play from here: Elephants Dream
+shot=editing
+row=Tears of Steel>Big Buck Bunny
+shot=dragged
+button=Done
+wait=1
+order=Tears of Steel>Big Buck Bunny
+order=Big Buck Bunny>Elephants Dream
+row=Elephants Dream>left
+shot=swiped
+button=Delete
+wait=2
+gone=Elephants Dream
+expect=3 titles
+button=Play from here: Tears of Steel
+wait=6
+player=playing
+player=press
+button=Next
+wait=6
+expect=Big Buck Bunny
+shot=new-order
+logged=from a row, entry 1

@@ -448,3 +448,209 @@ final class PlaylistClock: @unchecked Sendable {
         #expect(generator.next() == 0x910A_2DEC_8902_5CC1)
     }
 }
+
+/// Playing a playlist from one of its rows on, and a show's episodes in it.
+@Suite struct PlaylistFromARowTests {
+    typealias F = Fixtures
+    private let base = PlaybackQueueTests()
+
+    private let bunny = PlaylistItemID.film(.tmdb("10378"))
+    private let elephants = PlaylistItemID.film(.tmdb("9761"))
+    private let sintel = PlaylistItemID.film(.tmdb("45745"))
+    private let show = PlaylistItemID.show(.tmdb("1001"))
+
+    private func episode(_ season: Int, _ number: Int) -> PlaylistItemID {
+        .episode(EpisodeNumber(season: season, episode: number), of: .tmdb("1001"))
+    }
+
+    private func ids(_ entries: some Sequence<PlaylistEntry>) -> [String] {
+        entries.map { $0.id.rawValue.replacingOccurrences(of: "tmdb:", with: "") }
+    }
+
+    private func start(
+        _ items: [PlaylistItemID], from item: PlaylistItemID, episode: String? = nil, bOnline: Bool = true
+    ) -> PlaybackQueue.Start? {
+        let catalog = base.catalog(bOnline: bOnline)
+        return PlaybackQueue.start(
+            in: catalog.rows(for: items), from: item, episode: episode.map(MovieID.init(rawValue:)), current: catalog.current
+        )
+    }
+
+    @Test func aFilmPlaysFromItsRowWithTheRestAroundIt() throws {
+        let start = try #require(start([bunny, elephants, sintel], from: elephants))
+        #expect(ids(start.queue.entries) == ["10378", "9761", "45745"])
+        #expect(start.index == 1)
+        #expect(start.entry.id == .tmdb("9761"))
+        // Previous goes to what is above the row.
+        guard case let .entry(above, _) = start.queue.back(from: start.index, at: .zero) else { Issue.record("did not go back"); return }
+        #expect(above == 0)
+    }
+
+    @Test func aShowStartsAtItsFirstEpisodeAndASeasonAtItsOwn() throws {
+        let whole = try #require(start([bunny, show, sintel], from: show))
+        #expect(whole.index == 1)
+        #expect(whole.entry.id.rawValue == "tmdb:1001/s1e1")
+        let item = PlaylistItemID.season(2, of: .tmdb("1001"))
+        let season = try #require(start([bunny, item, sintel], from: item))
+        #expect(season.entry.id.rawValue == "tmdb:1001/s2e1")
+        #expect(ids(season.queue.entries.dropFirst(season.index)) == ["1001/s2e1", "1001/s2e2", "45745"])
+    }
+
+    @Test func anEpisodeOfAShowsRowGoesOnThroughTheShowAndThenThePlaylist() throws {
+        let start = try #require(start([bunny, show, sintel], from: show, episode: "tmdb:1001/s2e1"))
+        #expect(ids(start.queue.entries.dropFirst(start.index)) == ["1001/s2e1", "1001/s2e2", "45745"])
+        let own = try #require(self.start([bunny, episode(1, 2), sintel], from: episode(1, 2)))
+        #expect(ids(own.queue.entries.dropFirst(own.index)) == ["1001/s1e2", "45745"])
+    }
+
+    @Test func whatCannotBePlayedAtTheStartOfARowIsPassedOver() throws {
+        // Season 2 is on the server that is off, and so is its row; the
+        // show's row starts further on when its first ones are gone.
+        let season = PlaylistItemID.season(2, of: .tmdb("1001"))
+        #expect(start([season, bunny], from: season, bOnline: false) == nil)
+        let online = base.catalog()
+        let rows = online.rows(for: [bunny, show])
+        let start = try #require(PlaybackQueue.start(in: rows, from: show) { entry in
+            entry.id.rawValue == "tmdb:1001/s1e1" ? nil : entry
+        })
+        #expect(start.entry.id.rawValue == "tmdb:1001/s1e2")
+        #expect(start.index == 2)
+        // An episode asked for by itself is never swapped for another.
+        #expect(self.start([show], from: show, episode: "tmdb:1001/s2e1", bOnline: false) == nil)
+    }
+
+    @Test func aRowThatRepeatsSomethingAbovePlaysWhatIsBelowIt() throws {
+        let items = [show, bunny, episode(1, 2), sintel]
+        let later = try #require(start(items, from: episode(1, 2)))
+        #expect(ids(later.queue.entries) == ["1001/s1e1", "1001/s1e3", "1001/s2e1", "1001/s2e2", "10378", "1001/s1e2", "45745"])
+        #expect(later.index == 5)
+        // From the first one, it is in its first place, and not again.
+        let first = try #require(start(items, from: show, episode: "tmdb:1001/s1e2"))
+        #expect(ids(first.queue.entries) == ids(PlaybackQueue(rows: base.catalog().rows(for: items)).entries))
+        #expect(first.index == 1)
+        // Which of the two plays shows in what follows.
+        #expect(!first.queue.continues(from: first.index, as: later.queue, from: later.index))
+        #expect(later.queue.continues(from: later.index, as: later.queue, from: later.index))
+    }
+
+    @Test func whatIsBelowPlaysEvenWhenItIsAlsoAbove() throws {
+        let start = try #require(start([show, bunny, sintel, episode(1, 2)], from: sintel))
+        #expect(ids(start.queue.entries.dropFirst(start.index)) == ["45745", "1001/s1e2"])
+        #expect(Set(ids(start.queue.entries)).count == start.queue.entries.count)
+    }
+
+    @Test func theLastRowHasNothingAfterIt() throws {
+        let start = try #require(start([bunny, elephants, sintel], from: sintel))
+        #expect(start.index == 2)
+        #expect(!start.queue.hasEntry(after: start.index))
+    }
+
+    @Test func nothingStartsFromARowThatCannotBePlayedOrIsGone() {
+        #expect(start([bunny, elephants], from: elephants, bOnline: false) == nil)
+        #expect(start([bunny], from: sintel) == nil)
+        let gone = PlaylistItemID.film(.tmdb("1"))
+        #expect(start([bunny, gone], from: gone) == nil)
+    }
+
+    @Test func theOrderIsMadeAgainFromTheRowUnlessTheRowIsGone() {
+        let rows = base.catalog().rows(for: [show, bunny, episode(1, 2), sintel])
+        #expect(PlaybackQueue(rows: rows, from: episode(1, 2)) == PlaybackQueue.start(in: rows, from: episode(1, 2))?.queue)
+        #expect(PlaybackQueue(rows: rows, from: elephants) == PlaybackQueue(rows: rows))
+        #expect(PlaybackQueue(rows: rows, from: nil) == PlaybackQueue(rows: rows))
+    }
+
+    // MARK: Shuffled from a row
+
+    private func shuffled(
+        _ items: [PlaylistItemID], from item: PlaylistItemID, episode: String? = nil, seed: UInt64 = 7, bOnline: Bool = true
+    ) -> PlaybackQueue.Start? {
+        let catalog = base.catalog(bOnline: bOnline)
+        return PlaybackQueue.start(
+            in: catalog.rows(for: items), from: item, episode: episode.map(MovieID.init(rawValue:)), shuffledWith: seed,
+            current: catalog.current
+        )
+    }
+
+    @Test func shuffledFromARowPlaysItFirstAndNothingFromAbove() throws {
+        for seed in UInt64(0) ..< 20 {
+            let start = try #require(shuffled([bunny, elephants, sintel, show], from: elephants, seed: seed))
+            #expect(start.index == 0)
+            #expect(start.entry.id == .tmdb("9761"))
+            #expect(ids(start.queue.entries).first == "9761")
+            #expect(ids(start.queue.entries).sorted() == [
+                "1001/s1e1", "1001/s1e2", "1001/s1e3", "1001/s2e1", "1001/s2e2", "45745", "9761",
+            ])
+            // Previous stops at it.
+            #expect(start.queue.back(from: 0, at: .zero) == .none(skipped: []))
+        }
+        let orders = (UInt64(0) ..< 20).compactMap { shuffled([bunny, elephants, sintel, show], from: elephants, seed: $0) }
+        #expect(Set(orders.map { ids($0.queue.entries) }).count > 1)
+    }
+
+    @Test func aShowShuffledFromItsRowStartsAtItsFirstEpisodeThatPlays() throws {
+        let whole = try #require(shuffled([bunny, show, sintel], from: show))
+        #expect(ids(whole.queue.entries).first == "1001/s1e1")
+        #expect(Set(ids(whole.queue.entries)) == ["1001/s1e1", "1001/s1e2", "1001/s1e3", "1001/s2e1", "1001/s2e2", "45745"])
+        // One that cannot be played before it is not after it.
+        let rows = base.catalog().rows(for: [bunny, show, sintel])
+        let later = try #require(PlaybackQueue.start(in: rows, from: show, shuffledWith: 7) { entry in
+            entry.id.rawValue == "tmdb:1001/s1e1" ? nil : entry
+        })
+        #expect(ids(later.queue.entries).first == "1001/s1e2")
+        #expect(Set(ids(later.queue.entries)) == ["1001/s1e2", "1001/s1e3", "1001/s2e1", "1001/s2e2", "45745"])
+        let season = PlaylistItemID.season(2, of: .tmdb("1001"))
+        #expect(Set(ids(try #require(shuffled([bunny, season, sintel], from: season)).queue.entries)) == ["1001/s2e1", "1001/s2e2", "45745"])
+        // From one of its episodes, those before it are above.
+        let own = try #require(shuffled([bunny, show, sintel], from: show, episode: "tmdb:1001/s2e1"))
+        #expect(ids(own.queue.entries).first == "1001/s2e1")
+        #expect(Set(ids(own.queue.entries)) == ["1001/s2e1", "1001/s2e2", "45745"])
+    }
+
+    @Test func shuffledFromARowEachTitleBelowPlaysOnce() throws {
+        // Above and below too: it is below, so it plays.
+        let start = try #require(shuffled([show, bunny, sintel, episode(1, 2)], from: bunny))
+        #expect(ids(start.queue.entries).first == "10378")
+        #expect(ids(start.queue.entries).sorted() == ["10378", "1001/s1e2", "45745"].sorted())
+        // The one it starts with does not come again further down.
+        let first = try #require(shuffled([episode(1, 2), bunny, show], from: episode(1, 2)))
+        #expect(ids(first.queue.entries).count(where: { $0 == "1001/s1e2" }) == 1)
+        #expect(first.queue.entries.count == 6)
+        // The later row of a repeat: only what is below that one.
+        let later = try #require(shuffled([show, bunny, episode(1, 2), sintel], from: episode(1, 2)))
+        #expect(ids(later.queue.entries) == ["1001/s1e2", "45745"])
+    }
+
+    @Test func theLastRowShuffledPlaysAlone() throws {
+        let start = try #require(shuffled([bunny, elephants, sintel], from: sintel))
+        #expect(ids(start.queue.entries) == ["45745"])
+    }
+
+    @Test func nothingIsShuffledFromARowThatCannotBePlayedOrIsGone() {
+        #expect(shuffled([bunny, elephants], from: elephants, bOnline: false) == nil)
+        #expect(shuffled([bunny], from: sintel) == nil)
+    }
+
+    @Test func theSameSeedFromTheSameRowGivesTheSameOrder() throws {
+        let items = [bunny, show, elephants, sintel]
+        let start = try #require(shuffled(items, from: show, seed: 42))
+        #expect(shuffled(items, from: show, seed: 42) == start)
+        // As it is made again after a relaunch, with a server off by then.
+        let rows = base.catalog(bOnline: false).rows(for: items)
+        let again = try #require(PlaybackQueue(rows: rows, from: show, startingWith: start.entry.id, shuffledWith: 42))
+        #expect(ids(again.entries) == ids(start.queue.entries))
+        #expect(PlaybackQueue(rows: rows, from: episode(1, 1), startingWith: start.entry.id, shuffledWith: 42) == nil)
+    }
+
+    @Test func aShowsEpisodesInAPlaylistAreListedOnceInItsOrder() {
+        let rows = base.catalog().rows(for: [
+            bunny, episode(2, 1), .season(1, of: .tmdb("1001")), sintel, episode(1, 2), episode(0, 1),
+        ])
+        let episodes = rows.episodes(of: .tmdb("1001"))
+        #expect(episodes.map(\.id.rawValue) == [
+            "tmdb:1001/s2e1", "tmdb:1001/s1e1", "tmdb:1001/s1e2", "tmdb:1001/s1e3", "tmdb:1001/s0e1",
+        ])
+        #expect(episodes[2].item == .season(1, of: .tmdb("1001")))
+        #expect(rows.episodes(of: .tmdb("9")).isEmpty)
+        #expect(base.catalog().rows(for: [show]).episodes(of: .tmdb("1001")).count == 5)
+    }
+}
