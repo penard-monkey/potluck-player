@@ -4,9 +4,9 @@
 //
 // Copyright (c) 2026 Potluck Player contributors
 
-#if !os(tvOS) && DEBUG
+#if !os(tvOS) && DEBUG && canImport(Libmpv)
 import Foundation
-import PlayerKit
+@testable import PlayerKit
 import Testing
 
 /// Notes a player's events as they come.
@@ -52,8 +52,19 @@ extension EngineTrackTests {
         private let file = Bundle.module.url(forResource: "Resources/languages-and-chapters", withExtension: "mkv")!
 
         @Test func mpvSaysTheSystemStoppedItAndPlaysOnWhenAsked() async throws {
+            try await stopsAndPlaysOn(missingStarts: false)
+        }
+
+        /// A clock whose start was never heard of still counts when it stops.
+        @Test func mpvSaysSoWhenItNeverHeardItsClockStart() async throws {
+            try await stopsAndPlaysOn(missingStarts: true)
+        }
+
+        private func stopsAndPlaysOn(missingStarts: Bool) async throws {
             SystemPauseRehearsal.shared.prepare()
-            let player = try #require(PlayerEngine.mpv.makePlayer())
+            _ = SystemPauseRehearsal.shared.whatWasTold()
+            let player = try #require(PlayerEngine.mpv.makePlayer() as? MPVPlayer)
+            player.missesStarts = missingStarts
             defer { player.stop() }
             let listener = EventListener(player)
             player.play(file, from: .zero)
@@ -61,7 +72,10 @@ extension EngineTrackTests {
             try await Task.sleep(for: .milliseconds(300))
 
             #expect(SystemPauseRehearsal.shared.stopClocks() == 1)
-            #expect(await listener.waits(seconds: 6) { $0 == .paused }, "mpv never said it was stopped")
+            let saidSo = await listener.waits(seconds: 6) { $0 == .paused }
+            let told = SystemPauseRehearsal.shared.whatWasTold()
+            print("Told of the clocks: \(told)")
+            #expect(saidSo, "mpv never said it was stopped; told of: \(told)")
             let stoppedAt = player.position
             try await Task.sleep(for: .milliseconds(500))
             #expect(player.position == stoppedAt)
@@ -88,6 +102,42 @@ extension EngineTrackTests {
             #expect(await listener.waits(seconds: 10) { $0 == .ended })
             #expect(!listener.events.contains(.paused))
         }
+    }
+}
+
+/// Whose clock a stop is, when the system tells of every engine's.
+@Suite struct ClockOwnerTests {
+    private final class Clock { var runs = true }
+
+    private func heeds(_ owner: ClockOwner, _ clock: Clock) -> Bool {
+        owner.heeds(clock) { ($0 as? Clock)?.runs == true }
+    }
+
+    @Test func aStopCountsWhenNoStartWasHeard() {
+        #expect(heeds(ClockOwner(others: []), Clock()))
+    }
+
+    @Test func theClockOfTheEntryBeforeNeverCounts() {
+        let before = Clock(), own = Clock()
+        var owner = ClockOwner(others: [WeakClock(clock: before)])
+        #expect(!heeds(owner, before), "before this player's own has started")
+        owner.started(before)
+        #expect(!heeds(owner, before), "another's start makes it no one else's")
+        owner.started(own)
+        #expect(!heeds(owner, before))
+        #expect(heeds(owner, own))
+        own.runs = false
+        #expect(!heeds(owner, before))
+    }
+
+    @Test func anotherClockCountsOnlyWhileItsOwnStandsStill() {
+        let own = Clock(), next = Clock()
+        var owner = ClockOwner(others: [])
+        owner.started(own)
+        #expect(!heeds(owner, next))
+        // The output changed, and the start of the new clock was not heard.
+        own.runs = false
+        #expect(heeds(owner, next))
     }
 }
 #endif

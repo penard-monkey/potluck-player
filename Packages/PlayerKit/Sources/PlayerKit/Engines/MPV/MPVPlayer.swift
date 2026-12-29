@@ -54,9 +54,10 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // touched on it.
     private nonisolated(unsafe) var clockObserver: (any NSObjectProtocol)?
     private var clockCheck: Task<Void, Never>?
-    /// The clock of this player's sound: the last to start while it was to
-    /// play.
-    private weak var clock: AVSampleBufferRenderSynchronizer?
+    /// Tells this player's clock from those of the players before it.
+    private var clockOwner = ClockOwner(others: ClocksHeard.shared.all)
+    /// For tests: as if the system never told of a clock's start.
+    var missesStarts = false
     private var resizeTask: Task<Void, Never>?
 
     /// How far before a seek's target mpv asks a converted stream (the
@@ -433,16 +434,18 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if isStopped { self.clockStopped(clock) } else if self.wantsToPlay { self.clock = clock }
+                    if isStopped {
+                        self.clockStopped(clock)
+                    } else if self.wantsToPlay, !self.missesStarts {
+                        self.clockOwner.started(clock)
+                    }
                 }
             }
         }
     }
 
     private func clockStopped(_ clock: AVSampleBufferRenderSynchronizer) {
-        // Every engine's clock is heard of here. The one of the entry before
-        // stops up to two seconds after this one has begun.
-        guard wantsToPlay, isLoaded, clock === self.clock else { return }
+        guard isStopped(by: clock) else { return }
         clockCheck?.cancel()
         clockCheck = Task { [weak self, weak clock] in
             // mpv reckons its time from the sound it has handed over, so
@@ -469,9 +472,11 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         }
     }
 
-    /// Whether `clock` is stopped although a stream is to play.
+    /// Whether `clock` is stopped although a stream is to play, and may be
+    /// this player's.
     private func isStopped(by clock: AVSampleBufferRenderSynchronizer) -> Bool {
         !Task.isCancelled && wantsToPlay && isLoaded && clock.rate == 0
+            && clockOwner.heeds(clock) { ($0 as? AVSampleBufferRenderSynchronizer)?.rate != 0 }
     }
 
     // MARK: Background

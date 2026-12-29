@@ -23,6 +23,17 @@ public final class SystemPauseRehearsal: Sendable {
     }
 
     private let clocks = Mutex<[Clock]>([])
+    private let told = Mutex<[String]>([])
+
+    /// What the system told of the clocks since this was last asked, in
+    /// order: each clock's number and the rate it had at that moment. For a
+    /// test to say when it fails on a machine out of reach.
+    public func whatWasTold() -> String {
+        told.withLock { told in
+            defer { told = [] }
+            return told.joined(separator: ", ")
+        }
+    }
 
     private init() {}
 
@@ -38,6 +49,9 @@ public final class SystemPauseRehearsal: Sendable {
         ) { note in
             guard let synchronizer = note.object as? AVSampleBufferRenderSynchronizer else { return }
             let clock = Clock(synchronizer: synchronizer)
+            let number = UInt(bitPattern: ObjectIdentifier(synchronizer).hashValue) % 9973
+            let rate = synchronizer.rate
+            shared.told.withLock { $0.append("clock \(number) at \(rate)") }
             shared.clocks.withLock { clocks in
                 clocks.removeAll { $0.synchronizer == nil }
                 if !clocks.contains(where: { $0.synchronizer === clock.synchronizer }) { clocks.append(clock) }
