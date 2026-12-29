@@ -54,6 +54,9 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
     // touched on it.
     private nonisolated(unsafe) var clockObserver: (any NSObjectProtocol)?
     private var clockCheck: Task<Void, Never>?
+    /// The clock of this player's sound: the last to start while it was to
+    /// play.
+    private weak var clock: AVSampleBufferRenderSynchronizer?
     private var resizeTask: Task<Void, Never>?
 
     /// How far before a seek's target mpv asks a converted stream (the
@@ -425,15 +428,21 @@ final class MPVPlayer: DiagnosablePlayer, VideoSurfaceProviding {
         clockObserver = NotificationCenter.default.addObserver(
             forName: AVSampleBufferRenderSynchronizer.rateDidChangeNotification, object: nil, queue: nil
         ) { [weak self] note in
-            guard let clock = note.object as? AVSampleBufferRenderSynchronizer, clock.rate == 0 else { return }
+            guard let clock = note.object as? AVSampleBufferRenderSynchronizer else { return }
+            let isStopped = clock.rate == 0
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.clockStopped(clock) }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if isStopped { self.clockStopped(clock) } else if self.wantsToPlay { self.clock = clock }
+                }
             }
         }
     }
 
     private func clockStopped(_ clock: AVSampleBufferRenderSynchronizer) {
-        guard wantsToPlay, isLoaded else { return }
+        // Every engine's clock is heard of here. The one of the entry before
+        // stops up to two seconds after this one has begun.
+        guard wantsToPlay, isLoaded, clock === self.clock else { return }
         clockCheck?.cancel()
         clockCheck = Task { [weak self, weak clock] in
             // mpv reckons its time from the sound it has handed over, so
