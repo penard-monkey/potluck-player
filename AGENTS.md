@@ -865,11 +865,15 @@ Siri, an alarm, another app taking the sound.
   clock (`watchTheClock`): stopped, with nothing mpv knows of to explain it
   and the position standing still, it pauses mpv and sends the event. The
   position creeps on for the two seconds of sound mpv is ahead by, so this
-  takes up to about three seconds. It heeds its own clock only (the last
-  to start while it was to play): the clock of the entry before stops up to
-  two seconds into the next one in the background, and used to pause it
-  (story 114). `AirPlayPlayer` compares AVPlayer's
-  `timeControlStatus` with what the app asked for.
+  takes up to about three seconds. Every engine's clock is told of, and the
+  one of the entry before stops up to two seconds into the next one in the
+  background, where it used to pause it (story 114). So a clock known to be
+  another's is left out (`ClockOwner`): one heard of before this player was
+  made, or any other while this player's own runs. **A clock nothing is
+  known of counts**: 0.9.7 heeded only a clock whose start it had heard, and
+  a missed start would have hidden every stop after it.
+  `AirPlayPlayer` compares AVPlayer's `timeControlStatus` with what the app
+  asked for.
 - **The system says so too, at once** (iPhone and iPad): `AirPlay` follows
   `AVAudioSession`'s route changes and interruptions and gives them to the
   playback as `SoundEvent`s; `SoundPolicy` (tested with `swift test`)
