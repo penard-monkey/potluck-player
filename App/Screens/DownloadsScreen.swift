@@ -336,7 +336,7 @@ struct DownloadedFilmScreen: View {
     @ViewBuilder
     private func details(_ film: TitleDownloads) -> some View {
         let entry = app.film(for: id)
-        let first = app.downloads.versionToPlay(for: entry?.movie.allIDs ?? [film.id])
+        let first = app.versionToPlay(for: entry?.movie.allIDs ?? [film.id])
         let watch = app.watch(of: film.versions[0])
 
         VStack(alignment: .leading, spacing: 4) {
@@ -379,7 +379,9 @@ struct DownloadedFilmScreen: View {
 
         VStack(alignment: .leading, spacing: 0) {
             Text(film.versions.count == 1 ? "Downloaded Version" : "Versions").font(.headline).padding(.bottom, 4)
-            DownloadedVersions(versions: app.downloads.inOrder(film.versions), first: first?.id)
+            DownloadedVersions(
+                versions: app.downloads.inOrder(film.versions), first: app.source(for: entry?.movie.allIDs ?? [film.id]).download?.id
+            )
         }
     }
 }
@@ -402,7 +404,7 @@ private struct NotInLibraryNote: View {
 }
 
 /// A title's versions, one under the other. With several here, the one Play
-/// takes says so.
+/// takes at the size picked says so: none, when it would stream.
 private struct DownloadedVersions: View {
     let versions: [Download]
     let first: UUID?
@@ -519,7 +521,8 @@ private struct DownloadedEpisode: View {
             DownloadRow(download: episode.versions[0], heading: .episode)
             Divider()
         } else {
-            let first = app.downloads.versionToPlay(for: [episode.id])
+            let first = app.versionToPlay(for: [episode.id])
+            let playsFirst = app.source(for: [episode.id]).download?.id
             VStack(alignment: .leading, spacing: 0) {
                 DownloadRow(download: first ?? episode.versions[0], heading: .episodeOfSeveral(episode.versions.count))
                 VStack(spacing: 0) {
@@ -527,7 +530,7 @@ private struct DownloadedEpisode: View {
                         Divider()
                         DownloadRow(
                             download: version,
-                            heading: .version(playsFirst: episode.finished.count > 1 && version.id == first?.id)
+                            heading: .version(playsFirst: episode.finished.count > 1 && version.id == playsFirst)
                         )
                     }
                 }
@@ -735,7 +738,7 @@ private struct DownloadedFilmItems: View {
 
     var body: some View {
         let entry = app.film(for: film.id)
-        if let first = app.downloads.versionToPlay(for: entry?.movie.allIDs ?? [film.id]) {
+        if let first = app.versionToPlay(for: entry?.movie.allIDs ?? [film.id]) {
             Button("Play", systemImage: "play.fill") { app.play(first, isNamed: false) }
         }
         GoToPageButton(title: "Go to Film", page: entry.map { .title($0.id) })

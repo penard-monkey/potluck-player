@@ -5,6 +5,7 @@
 // Copyright (c) 2026 Potluck Player contributors
 
 import CatalogCache
+import Merging
 import Remotes
 import SwiftUI
 
@@ -16,14 +17,35 @@ struct PlayAtItems: View {
     @Environment(AppModel.self) private var app
     /// The file Play would start, to mark the sizes it is lighter than;
     /// nil for several (a playlist).
-    let file: PlayableFile?
-    let play: () -> Void
+    private let file: PlayableFile?
+    /// What it plays, each title by every ID it is known by, to say which
+    /// sizes are downloaded.
+    private let titles: [[MovieID]]
+    private let play: () -> Void
+
+    init(_ film: LibraryEntry, play: @escaping () -> Void) {
+        (file, titles, self.play) = (PlayableFile(film), [film.movie.allIDs], play)
+    }
+
+    init(_ episode: EpisodeEntry, play: @escaping () -> Void) {
+        (file, titles, self.play) = (PlayableFile(episode), [episode.episode.allIDs], play)
+    }
+
+    /// Several, whose files differ: a playlist, a collection.
+    init(titles: [[MovieID]], play: @escaping () -> Void) {
+        (file, self.titles, self.play) = (nil, titles, play)
+    }
 
     var body: some View {
+        #if os(tvOS)
+        let downloaded: [StreamLevel?: Int] = [:]
+        #else
+        let downloaded = app.downloads.counts(of: titles)
+        #endif
         Section {
-            item(.automatic)
+            item(.automatic, downloaded: downloaded[.none] ?? 0)
             ForEach(StreamLevel.allCases) { level in
-                item(.level(level))
+                item(.level(level), downloaded: downloaded[level] ?? 0)
             }
         } header: {
             Text("Play At")
@@ -40,16 +62,16 @@ struct PlayAtItems: View {
         return app.convertedPicture(of: file.video, on: file.remoteID)
     }
 
-    private func item(_ choice: QualityChoice) -> some View {
+    private func item(_ choice: QualityChoice, downloaded: Int) -> some View {
         Button {
-            app.chooseQuality(choice)
+            app.pickQuality(choice)
             play()
         } label: {
             // A title, a line under it, and a check for the one chosen: a
             // menu takes the image as the item's icon.
             let isChosen = app.sessionQuality == choice
             Text(title(choice))
-            if let detail = detail(choice, isChosen: isChosen) {
+            if let detail = detail(choice, isChosen: isChosen, downloaded: downloaded) {
                 Text(detail)
             }
             if isChosen {
@@ -63,10 +85,17 @@ struct PlayAtItems: View {
         return level.title
     }
 
-    /// Under a size: whether it lasts, what Automatic is now, and whether
-    /// the file is lighter than it.
-    private func detail(_ choice: QualityChoice, isChosen: Bool) -> String? {
+    /// "Downloaded", or for several titles "3 of 12 downloaded".
+    private func here(_ downloaded: Int) -> String? {
+        guard downloaded > 0 else { return nil }
+        return downloaded == titles.count ? "Downloaded" : "\(downloaded) of \(titles.count) downloaded"
+    }
+
+    /// Under a size: whether it lasts, whether it plays from the device,
+    /// what Automatic is now, and whether the file is lighter than it.
+    private func detail(_ choice: QualityChoice, isChosen: Bool, downloaded: Int) -> String? {
         guard let level = choice.level else {
+            if let here = here(downloaded) { return "\(here): the best version plays" }
             guard let file else { return "The setting for the network" }
             let setting = app.qualitySetting(on: file.remoteID)
             let converts = setting.conversion != nil && !setting.isAudioOnly
@@ -76,7 +105,9 @@ struct PlayAtItems: View {
         }
         var parts: [String] = []
         if isChosen { parts.append(level.isAudioOnly ? "Until you choose another" : "Until you quit") }
-        if let file, level.playsAsItIs(width: file.width, height: file.height, bitrate: file.bitrate) {
+        if let here = here(downloaded) {
+            parts.append(here)
+        } else if let file, level.playsAsItIs(width: file.width, height: file.height, bitrate: file.bitrate) {
             parts.append("The file is lighter: plays as it is")
         } else if level.conversion != nil, !level.isAudioOnly, let note = picture?.shortNote {
             parts.append(note)
@@ -95,11 +126,11 @@ struct PlayAtPosterMenu: View {
         switch item {
         case let .movie(entry):
             if entry.isPlayable {
-                Menu("Play At") { PlayAtItems(file: PlayableFile(entry)) { app.play(entry) } }
+                Menu("Play At") { PlayAtItems(entry) { app.play(entry) } }
             }
         case let .show(show):
             if let next = app.nextEpisode(in: show), next.episode.isPlayable {
-                Menu("Play At") { PlayAtItems(file: PlayableFile(next.episode)) { app.play(next.episode, of: show) } }
+                Menu("Play At") { PlayAtItems(next.episode) { app.play(next.episode, of: show) } }
             }
         }
     }
@@ -127,9 +158,9 @@ extension View {
     /// `POTLUCK_PLAY_MENU=1`: shows a Play button's "Play At" choices in a
     /// popover, for pictures, since a menu cannot be opened from code. The
     /// TV's is pictured by holding Select (`scripts/tv-remote`).
-    func playAtMenuForPictures(file: PlayableFile?, play: @escaping () -> Void) -> some View {
+    func playAtMenuForPictures(_ film: LibraryEntry, play: @escaping () -> Void) -> some View {
         #if DEBUG && !os(tvOS)
-        modifier(PlayAtMenuForPictures(file: file, play: play))
+        modifier(PlayAtMenuForPictures(items: PlayAtItems(film, play: play)))
         #else
         self
         #endif
@@ -138,14 +169,13 @@ extension View {
 
 #if DEBUG && !os(tvOS)
 private struct PlayAtMenuForPictures: ViewModifier {
-    let file: PlayableFile?
-    let play: () -> Void
+    let items: PlayAtItems
     @State private var isShown = false
 
     func body(content: Content) -> some View {
         content
             .popover(isPresented: $isShown) {
-                List { PlayAtItems(file: file, play: play) }
+                List { items }
                     .frame(minWidth: 320, minHeight: 480)
             }
             .task {

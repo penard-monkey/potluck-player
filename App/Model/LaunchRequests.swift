@@ -570,13 +570,16 @@ extension AppModel {
     /// it there; downloads it at once when `confirmed`.
     private func downloadPlaylistAtLaunch(_ request: String, confirmed: Bool) async {
         let parts = request.split(separator: "@", maxSplits: 1).map(String.init)
-        var quality = DownloadQuality.standard
+        var qualities = [DownloadQuality.standard]
         if parts.count > 1 {
-            guard let asked = DownloadQuality(rawValue: parts[1].lowercased()) else {
-                Log.app("POTLUCK_DOWNLOAD_PLAYLIST: no such size (want 480p, 720p, 1080p, original or audio)")
+            // One size, or two: "audio+480p".
+            let names = parts[1].lowercased().split(separator: "+")
+            qualities = names.compactMap { DownloadQuality(rawValue: String($0)) }
+            guard !names.isEmpty, qualities.count == names.count, qualities.count <= KeptPlaylist.most else {
+                Log.app("POTLUCK_DOWNLOAD_PLAYLIST: no such size (want 480p, 720p, 1080p, original or audio, or two joined by +)")
                 return
             }
-            quality = asked
+            qualities = DownloadQuality.lighterFirst(qualities)
         }
         let wanted = parts.first ?? ""
         await openPlaylist(named: wanted, environment: [:])
@@ -586,9 +589,9 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(250))
         }
         if !confirmed {
-            launchPlaylistDownload = LaunchPlaylistDownload(playlist: playlist.id, quality: quality)
-        } else if downloads.keptPlaylists[playlist.id]?.quality != quality {
-            keepDownloaded(playlist.id, at: quality)
+            launchPlaylistDownload = LaunchPlaylistDownload(playlist: playlist.id, qualities: qualities)
+        } else if downloads.keptPlaylists[playlist.id]?.qualities != qualities {
+            keepDownloaded(playlist.id, at: qualities)
         }
     }
     #endif

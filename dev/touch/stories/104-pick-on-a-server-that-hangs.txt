@@ -1,0 +1,14 @@
+# The size picked is not here and the server answers all but the film: after
+# as long as a playlist gives it, the closest version plays.
+data=picked-sizes
+through=a hang:Tears of Steel
+POTLUCK_QUALITY=3mbps
+POTLUCK_OPEN=Tears of Steel
+POTLUCK_AUTOPLAY=1
+wait=48
+player=playing
+expect=From your downloads
+moving
+shot=playing
+logged=does not play it; carrying on from a download
+logged=from its download (1080p)

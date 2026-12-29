@@ -229,7 +229,8 @@ final class PlaybackModel: Identifiable {
     @ObservationIgnored private var toldOfColours = false
 
     @ObservationIgnored private let app: AppModel
-    @ObservationIgnored private let firstCopy: Copy?
+    /// The server's copy it starts from, when it streams.
+    @ObservationIgnored private var firstCopy: Copy?
     @ObservationIgnored private var copy: Copy?
     /// The server address the copy is streamed from.
     @ObservationIgnored private var streamAddress: RemoteAddress?
@@ -279,6 +280,11 @@ final class PlaybackModel: Identifiable {
     /// The person picked that very version, from its row: it plays as it
     /// is, its picture too with audio only on.
     @ObservationIgnored private var isNamedVersion = false
+    /// The size picked when what plays was chosen: another since, and it is
+    /// chosen again (`followPick`).
+    @ObservationIgnored private var chosenFor = QualityChoice.automatic
+    /// Downloaded versions whose file did not play. They are not tried again.
+    @ObservationIgnored private var failedVersions: Set<UUID> = []
     #endif
     /// The subtitle files beside the stream playing now (the download's,
     /// or those a server keeps beside the video), for when it is played
@@ -392,12 +398,115 @@ final class PlaybackModel: Identifiable {
     /// The downloaded version the person picked, while it is what plays.
     var namedVersion: UUID? { isNamedVersion ? localVersion?.id : nil }
 
-    /// The downloaded version to play, if any: the one asked for, else the
-    /// best.
+    /// What the core's rule takes for the size picked now. `canStream` is
+    /// false once the servers have failed this title.
+    private func source(canStream: Bool = true) -> PlaybackSource {
+        let entry = app.playlistCatalog.current(item) ?? item
+        var pick = app.sessionQuality.level
+        // The background takes the sound alone after an entry of it: with no
+        // picture on the device either, the sound that is here will do.
+        let takesSound = followsAudioOnly && isAway && !isInWindow
+        if takesSound, pick != nil, !app.downloads.hasPicture(for: item.allIDs, besides: failedVersions) { pick = .audioOnly }
+        return app.downloads.source(
+            for: item.allIDs, picking: pick, canStream: canStream && entry.answers(without: skips.silent), besides: failedVersions
+        )
+    }
+
+    /// Chooses what plays: the version asked for by name, else as the size
+    /// picked has it.
     private func takeDownload(asked: UUID?) {
-        localVersion = app.downloads.versionToPlay(for: historyIDs)
-        localFile = localVersion.map(app.downloads.file(of:))
+        take(source())
         isNamedVersion = asked != nil && localVersion?.id == asked
+    }
+
+    private func take(_ source: PlaybackSource) {
+        chosenFor = app.sessionQuality
+        localVersion = source.download
+        localFile = localVersion.map(app.downloads.file(of:))
+        isNamedVersion = false
+        if localVersion == nil, let now = onlineCopy { firstCopy = now }
+    }
+
+    /// The person picked a size on this very title: a version played by its
+    /// name no longer stands above it.
+    func forgetNamedVersion() { isNamedVersion = false }
+
+    /// Goes over to another version, or between a download and a stream, when
+    /// the size picked since this was chosen asks for it. False when what
+    /// plays stays. `again`: chosen again although nothing else was picked.
+    @discardableResult
+    private func followPick(again: Bool = false) -> Bool {
+        guard again || chosenFor != app.sessionQuality, !isNamedVersion, !isChangingCopy, output == .here, !(player is AirPlayPlayer) else { return false }
+        switch phase {
+        case .loading, .playing, .paused, .waiting: break
+        case .failed, .ended: return false
+        }
+        let source = source()
+        if waitsForPlay {
+            take(source)
+            chooseSoundAloneForWaiting()
+            return true
+        }
+        let stays = source.download.map { isPlayingLocal && localVersion?.id == $0.id } ?? !isPlayingLocal
+        guard !stays else {
+            chosenFor = app.sessionQuality
+            return false
+        }
+        Log.playback("The size picked plays \(source.download == nil ? "from a server" : "from another file on the device")")
+        waitTask?.cancel()
+        asksAgainOnPlay = false
+        isChangingCopy = true
+        leaveStream()
+        isPlayingLocal = false
+        copy = nil
+        take(source)
+        phase = .loading
+        Task {
+            if isRunning { await open() }
+            isChangingCopy = false
+        }
+        return true
+    }
+
+    /// The downloaded version to go on with once no server plays this.
+    private func downloadInstead() -> Download? {
+        if let localVersion, localFile != nil, !failedVersions.contains(localVersion.id) { return localVersion }
+        return source(canStream: false).download
+    }
+
+    /// Plays on from the closest download, from the place reached: no copy
+    /// on a server is left to try. False with none on the device.
+    /// `wasLocal`: it was another version that failed, and not a server.
+    /// `waits`: paused, or not to be played where the app is now.
+    private func carryOnFromDownload(
+        after failure: PlayerFailure, from: String, logFrom: String, wasLocal: Bool, waits: Bool
+    ) async -> Bool {
+        guard let version = downloadInstead() else { return false }
+        take(.download(version))
+        show(
+            wasLocal ? "That download could not be played. Playing another version you downloaded."
+                : failure == .connectionLost ? "\(from) stopped responding. Carrying on from your download."
+                : "The copy on \(from) could not be played. Playing your download.",
+            log: "\(logFrom) does not play it; carrying on from a download"
+        )
+        if isOnDevice {
+            await handBack(unseen: !isOnScreen)
+            return true
+        }
+        guard let localFile else { return false }
+        // The window cannot show every file: such a one waits for the app.
+        if waits || (isInWindow && !Self.avPlayerOpens(localFile)) {
+            Log.playback("The download waits for Play")
+            asksAgainOnPlay = true
+            phase = .paused
+            return true
+        }
+        startLocal(localFile)
+        return true
+    }
+
+    private func chooseSoundAloneForWaiting() {
+        isAudioOnly = localVersion == nil ? app.sessionQuality.level == .audioOnly : isSoundAloneVersion || leavesPictureOut
     }
 
     /// Whether a download with a picture plays its sound alone: audio only
@@ -410,11 +519,11 @@ final class PlaybackModel: Identifiable {
     private var isSoundAloneVersion: Bool { localVersion?.effectiveQuality == .audio }
     #endif
 
-    /// Whether audio only can be left for the picture here: not for a
-    /// download made of sound alone.
+    /// Whether audio only can be left for the picture here: not when all
+    /// that is downloaded is sound alone.
     var canShowPicture: Bool {
         #if !os(tvOS)
-        if isPlayingLocal { return isAudioOnly && !isSoundAloneVersion }
+        if isPlayingLocal { return isAudioOnly && app.downloads.hasPicture(for: item.allIDs, besides: failedVersions) }
         #endif
         return isAudioOnly && quality != nil
     }
@@ -423,6 +532,14 @@ final class PlaybackModel: Identifiable {
     func showPicture() {
         if isPlayingLocal {
             app.chooseQuality(.automatic)
+            #if !os(tvOS)
+            if isSoundAloneVersion {
+                // Another version has the picture.
+                isNamedVersion = false
+                followPick(again: true)
+                return
+            }
+            #endif
             followQuality()
         } else {
             setQuality(automaticQuality == .audioOnly ? .level(.kbps720) : .automatic)
@@ -451,7 +568,7 @@ final class PlaybackModel: Identifiable {
     func waitForPlay() {
         waitsForPlay = true
         #if !os(tvOS)
-        isAudioOnly = localVersion == nil ? app.sessionQuality.level == .audioOnly : isSoundAloneVersion || leavesPictureOut
+        chooseSoundAloneForWaiting()
         #endif
         phase = .paused
     }
@@ -514,6 +631,15 @@ final class PlaybackModel: Identifiable {
     /// Whether what plays is part of a playlist, which skips what will not
     /// play.
     private var isInPlaylist: Bool { sitting?.isPlaylist == true }
+    /// Whether a stream that gives no picture is left after a while, though
+    /// its server answers: there is something else to play.
+    private var leavesDeadStream: Bool {
+        #if os(tvOS)
+        isInPlaylist
+        #else
+        isInPlaylist || (!isPlayingLocal && downloadInstead() != nil)
+        #endif
+    }
     /// Whether this title has shown its picture, on whichever copy.
     private var hasStarted: Bool { pictureSince != nil }
 
@@ -577,7 +703,8 @@ final class PlaybackModel: Identifiable {
         sentData = nil
         saidSlow = false
         streamURL = nil
-        if isInPlaylist {
+        let leavesDeadStream = leavesDeadStream
+        if leavesDeadStream {
             // The time a stream is given counts from here, not from when
             // the server has said what it holds.
             lastMovement = .now
@@ -596,7 +723,7 @@ final class PlaybackModel: Identifiable {
             await copyFailed(.connectionLost, at: position)
             return
         }
-        guard !isInPlaylist || (isRunning && askedAt == asked && self.copy?.id == copy.id) else { return }
+        guard !leavesDeadStream || (isRunning && askedAt == asked && self.copy?.id == copy.id) else { return }
         if isInPlaylist, phase == .paused {
             // Paused while the server was asked.
             asksAgainOnPlay = true
@@ -614,7 +741,7 @@ final class PlaybackModel: Identifiable {
         }
         self.session = session
         phase = .loading
-        if !isInPlaylist { lastMovement = .now }
+        if !leavesDeadStream { lastMovement = .now }
         streamURL = stream.url
         var how = stream.level.map { " at \($0.logName)" } ?? ""
         if let quality, let level = stream.level, quality != level {
@@ -671,7 +798,7 @@ final class PlaybackModel: Identifiable {
         #if !os(tvOS)
         // In the background, after an entry of sound alone, a download with
         // a picture plays its sound until the app is in front again.
-        isAudioOnly = isSoundAloneVersion || leavesPictureOut || (followsAudioOnly && isAway && !isInWindow)
+        isAudioOnly = isSoundAloneVersion || leavesPictureOut || ((followsAudioOnly || (isAudioOnly && output == .here)) && isAway && !isInWindow)
         #endif
         phase = .loading
         lastMovement = .now
@@ -690,7 +817,10 @@ final class PlaybackModel: Identifiable {
         }
         #endif
         let beside = streamSubtitles.isEmpty ? "" : ", with \(streamSubtitles.count) subtitle files"
-        let sound = isAudioOnly ? ", audio only" : ""
+        var sound = isAudioOnly ? ", audio only" : ""
+        #if !os(tvOS)
+        if let localVersion { sound = " (\(localVersion.effectiveQuality.rawValue))" + sound }
+        #endif
         Log.playback("Playing \(logItem) from its download\(sound) at \(position.formattedAsTime)\(beside)")
         player.play(file, from: position, subtitles: streamSubtitles)
         let start = position
@@ -719,19 +849,30 @@ final class PlaybackModel: Identifiable {
         if waitsForPlay {
             waitsForPlay = false
             #if !os(tvOS)
-            // It may have been removed since the app opened.
-            if let localFile, !FileManager.default.fileExists(atPath: localFile.path) { takeDownload(asked: nil) }
+            // It may have been removed since the app opened, its server may
+            // be gone, or another size picked.
+            if !isNamedVersion || localFile.map({ !FileManager.default.fileExists(atPath: $0.path) }) == true { takeDownload(asked: nil) }
             #endif
             phase = .loading
             begin()
             return
         }
+        #if !os(tvOS)
+        if followPick() { return }
+        #endif
         if asksAgainOnPlay {
             asksAgainOnPlay = false
             stoppedAt = nil
             phase = .loading
             lastMovement = .now
             Task {
+                #if !os(tvOS)
+                // With its server known to be away, the download at once.
+                if copy != nil, let version = source().download {
+                    take(.download(version))
+                    copy = nil
+                }
+                #endif
                 if let copy { await start(copy) } else { await open() }
             }
             return
@@ -905,7 +1046,8 @@ final class PlaybackModel: Identifiable {
     /// one playing.
     func followQuality() {
         #if !os(tvOS)
-        // A download is the file at any quality, and its sound alone.
+        if followPick() { return }
+        // Audio only leaves out the picture of a download that has one.
         if isPlayingLocal, !isSoundAloneVersion, isAudioOnly != leavesPictureOut {
             isAudioOnly = leavesPictureOut
             Log.playback(isAudioOnly ? "The download's sound alone" : "The download with its picture")
@@ -927,6 +1069,16 @@ final class PlaybackModel: Identifiable {
         guard !(player is AirPlayPlayer) else { return }
         #endif
         isChangingCopy = true
+        leaveStream()
+        Task {
+            await start(copy)
+            isChangingCopy = false
+        }
+    }
+
+    /// Lets go of what plays, its place noted, for something else of the
+    /// same title to start there.
+    private func leaveStream() {
         let reached = player.position > .zero ? player.position : position
         position = reached
         player.stop()
@@ -938,10 +1090,6 @@ final class PlaybackModel: Identifiable {
         conversion = nil
         if let leaving {
             Task { try? await leaving.connection.stopConverting(playSessionID: leaving.playSessionID) }
-        }
-        Task {
-            await start(copy)
-            isChangingCopy = false
         }
     }
 
@@ -1145,16 +1293,17 @@ final class PlaybackModel: Identifiable {
             return
         }
         guard let copy else { return }
+        let leavesDeadStream = leavesDeadStream
         let asked = askedAt
         func isSame() -> Bool {
             copy.id == self.copy?.id && asked == askedAt && !isChangingCopy && (phase == .playing || phase == .loading)
         }
         let isOpening = phase == .loading || !hasPicture
         var stream = PlaybackTrouble.Stream(
-            inPlaylist: isInPlaylist, isOpening: isOpening, isConverted: isConverted || isOnDevice, mayPlay: mayPlayHere,
+            inPlaylist: leavesDeadStream, isOpening: isOpening, isConverted: isConverted || isOnDevice, mayPlay: mayPlayHere,
             isAway: isAway, quiet: ContinuousClock.now - lastMovement
         )
-        if isInPlaylist, stream.quiet > PlaybackTrouble.standstill {
+        if leavesDeadStream, stream.quiet > PlaybackTrouble.standstill {
             stream.sinceData = await sinceData()
             if let sentData, ContinuousClock.now - sentData < .seconds(10) { stream.sendsData = true }
             #if os(iOS)
@@ -1168,7 +1317,7 @@ final class PlaybackModel: Identifiable {
         let address = await app.store.currentAddress(of: copy.remoteID)
         let isThere = snapshot[copy.remoteID]?.isOnline == true
         // Not yet at an address in a playlist: it is being asked for one.
-        let isSameAddress = address == streamAddress || (isInPlaylist && streamAddress == nil)
+        let isSameAddress = address == streamAddress || (leavesDeadStream && streamAddress == nil)
         stream.server = !isThere ? .silent : isSameAddress ? .answers : .answersElsewhere
         stream.quiet = ContinuousClock.now - lastMovement
         if stream.action == .askForData {
@@ -1185,7 +1334,7 @@ final class PlaybackModel: Identifiable {
         let seconds = stream.quiet.components.seconds
         guard stream.action == .leave else {
             // Slow, not gone. Give it the same time again.
-            if !isInPlaylist {
+            if !leavesDeadStream {
                 lastMovement = .now
             } else if stream.quiet > PlaybackTrouble.stopped, !saidSlow {
                 saidSlow = true
@@ -1225,6 +1374,7 @@ final class PlaybackModel: Identifiable {
         isChangingCopy = true
         defer { isChangingCopy = false }
         var failure = failure
+        let wasPaused = phase == .paused
 
         let from = serverName
         let logFrom = logName
@@ -1254,6 +1404,9 @@ final class PlaybackModel: Identifiable {
         if isPlayingLocal {
             isPlayingLocal = false
             localFile = nil
+            #if !os(tvOS)
+            if let localVersion { failedVersions.insert(localVersion.id) }
+            #endif
         }
 
         if let session {
@@ -1320,14 +1473,10 @@ final class PlaybackModel: Identifiable {
                 log: "Carrying on from \(logFrom) to \(logTo)"
             )
             await start(next)
-        } else if isOnDevice, localFile != nil {
-            // The TV had a server's copy; the download is still here.
-            Log.playback("No other copy online for the AirPlay device; carrying on from the download")
-            show("\(from) stopped responding. Carrying on from your download.", log: "\(logFrom) stopped responding")
-            #if !os(tvOS)
-            await handBack(unseen: !isOnScreen)
-            #endif
         } else {
+            #if !os(tvOS)
+            if await carryOnFromDownload(after: failure, from: from, logFrom: logFrom, wasLocal: wasLocal, waits: wasPaused || !mayPlayHere) { return }
+            #endif
             let isFile = failure != .connectionLost
             // A download that stopped partway may go on from a server.
             let mayComeBack = !dropped.isEmpty || (wasLocal && hasStarted && isInPlaylist && !itemCopies.isEmpty)
@@ -2286,7 +2435,7 @@ extension PlaybackModel {
                 session = nil
                 startLocal(localFile)
             }
-            if wasPaused || staysPaused(unseen: unseen) { local.pause(); phase = .paused }
+            if wasPaused || staysPaused(unseen: unseen) { local.pause(); phase = .paused } else { followQuality() }
             return
         }
         // While waiting for a server, the next copy starts on this player.
@@ -2311,6 +2460,9 @@ extension PlaybackModel {
         if wasPaused || staysPaused(unseen: unseen) {
             local.pause()
             phase = .paused
+        } else {
+            // Another size may have been picked meanwhile.
+            followQuality()
         }
     }
 
@@ -2387,7 +2539,9 @@ extension PlaybackModel {
     /// converts what AVPlayer does not open, or from a download AVPlayer
     /// opens.
     fileprivate func pictureInPictureCanShow(_ entry: Item) -> Bool {
-        entry.serversCopy != nil || app.downloads.file(for: entry.allIDs).map(Self.avPlayerOpens) == true
+        entry.serversCopy != nil
+            || app.downloads.source(for: entry.allIDs, picking: app.sessionQuality.level, canStream: false).download
+            .map { Self.avPlayerOpens(app.downloads.file(of: $0)) } == true
     }
 
     /// Once the entry gone on to plays, or waits for a server, the app
@@ -2634,6 +2788,8 @@ extension PlaybackModel {
         // an entry that was sound alone: here is its picture, unless audio
         // only is on.
         if isAudioOnly, isPlayingLocal, !isSoundAloneVersion, !leavesPictureOut { isAudioOnly = false }
+        // So does a stream, when a size with a picture is picked.
+        if isAudioOnly, !isPlayingLocal, let level = app.sessionQuality.level, !level.isAudioOnly { followQuality() }
         if isInPictureInPicture, !openedByButton {
             Log.playback("Back in the app: Picture in Picture closes")
             leavePictureInPicture()

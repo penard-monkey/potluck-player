@@ -1,0 +1,20 @@
+# Audio only is on: the version of sound alone plays, and Show Picture goes on
+# at the same place from the one with the best picture.
+data=picked-sizes
+POTLUCK_QUALITY=audio
+POTLUCK_OPEN=Tears of Steel
+POTLUCK_AUTOPLAY=1
+POTLUCK_START=100
+wait=14
+player=playing
+expect=From your downloads
+moving
+shot=sound-alone
+button=Audio Only: Show Picture
+wait=3
+gone=Audio Only
+player=playing
+expect=From your downloads
+shot=picture
+logged=from its download (audio), audio only at 1:40
+logged=from its download (1080p) at 2:

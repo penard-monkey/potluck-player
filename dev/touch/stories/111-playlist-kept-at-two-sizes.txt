@@ -1,0 +1,39 @@
+# A playlist is asked for as sound alone and at 480p in one go: the sound of
+# every film comes first. A film added later comes as both.
+POTLUCK_PLAYLIST=Night;Big Buck;Elephants
+POTLUCK_OPEN_PLAYLIST=Night
+wait=12
+press=Download Playlist
+wait=1
+expect=Audio Only + 480p
+shot=menu
+text=Audio Only + 480p
+wait=2
+expect=Download Night?
+shot=asked
+button=Download 2 Titles
+wait=2
+expect=Kept downloaded at Audio Only and 480p
+shot=kept
+wait=110
+expect=Audio Only: 2 of 2 · 480p: 2 of 2
+shot=both-here
+button=Search
+wait=1
+field=Titles>subtitle names
+wait=2
+text=Potluck Awkward - Subtitle Names
+button=Add to Playlist
+button=Night
+wait=2
+button=Playlists
+wait=45
+expect=3 titles
+expect=Audio Only: 3 of 3 · 480p: 3 of 3
+shot=three-titles
+relaunch
+wait=12
+maybe=Cancel
+expect=Kept downloaded at Audio Only and 480p
+expect=Audio Only: 3 of 3 · 480p: 3 of 3
+logged=A playlist is kept downloaded at audio and 480p

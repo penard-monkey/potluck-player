@@ -106,7 +106,7 @@ enum DownloadTarget {
 }
 
 /// The sizes to download at, 1080p first as the usual one.
-private let offeredSizes: [DownloadQuality] = [.p1080, .p720, .p480, .original, .audio]
+let offeredSizes: [DownloadQuality] = [.p1080, .p720, .p480, .original, .audio]
 
 extension DownloadQuality {
     /// What a screen calls a size: "720p", "Original", "Audio Only".
@@ -366,8 +366,19 @@ struct EpisodeDownloadRequest: Identifiable {
     /// What was asked for, for the question: "Season 1", "All Episodes".
     let name: String
     let noun: Noun
-    /// The playlist it downloads, which is then kept downloaded at the size.
-    let playlist: PlaylistID?
+    /// The playlist it downloads, which is then kept downloaded.
+    let keep: Keep?
+
+    struct Keep {
+        let playlist: PlaylistID
+        /// The size or sizes asked for now.
+        let adds: [DownloadQuality]
+        /// Beside the one it is kept at already.
+        let also: Bool
+        /// Those it is kept at from then on, and those no longer.
+        let sizes: [DownloadQuality]
+        let drops: [DownloadQuality]
+    }
     /// The titles with no version here: any version counts as downloaded.
     let missing: any DownloadBatch
     /// Every title that lacks this very version, when that is more: some are
@@ -378,17 +389,20 @@ struct EpisodeDownloadRequest: Identifiable {
 
     /// `plan` works out what is asked for with each scope.
     init(
-        name: String, noun: Noun = .episode, sound: DownloadSound = .myLanguages, playlist: PlaylistID? = nil,
+        name: String, noun: Noun = .episode, sound: DownloadSound = .myLanguages, keep: Keep? = nil,
         plan: (DownloadScope) -> any DownloadBatch
     ) {
         self.name = name
         self.noun = noun
         self.sound = sound
-        self.playlist = playlist
+        self.keep = keep
         missing = plan(.missing)
         let all = plan(.everyTitle)
         everyTitle = all.count > missing.count ? all : nil
     }
+
+    /// Two sizes are asked for at once.
+    var isPair: Bool { (keep?.adds.count ?? 1) > 1 }
 
     /// What there is to add: the missing titles, then all of them.
     var offers: [any DownloadBatch] {
@@ -578,11 +592,11 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
             isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
             presenting: shown
         ) { asked in
-            if asked.offers.isEmpty, asked.playlist == nil {
+            if asked.offers.isEmpty, asked.keep == nil {
                 Button("OK") {}
             } else {
                 // A playlist with nothing missing can be kept all the same.
-                if asked.missing.isEmpty, asked.playlist != nil {
+                if asked.missing.isEmpty, asked.keep != nil {
                     Button("Keep Downloaded") { start(asked.missing, of: asked) }
                 }
                 ForEach(asked.offers.indices, id: \.self) { index in
@@ -597,8 +611,8 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
     }
 
     private func start(_ batch: any DownloadBatch, of asked: EpisodeDownloadRequest) {
-        if let playlist = asked.playlist {
-            app.keepDownloaded(playlist, at: batch.quality, sound: asked.sound, scope: batch.scope)
+        if let keep = asked.keep {
+            app.keepDownloaded(keep.playlist, at: keep.adds, also: keep.also, sound: asked.sound, scope: batch.scope)
         } else {
             app.downloads.queue(batch)
         }
@@ -607,8 +621,12 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
     /// "Download 3 Episodes"; with both to choose from, "Download 3 Missing
     /// Episodes" and "Download All 10 at 1080p".
     private func buttonTitle(_ batch: any DownloadBatch, of asked: EpisodeDownloadRequest) -> String {
-        let titles = asked.noun.counted(batch.count).capitalized
+        let titles = asked.noun.counted(batch.titleCount).capitalized
         guard asked.everyTitle != nil else { return "Download \(titles)" }
+        if asked.isPair {
+            return batch.scope == .everyTitle && !asked.missing.isEmpty ? "Download All at Both Sizes"
+                : batch.scope == .everyTitle ? "Download \(titles)" : "Download What Is Missing"
+        }
         if batch.scope == .everyTitle {
             return asked.missing.isEmpty ? "Download \(titles) at \(batch.quality.name)" : "Download All \(batch.count) at \(batch.quality.name)"
         }
@@ -616,21 +634,30 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
     }
 
     private func title(_ asked: EpisodeDownloadRequest) -> String {
-        if asked.offers.isEmpty { return asked.playlist == nil ? "Nothing to Download" : "Keep \(asked.name) Downloaded?" }
+        if asked.offers.isEmpty { return asked.keep == nil ? "Nothing to Download" : "Keep \(asked.name) Downloaded?" }
         return "Download \(asked.name)?"
     }
 
     private func message(_ asked: EpisodeDownloadRequest) -> String {
         let quality = asked.missing.quality
-        let later = "What is added to the playlist later downloads at \(quality.name) too, on this device."
+        var later = "What is added to the playlist later downloads at \(DownloadState.names(asked.keep?.sizes ?? [])) too, on this device."
+        if let drops = asked.keep?.drops, !drops.isEmpty {
+            later = "This takes the place of \(DownloadState.names(drops)). What is downloaded stays.\n" + later
+        }
         guard let first = asked.offers.first else {
-            if asked.playlist != nil { return "Every title is already downloaded or on its way.\n\(later)" }
+            if asked.keep != nil { return "Every title is already downloaded or on its way.\n\(later)" }
             return asked.missing.alreadyThere > 0
                 ? "Every \(asked.noun.rawValue) is already downloaded or on its way."
                 : "There are no \(asked.noun.rawValue)s to download."
         }
         var lines: [String] = []
-        if let every = asked.everyTitle {
+        if asked.isPair {
+            if asked.everyTitle == nil || !asked.missing.isEmpty { lines += perSize(asked.missing, of: asked) }
+            if let every = asked.everyTitle {
+                if !asked.missing.isEmpty { lines.append("All at both sizes, those here at another included:") }
+                lines += perSize(every, of: asked)
+            }
+        } else if let every = asked.everyTitle {
             // How many of them are here in another version.
             let another = every.count - asked.missing.count
             if !asked.missing.isEmpty {
@@ -645,7 +672,7 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
         } else {
             lines.append("\(size(first, of: asked, at: quality.name)).")
         }
-        if case let .language(tag) = asked.sound, quality != .original {
+        if case let .language(tag) = asked.sound, asked.keep?.adds != [.original], quality != .original {
             lines.append("Sound in \(TrackLanguage.name(of: tag)) where \(asked.noun.one) has it.")
         }
         // Those that need nothing whatever is chosen.
@@ -669,8 +696,19 @@ private struct EpisodeDownloadConfirmation: ViewModifier {
                 lines.append("All of them are more than \(free).")
             }
         }
-        if asked.playlist != nil { lines.append(later) }
+        if asked.keep != nil { lines.append(later) }
         return lines.joined(separator: "\n")
+    }
+
+    /// "Audio Only: 3 titles, about 90 MB.", the same for the other size,
+    /// and the two together.
+    private func perSize(_ batch: any DownloadBatch, of asked: EpisodeDownloadRequest) -> [String] {
+        guard let parts = (batch as? PlaylistSizesBatch)?.parts else { return [] }
+        var lines = parts.map { "\($0.quality.name): \($0.isEmpty ? "nothing to download" : size($0, of: asked))." }
+        if batch.estimatedBytes > 0, parts.allSatisfy({ !$0.isEmpty }) {
+            lines.append("Together about \(batch.estimatedBytes.formatted(.byteCount(style: .file))).")
+        }
+        return lines
     }
 
     /// "3 episodes at 1080p, about 1.2 GB".
@@ -789,6 +827,11 @@ enum DownloadState {
         case 1: "Downloaded"
         case let count: "Downloaded, \(count) versions"
         }
+    }
+
+    /// "Audio Only and 480p".
+    static func names(_ sizes: [DownloadQuality]) -> String {
+        sizes.map(\.name).joined(separator: " and ")
     }
 
     /// A batch menu's heading, with what is here already: "Download Season 1

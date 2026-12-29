@@ -87,7 +87,7 @@ struct TVCollectionScreen: View {
                     }
                     // Select held: the sizes to play at until the app quits.
                     .contextMenu {
-                        PlayAtItems(file: PlayableFile(next.film)) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
+                        PlayAtItems(next.film) { app.play(next.film, in: collection, fromBeginning: next.kind == .again) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .focusSection()
@@ -105,7 +105,7 @@ struct TVCollectionScreen: View {
                         } label: {
                             Label("Shuffle", systemImage: "shuffle")
                         }
-                        .contextMenu { PlayAtItems(file: nil) { app.shuffle(collection) } }
+                        .contextMenu { PlayAtItems(titles: []) { app.shuffle(collection) } }
                     }
                     Button {
                         app.setPlayed(!summary.isWatched, for: collection.movies)
@@ -204,7 +204,7 @@ private struct TVCollectionFilmRow: View {
             if reason == nil {
                 Button("Play from the Beginning") { app.play(film, in: collection, fromBeginning: true) }
                 Menu("Play At") {
-                    PlayAtItems(file: PlayableFile(film)) { app.play(film, in: collection) }
+                    PlayAtItems(film) { app.play(film, in: collection) }
                 }
             }
             Button("Go to Film", systemImage: "film") { app.path.append(.title(film.id)) }

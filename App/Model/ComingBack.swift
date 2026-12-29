@@ -75,7 +75,7 @@ extension AppModel {
 
     /// A title no server has any more, from what is downloaded of it.
     private func downloadedEntry(of open: OpenPlayback) -> PlaylistEntry? {
-        downloads.versionToPlay(for: [open.titleID]).flatMap(entryOnItsOwn)
+        versionToPlay(for: [open.titleID]).flatMap(entryOnItsOwn)
     }
 
     /// The list it was played in, made again from the catalog; nil when the
